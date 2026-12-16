@@ -1,0 +1,6 @@
+module nolmi
+
+use plain
+
+fn main() -> i32
+    return 0

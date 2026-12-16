@@ -1,0 +1,10 @@
+module init
+
+fn main() -> i32
+    let x: i32
+    if 1 < 2
+        x = 3
+    else
+        x = 4
+    print(x)
+    return 0

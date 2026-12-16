@@ -1,0 +1,13 @@
+module math
+
+fn add(a: i32, b: i32) -> i32
+    return a + b
+
+fn sub(a: i32, b: i32) -> i32
+    return a - b
+
+fn both_positive(a: i32, b: i32) -> bool
+    return is_positive(a) && is_positive(b)
+
+fn is_positive(n: i32) -> bool
+    return n > 0

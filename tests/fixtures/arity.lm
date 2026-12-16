@@ -1,0 +1,7 @@
+module arity
+
+fn id(n: i32) -> i32
+    return n
+
+fn main() -> i32
+    return id(1, 2)
