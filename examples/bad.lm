@@ -1,0 +1,5 @@
+module bad
+
+fn main() -> i32
+    let n: i32 = true
+    return n

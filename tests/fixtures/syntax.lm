@@ -1,0 +1,3 @@
+module syntax
+
+let x: i32 = 1

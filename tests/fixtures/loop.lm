@@ -1,0 +1,6 @@
+module loop
+
+use loop
+
+fn main() -> i32
+    return 0

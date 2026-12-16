@@ -1,0 +1,332 @@
+"""Recursive-descent parser for Lemma source and interface files."""
+
+from __future__ import annotations
+
+from lemma.ast import (
+    Assign,
+    Binary,
+    BoolLit,
+    Call,
+    Diagnostic,
+    Expr,
+    ExprStmt,
+    Func,
+    If,
+    IntLit,
+    Let,
+    LocatedError,
+    Module,
+    Name,
+    Param,
+    Return,
+    Select,
+    Span,
+    Stmt,
+    StringLit,
+    TypeRef,
+    Unary,
+)
+from lemma.lex import Tok, lex
+
+LOWEST_FIRST = [
+    {"||"},
+    {"&&"},
+    {"==", "!=", "<", ">", "<=", ">="},
+    {"+", "-"},
+    {"*", "/", "%"},
+]
+
+
+class Parser:
+    def __init__(self, tokens: list[Tok], path: str, interface: bool) -> None:
+        self.tokens = tokens
+        self.path = path
+        self.interface = interface
+        self.index = 0
+
+    def parse_module(self) -> Module:
+        module_tok = self._expect("module")
+        name = self._expect_ident()
+        self._expect("newline")
+        uses: list[tuple[str, Span]] = []
+        if self.interface and self._peek().kind == "use":
+            self._fail(self._peek(), "an interface file cannot import a module")
+        while self._peek().kind == "use":
+            uses.append(self._parse_use())
+        funcs: list[Func] = []
+        while self._peek().kind == "fn":
+            funcs.append(self._parse_fn())
+        if self._peek().kind == "use":
+            self._fail(self._peek(), "use must come before functions")
+        if self._peek().kind != "eof":
+            self._fail(
+                self._peek(),
+                f"expected a function, found {self._describe(self._peek())}",
+            )
+        return Module(
+            name.value,
+            self._span(name),
+            uses,
+            funcs,
+            self._span(module_tok),
+            self.path,
+        )
+
+    def _parse_use(self) -> tuple[str, Span]:
+        self._expect("use")
+        name = self._expect_ident()
+        self._expect("newline")
+        return name.value, self._span(name)
+
+    def _parse_fn(self) -> Func:
+        fn_tok = self._expect("fn")
+        name = self._expect_ident()
+        self._expect("(")
+        params = self._parse_params()
+        self._expect("->")
+        ret = self._parse_type()
+        self._expect("newline")
+        body: list[Stmt] | None = None
+        if self._peek().kind == "indent":
+            if self.interface:
+                self._fail(
+                    self._peek(),
+                    "an interface file cannot give a function a body",
+                )
+            self._bump()
+            body = self._parse_stmts()
+            self._expect("dedent")
+        elif not self.interface:
+            self._fail(self._peek(), f"function {name.value} needs a body")
+        return Func(name.value, params, ret, body, self._span(fn_tok))
+
+    def _parse_params(self) -> list[Param]:
+        params: list[Param] = []
+        if self._peek().kind != ")":
+            params.append(self._parse_param())
+            while self._peek().kind == ",":
+                self._bump()
+                if self._peek().kind == ")":
+                    self._fail(self._peek(), "expected a parameter")
+                params.append(self._parse_param())
+        self._expect(")")
+        return params
+
+    def _parse_param(self) -> Param:
+        name = self._expect_ident()
+        self._expect(":")
+        return Param(name.value, self._parse_type(), self._span(name))
+
+    def _parse_type(self) -> TypeRef:
+        name = self._expect_ident()
+        return TypeRef(name.value, self._span(name))
+
+    def _parse_stmts(self) -> list[Stmt]:
+        stmts: list[Stmt] = []
+        while self._peek().kind not in {"dedent", "eof"}:
+            stmts.append(self._parse_stmt())
+        if not stmts:
+            self._fail(self._peek(), "expected a statement")
+        return stmts
+
+    def _parse_stmt(self) -> Stmt:
+        kind = self._peek().kind
+        if kind == "let":
+            return self._parse_let()
+        if kind == "return":
+            return self._parse_return()
+        if kind == "if":
+            return self._parse_if()
+        if kind == "else":
+            self._fail(self._peek(), "else without if")
+        if kind == "ident" and self._lookahead(1).kind == "=":
+            return self._parse_assign()
+        expr = self._parse_expr()
+        if not isinstance(expr, Call):
+            self._fail(self._peek(), "expected a function call")
+        self._expect("newline")
+        return ExprStmt(expr, expr.span)
+
+    def _parse_let(self) -> Let:
+        self._expect("let")
+        name = self._expect_ident()
+        type_ref: TypeRef | None = None
+        init: Expr | None = None
+        if self._peek().kind == ":":
+            self._bump()
+            type_ref = self._parse_type()
+        if self._peek().kind == "=":
+            self._bump()
+            init = self._parse_expr()
+        if type_ref is None and init is None:
+            self._fail(self._peek(), "let needs a type or a value")
+        self._expect("newline")
+        return Let(name.value, type_ref, init, self._span(name))
+
+    def _parse_assign(self) -> Assign:
+        name = self._expect_ident()
+        self._expect("=")
+        expr = self._parse_expr()
+        self._expect("newline")
+        return Assign(name.value, expr, self._span(name))
+
+    def _parse_return(self) -> Return:
+        ret_tok = self._expect("return")
+        expr = self._parse_expr()
+        self._expect("newline")
+        return Return(expr, self._span(ret_tok))
+
+    def _parse_if(self) -> If:
+        if_tok = self._expect("if")
+        cond = self._parse_expr()
+        self._expect("newline")
+        self._expect("indent")
+        then_body = self._parse_stmts()
+        self._expect("dedent")
+        else_body: list[Stmt] | None = None
+        if self._peek().kind == "else":
+            self._bump()
+            self._expect("newline")
+            self._expect("indent")
+            else_body = self._parse_stmts()
+            self._expect("dedent")
+        return If(cond, then_body, else_body, self._span(if_tok))
+
+    def _parse_expr(self, level: int = 0) -> Expr:
+        if level >= len(LOWEST_FIRST):
+            return self._parse_unary()
+        left = self._parse_expr(level + 1)
+        operators = LOWEST_FIRST[level]
+        while self._peek().kind in operators:
+            op = self._bump()
+            right = self._parse_expr(level + 1)
+            left = Binary(op.kind, left, right, self._span(op))
+        return left
+
+    def _parse_unary(self) -> Expr:
+        if self._peek().kind in {"!", "-"}:
+            op = self._bump()
+            expr = self._parse_unary()
+            return Unary(op.kind, expr, self._span(op))
+        return self._parse_postfix()
+
+    def _parse_postfix(self) -> Expr:
+        expr = self._parse_primary()
+        if self._peek().kind == ".":
+            if not isinstance(expr, Name):
+                self._fail(self._peek(), "expected a module name")
+            self._bump()
+            field = self._expect_ident()
+            self._expect("(")
+            args = self._parse_args()
+            select = Select(expr.name, field.value, self._span(field))
+            return Call(select, args, expr.span)
+        if self._peek().kind == "(":
+            if not isinstance(expr, Name):
+                self._fail(self._peek(), "expected a function name")
+            self._bump()
+            args = self._parse_args()
+            return Call(expr, args, expr.span)
+        return expr
+
+    def _parse_args(self) -> list[Expr]:
+        args: list[Expr] = []
+        if self._peek().kind != ")":
+            args.append(self._parse_expr())
+            while self._peek().kind == ",":
+                self._bump()
+                if self._peek().kind == ")":
+                    self._fail(self._peek(), "expected an expression")
+                args.append(self._parse_expr())
+        self._expect(")")
+        return args
+
+    def _parse_primary(self) -> Expr:
+        tok = self._peek()
+        if tok.kind == "int":
+            self._bump()
+            return IntLit(int(tok.value), self._span(tok))
+        if tok.kind == "string":
+            self._bump()
+            return StringLit(tok.value, self._span(tok))
+        if tok.kind == "true":
+            self._bump()
+            return BoolLit(True, self._span(tok))
+        if tok.kind == "false":
+            self._bump()
+            return BoolLit(False, self._span(tok))
+        if tok.kind == "ident":
+            self._bump()
+            return Name(tok.value, self._span(tok))
+        if tok.kind == "(":
+            self._bump()
+            expr = self._parse_expr()
+            self._expect(")")
+            return expr
+        self._fail(tok, f"expected an expression, found {self._describe(tok)}")
+
+    def _peek(self) -> Tok:
+        return self.tokens[self.index]
+
+    def _lookahead(self, offset: int) -> Tok:
+        index = self.index + offset
+        if index >= len(self.tokens):
+            return self.tokens[-1]
+        return self.tokens[index]
+
+    def _bump(self) -> Tok:
+        tok = self.tokens[self.index]
+        if tok.kind != "eof":
+            self.index += 1
+        return tok
+
+    def _expect(self, kind: str) -> Tok:
+        tok = self._peek()
+        if tok.kind != kind:
+            self._fail(tok, f"expected {self._kind_name(kind)}, found {self._describe(tok)}")
+        return self._bump()
+
+    def _expect_ident(self) -> Tok:
+        tok = self._peek()
+        if tok.kind != "ident":
+            self._fail(tok, f"expected a name, found {self._describe(tok)}")
+        return self._bump()
+
+    def _span(self, tok: Tok) -> Span:
+        return Span(self.path, tok.line, tok.column)
+
+    def _fail(self, tok: Tok, message: str) -> None:
+        raise LocatedError(Diagnostic(self.path, tok.line, tok.column, message))
+
+    def _kind_name(self, kind: str) -> str:
+        names = {
+            "newline": "newline",
+            "indent": "an indented block",
+            "dedent": "end of block",
+            "eof": "end of file",
+            "ident": "a name",
+        }
+        if kind in names:
+            return names[kind]
+        return f"'{kind}'"
+
+    def _describe(self, tok: Tok) -> str:
+        if tok.kind == "eof":
+            return "end of file"
+        if tok.kind == "newline":
+            return "newline"
+        if tok.kind == "indent":
+            return "an indented block"
+        if tok.kind == "dedent":
+            return "end of block"
+        if tok.kind == "ident":
+            return f"name {tok.value}"
+        if tok.kind == "int":
+            return f"integer {tok.value}"
+        if tok.kind == "string":
+            return "string"
+        return f"'{tok.value}'"
+
+
+def parse(text: str, path: str, interface: bool) -> Module:
+    return Parser(lex(text, path), path, interface).parse_module()

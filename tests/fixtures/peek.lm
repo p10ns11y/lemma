@@ -1,0 +1,7 @@
+module peek
+
+use box
+
+fn main() -> i32
+    print(box.hidden())
+    return 0
