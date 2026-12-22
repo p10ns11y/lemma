@@ -13,13 +13,33 @@ KEYWORDS = {
     "return",
     "if",
     "else",
+    "while",
     "use",
     "true",
     "false",
+    "struct",
+    "enum",
+    "axiom",
+    "invariant",
+    "forall",
 }
 
-TWO_CHAR = {"->", "==", "!=", "<=", ">=", "&&", "||"}
-ONE_CHAR = set("():,=+-*/%!<>.")
+THREE_CHAR = {"<=>"}
+TWO_CHAR = {"->", "==", "!=", "<=", ">=", "&&", "||", "=>", ":="}
+ONE_CHAR = set("():,=+-*/%!<>.[{}]")
+UNICODE_OPS = {
+    "→": "->",
+    "∧": "&&",
+    "∨": "||",
+    "¬": "!",
+    "≠": "!=",
+    "≤": "<=",
+    "≥": ">=",
+    "⇒": "=>",
+    "⇔": "<=>",
+    "≔": ":=",
+    "∀": "forall",
+}
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
 
 
@@ -125,10 +145,19 @@ def _tokenize_line(
             tokens.append(Tok(kind, text, line_no, column))
             index = end
             continue
+        triple = code[index : index + 3]
+        if triple in THREE_CHAR:
+            tokens.append(Tok(triple, triple, line_no, column))
+            index += 3
+            continue
         pair = code[index : index + 2]
         if pair in TWO_CHAR:
             tokens.append(Tok(pair, pair, line_no, column))
             index += 2
+            continue
+        if char in UNICODE_OPS:
+            tokens.append(Tok(UNICODE_OPS[char], char, line_no, column))
+            index += 1
             continue
         if char in ONE_CHAR:
             tokens.append(Tok(char, char, line_no, column))

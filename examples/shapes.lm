@@ -1,0 +1,16 @@
+module shapes
+
+use geom
+
+fn main() -> i32
+    let p1: geom.Point ≔ geom.Point { x: 3, y: 4 }
+    let p2: geom.Point ≔ geom.Point { x: -2, y: 5 }
+    let origin: geom.Point ≔ geom.Point { x: 0, y: 0 }
+    let pts: []geom.Point ≔ [p1, p2, origin]
+    let total: i32 = geom.sum_manhattan(pts)
+    let is_first: bool = geom.classify(p1) == geom.Quadrant.First
+    let is_origin: bool = geom.classify(origin) == geom.Quadrant.Origin
+    print(total)
+    print(is_first)
+    print(is_origin)
+    return 0

@@ -1,0 +1,33 @@
+module geom
+
+struct Point
+    x: i32
+    y: i32
+
+enum Quadrant
+    Origin
+    First
+    Other
+
+fn abs_i32(n: i32) -> i32
+    if n < 0
+        return -n
+    return n
+
+fn manhattan(p: Point) -> i32
+    return abs_i32(p.x) + abs_i32(p.y)
+
+fn classify(p: Point) -> Quadrant
+    if p.x == 0 ∧ p.y == 0
+        return Quadrant.Origin
+    if p.x > 0 ∧ p.y > 0
+        return Quadrant.First
+    return Quadrant.Other
+
+fn sum_manhattan(pts: []Point) -> i32
+    let total: i32 ≔ 0
+    let i: i32 ≔ 0
+    while i < len(pts)
+        total = total + manhattan(pts[i])
+        i = i + 1
+    return total

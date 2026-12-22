@@ -82,6 +82,93 @@ def test_hello_and_calc(tmp: Path) -> None:
     ran = run_binary(init)
     expect(ran.stdout == "3\n", repr(ran.stdout))
 
+    shapes = tmp / "shapes"
+    proc = compile_source("examples/shapes.lm", shapes)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(shapes)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "14\ntrue\ntrue\n", repr(ran.stdout))
+
+
+def test_phase1_checks_and_bounds(tmp: Path) -> None:
+    def write_case(name: str, source: str, iface: str | None = None) -> Path:
+        case_dir = tmp / name
+        case_dir.mkdir(parents=True, exist_ok=True)
+        lm = case_dir / f"{name}.lm"
+        lm.write_text(source, encoding="utf-8")
+        if iface is not None:
+            (case_dir / f"{name}.lmi").write_text(iface, encoding="utf-8")
+        return lm
+
+    # 1. Non-bool axiom body is rejected
+    bad_spec = write_case(
+        "bad_spec",
+        "module bad_spec\n\nfn main() -> i32\n    return 0\n",
+        "module bad_spec\n\nfn main() -> i32\naxiom bad: ∀ x: i32. x + 1\n",
+    )
+    proc = compile_source(str(bad_spec), tmp / "bad_spec_bin")
+    expect(proc.returncode == 1, "non-bool axiom compiled")
+    expect("expected bool, found i32" in proc.stderr, proc.stderr)
+
+    # 2. Impure print inside invariant is rejected
+    impure_spec = write_case(
+        "impure_spec",
+        "module impure_spec\n\nfn main() -> i32\n    return 0\n",
+        "module impure_spec\n\nfn main() -> i32\ninvariant bad: print(1)\n",
+    )
+    proc = compile_source(str(impure_spec), tmp / "impure_spec_bin")
+    expect(proc.returncode == 1, "impure invariant compiled")
+    expect("print cannot be used in a specification" in proc.stderr, proc.stderr)
+
+    # 3. Variable assigned only inside while is still uninitialized after while
+    while_uninit = write_case(
+        "while_uninit",
+        "module while_uninit\n\nfn main() -> i32\n    let x: i32\n    let i: i32 = 0\n    while i < 1\n        x = 5\n        i = 1\n    return x\n",
+    )
+    proc = compile_source(str(while_uninit), tmp / "while_uninit_bin")
+    expect(proc.returncode == 1, "uninitialized after while compiled")
+    expect("used before it is initialised" in proc.stderr, proc.stderr)
+
+    # 4. Returning a slice from a function is rejected (prevents dangling pointers)
+    ret_slice = write_case(
+        "ret_slice",
+        "module ret_slice\n\nfn make() -> []i32\n    return [1, 2]\n\nfn main() -> i32\n    return 0\n",
+    )
+    proc = compile_source(str(ret_slice), tmp / "ret_slice_bin")
+    expect(proc.returncode == 1, "returning slice compiled")
+    expect("cannot return a slice from a function" in proc.stderr, proc.stderr)
+
+    # 5. Missing struct field is rejected
+    bad_struct = write_case(
+        "bad_struct",
+        "module bad_struct\n\nstruct Pair\n    a: i32\n    b: i32\n\nfn main() -> i32\n    let p: Pair = Pair { a: 1 }\n    return p.a\n",
+    )
+    proc = compile_source(str(bad_struct), tmp / "bad_struct_bin")
+    expect(proc.returncode == 1, "missing struct field compiled")
+    expect("struct Pair is missing field b" in proc.stderr, proc.stderr)
+
+    # 6. Struct mismatch with .lmi is rejected
+    bad_lmi_struct = write_case(
+        "bad_lmi_struct",
+        "module bad_lmi_struct\n\nstruct S\n    a: i32\n\nfn main() -> i32\n    return 0\n",
+        "module bad_lmi_struct\n\nstruct S\n    a: bool\n\nfn main() -> i32\n",
+    )
+    proc = compile_source(str(bad_lmi_struct), tmp / "bad_lmi_struct_bin")
+    expect(proc.returncode == 1, "mismatched struct compiled")
+    expect("struct S does not match bad_lmi_struct.lmi" in proc.stderr, proc.stderr)
+
+    # 7. Runtime bounds check traps on out-of-bounds slice access
+    oob = write_case(
+        "oob",
+        "module oob\n\nfn main() -> i32\n    let xs: []i32 = [10, 20]\n    let v: i32 = xs[5]\n    print(v)\n    return 0\n",
+    )
+    oob_bin = tmp / "oob_bin"
+    proc = compile_source(str(oob), oob_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(oob_bin)
+    expect(ran.returncode != 0, "out-of-bounds slice access did not trap")
+    expect("out of bounds" in ran.stderr, ran.stderr)
+
 
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
@@ -144,6 +231,7 @@ def main() -> int:
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
+            lambda: test_phase1_checks_and_bounds(tmp),
         ]
         for test in tests:
             try:

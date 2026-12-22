@@ -8,10 +8,15 @@ from lemma.ast import (
     BoolLit,
     Call,
     Diagnostic,
+    EnumDecl,
+    EnumVariant,
     Expr,
     ExprStmt,
+    Field,
+    FieldAccess,
     Func,
     If,
+    Index,
     IntLit,
     Let,
     LocatedError,
@@ -20,15 +25,22 @@ from lemma.ast import (
     Param,
     Return,
     Select,
+    SliceLit,
     Span,
+    SpecDecl,
     Stmt,
     StringLit,
+    StructDecl,
+    StructLit,
     TypeRef,
     Unary,
+    While,
 )
 from lemma.lex import Tok, lex
 
 LOWEST_FIRST = [
+    {"<=>"},
+    {"=>"},
     {"||"},
     {"&&"},
     {"==", "!=", "<", ">", "<=", ">="},
@@ -54,8 +66,19 @@ class Parser:
         while self._peek().kind == "use":
             uses.append(self._parse_use())
         funcs: list[Func] = []
-        while self._peek().kind == "fn":
-            funcs.append(self._parse_fn())
+        structs: list[StructDecl] = []
+        enums: list[EnumDecl] = []
+        specs: list[SpecDecl] = []
+        while self._peek().kind in {"fn", "struct", "enum", "axiom", "invariant"}:
+            kind = self._peek().kind
+            if kind == "fn":
+                funcs.append(self._parse_fn())
+            elif kind == "struct":
+                structs.append(self._parse_struct())
+            elif kind == "enum":
+                enums.append(self._parse_enum())
+            else:
+                specs.append(self._parse_spec())
         if self._peek().kind == "use":
             self._fail(self._peek(), "use must come before functions")
         if self._peek().kind != "eof":
@@ -70,7 +93,64 @@ class Parser:
             funcs,
             self._span(module_tok),
             self.path,
+            structs,
+            enums,
+            specs,
         )
+
+    def _parse_struct(self) -> StructDecl:
+        struct_tok = self._expect("struct")
+        name = self._expect_ident()
+        self._expect("newline")
+        self._expect("indent")
+        fields: list[Field] = []
+        while self._peek().kind not in {"dedent", "eof"}:
+            field_name = self._expect_ident()
+            self._expect(":")
+            field_type = self._parse_type()
+            self._expect("newline")
+            fields.append(Field(field_name.value, field_type, self._span(field_name)))
+        if not fields:
+            self._fail(self._peek(), f"struct {name.value} needs at least one field")
+        self._expect("dedent")
+        return StructDecl(name.value, fields, self._span(struct_tok))
+
+    def _parse_enum(self) -> EnumDecl:
+        enum_tok = self._expect("enum")
+        name = self._expect_ident()
+        self._expect("newline")
+        self._expect("indent")
+        variants: list[EnumVariant] = []
+        while self._peek().kind not in {"dedent", "eof"}:
+            variant = self._expect_ident()
+            self._expect("newline")
+            variants.append(EnumVariant(variant.value, self._span(variant)))
+        if not variants:
+            self._fail(self._peek(), f"enum {name.value} needs at least one variant")
+        self._expect("dedent")
+        return EnumDecl(name.value, variants, self._span(enum_tok))
+
+    def _parse_spec(self) -> SpecDecl:
+        kind_tok = self._bump()
+        name = self._expect_ident()
+        if self._peek().kind in {":", ":="}:
+            self._bump()
+        else:
+            self._fail(
+                self._peek(),
+                f"expected ':' or ':=', found {self._describe(self._peek())}",
+            )
+        params: list[Param] = []
+        if self._peek().kind == "forall":
+            self._bump()
+            params.append(self._parse_param())
+            while self._peek().kind == ",":
+                self._bump()
+                params.append(self._parse_param())
+            self._expect(".")
+        body = self._parse_expr()
+        self._expect("newline")
+        return SpecDecl(kind_tok.kind, name.value, params, body, self._span(kind_tok))
 
     def _parse_use(self) -> tuple[str, Span]:
         self._expect("use")
@@ -118,8 +198,27 @@ class Parser:
         return Param(name.value, self._parse_type(), self._span(name))
 
     def _parse_type(self) -> TypeRef:
+        is_slice = False
+        if self._peek().kind == "[":
+            self._bump()
+            self._expect("]")
+            is_slice = True
         name = self._expect_ident()
-        return TypeRef(name.value, self._span(name))
+        if (
+            self._peek().kind == "."
+            and self._lookahead(1).kind == "ident"
+            and self._lookahead(1).line == self._peek().line
+            and self._lookahead(1).column == self._peek().column + 1
+        ):
+            self._bump()
+            member = self._expect_ident()
+            return TypeRef(
+                member.value,
+                self._span(member),
+                is_slice=is_slice,
+                module=name.value,
+            )
+        return TypeRef(name.value, self._span(name), is_slice=is_slice)
 
     def _parse_stmts(self) -> list[Stmt]:
         stmts: list[Stmt] = []
@@ -137,6 +236,8 @@ class Parser:
             return self._parse_return()
         if kind == "if":
             return self._parse_if()
+        if kind == "while":
+            return self._parse_while()
         if kind == "else":
             self._fail(self._peek(), "else without if")
         if kind == "ident" and self._lookahead(1).kind == "=":
@@ -155,7 +256,7 @@ class Parser:
         if self._peek().kind == ":":
             self._bump()
             type_ref = self._parse_type()
-        if self._peek().kind == "=":
+        if self._peek().kind in {"=", ":="}:
             self._bump()
             init = self._parse_expr()
         if type_ref is None and init is None:
@@ -192,6 +293,15 @@ class Parser:
             self._expect("dedent")
         return If(cond, then_body, else_body, self._span(if_tok))
 
+    def _parse_while(self) -> While:
+        while_tok = self._expect("while")
+        cond = self._parse_expr()
+        self._expect("newline")
+        self._expect("indent")
+        body = self._parse_stmts()
+        self._expect("dedent")
+        return While(cond, body, self._span(while_tok))
+
     def _parse_expr(self, level: int = 0) -> Expr:
         if level >= len(LOWEST_FIRST):
             return self._parse_unary()
@@ -212,22 +322,63 @@ class Parser:
 
     def _parse_postfix(self) -> Expr:
         expr = self._parse_primary()
-        if self._peek().kind == ".":
-            if not isinstance(expr, Name):
-                self._fail(self._peek(), "expected a module name")
-            self._bump()
-            field = self._expect_ident()
-            self._expect("(")
-            args = self._parse_args()
-            select = Select(expr.name, field.value, self._span(field))
-            return Call(select, args, expr.span)
-        if self._peek().kind == "(":
-            if not isinstance(expr, Name):
-                self._fail(self._peek(), "expected a function name")
-            self._bump()
-            args = self._parse_args()
-            return Call(expr, args, expr.span)
+        while True:
+            if self._peek().kind == ".":
+                self._bump()
+                field = self._expect_ident()
+                if self._peek().kind == "(" and isinstance(expr, Name):
+                    self._bump()
+                    args = self._parse_args()
+                    select = Select(expr.name, field.value, self._span(field))
+                    expr = Call(select, args, expr.span)
+                    continue
+                if self._peek().kind == "{" and isinstance(expr, Name):
+                    self._bump()
+                    fields = self._parse_struct_fields()
+                    expr = StructLit(expr.name, field.value, fields, expr.span)
+                    continue
+                expr = FieldAccess(expr, field.value, self._span(field))
+                continue
+            if self._peek().kind == "(":
+                if not isinstance(expr, Name):
+                    self._fail(self._peek(), "expected a function name")
+                self._bump()
+                args = self._parse_args()
+                expr = Call(expr, args, expr.span)
+                continue
+            if self._peek().kind == "{":
+                if not isinstance(expr, Name):
+                    self._fail(self._peek(), "expected a struct name")
+                self._bump()
+                fields = self._parse_struct_fields()
+                expr = StructLit(None, expr.name, fields, expr.span)
+                continue
+            if self._peek().kind == "[":
+                bracket = self._bump()
+                index = self._parse_expr()
+                self._expect("]")
+                expr = Index(expr, index, self._span(bracket))
+                continue
+            break
         return expr
+
+    def _parse_struct_fields(self) -> list[tuple[str, Expr, Span]]:
+        fields: list[tuple[str, Expr, Span]] = []
+        if self._peek().kind != "}":
+            fields.append(self._parse_struct_field())
+            while self._peek().kind == ",":
+                self._bump()
+                if self._peek().kind == "}":
+                    self._fail(self._peek(), "expected a field")
+                fields.append(self._parse_struct_field())
+        self._expect("}")
+        return fields
+
+    def _parse_struct_field(self) -> tuple[str, Expr, Span]:
+        name = self._expect_ident()
+        self._expect(":")
+        value = self._parse_expr()
+        return name.value, value, self._span(name)
 
     def _parse_args(self) -> list[Expr]:
         args: list[Expr] = []
@@ -263,6 +414,18 @@ class Parser:
             expr = self._parse_expr()
             self._expect(")")
             return expr
+        if tok.kind == "[":
+            self._bump()
+            elements: list[Expr] = []
+            if self._peek().kind != "]":
+                elements.append(self._parse_expr())
+                while self._peek().kind == ",":
+                    self._bump()
+                    if self._peek().kind == "]":
+                        self._fail(self._peek(), "expected an expression")
+                    elements.append(self._parse_expr())
+            self._expect("]")
+            return SliceLit(elements, self._span(tok))
         self._fail(tok, f"expected an expression, found {self._describe(tok)}")
 
     def _peek(self) -> Tok:

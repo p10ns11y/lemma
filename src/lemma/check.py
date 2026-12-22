@@ -15,10 +15,13 @@ from lemma.ast import (
     BoolLit,
     Call,
     Diagnostic,
+    EnumDecl,
     Expr,
     ExprStmt,
+    FieldAccess,
     Func,
     If,
+    Index,
     IntLit,
     Let,
     Module,
@@ -26,14 +29,19 @@ from lemma.ast import (
     Program,
     Return,
     Select,
+    SliceLit,
     Span,
+    SpecDecl,
     Stmt,
     StringLit,
+    StructDecl,
+    StructLit,
     TypeRef,
     Unary,
+    While,
 )
 
-TYPES = {"i32", "bool", "string"}
+PRIMITIVES = {"i32", "bool", "string"}
 ERROR = "error"
 I32_MIN = -2147483648
 I32_MAX = 2147483647
@@ -47,15 +55,62 @@ class Sig:
 
 
 @dataclass
+class StructInfo:
+    module: str
+    name: str
+    fields: list[tuple[str, str]]
+    decl: StructDecl
+
+
+@dataclass
+class EnumInfo:
+    module: str
+    name: str
+    variants: list[str]
+    decl: EnumDecl
+
+
+@dataclass
 class Frame:
     types: dict[str, str]
     assigned: set[str]
+
+
+def is_slice_type(ty: str) -> bool:
+    return ty.startswith("[]")
+
+
+def slice_elem(ty: str) -> str:
+    return ty[2:]
+
+
+def is_struct_type(ty: str) -> bool:
+    return ty.startswith("struct:")
+
+
+def is_enum_type(ty: str) -> bool:
+    return ty.startswith("enum:")
+
+
+def parse_named_type(ty: str) -> tuple[str, str]:
+    _, mod, name = ty.split(":", 2)
+    return mod, name
+
+
+def format_type(ty: str, current_module: str = "") -> str:
+    if is_slice_type(ty):
+        return f"[]{format_type(slice_elem(ty), current_module)}"
+    if is_struct_type(ty) or is_enum_type(ty):
+        mod, name = parse_named_type(ty)
+        return name if mod == current_module else f"{mod}.{name}"
+    return ty
 
 
 def verify(program: Program) -> list[Diagnostic]:
     checker = Checker(program)
     checker.check_structure()
     checker.check_bodies()
+    checker.check_specs()
     return checker.diagnostics
 
 
@@ -65,40 +120,211 @@ class Checker:
         self.diagnostics: list[Diagnostic] = []
         self.source_sigs: dict[str, dict[str, Sig]] = {}
         self.interface_sigs: dict[str, dict[str, Sig]] = {}
+        self.source_structs: dict[str, dict[str, StructInfo]] = {}
+        self.interface_structs: dict[str, dict[str, StructInfo]] = {}
+        self.source_enums: dict[str, dict[str, EnumInfo]] = {}
+        self.interface_enums: dict[str, dict[str, EnumInfo]] = {}
         self.func_sigs: dict[int, Sig] = {}
         self.frames: list[Frame] = []
         self.module_name = ""
         self.module: Module | None = None
         self.func_names: set[str] = set()
         self.ret = ERROR
+        self.in_spec = False
+        self.in_interface_spec = False
 
     def check_structure(self) -> None:
+        # Pass 1a: module names, uses, and type declarations (names only)
         for name, pair in self.program.modules.items():
             self._check_module_name(name, pair.source)
             if pair.interface is not None:
                 self._check_module_name(name, pair.interface)
             self._check_uses(pair.source)
+            self.source_structs[name] = {}
+            self.source_enums[name] = {}
+            self.interface_structs[name] = {}
+            self.interface_enums[name] = {}
+            self._register_types(
+                name,
+                pair.source,
+                self.source_structs[name],
+                self.source_enums[name],
+            )
+            if pair.interface is not None:
+                self._register_types(
+                    name,
+                    pair.interface,
+                    self.interface_structs[name],
+                    self.interface_enums[name],
+                )
+
+        # Pass 1b: resolve struct fields, function signatures, and match interfaces
+        for name, pair in self.program.modules.items():
+            self.module_name = name
+            self.module = pair.source
+            self._resolve_struct_fields(
+                pair.source.structs, self.source_structs[name], is_interface=False
+            )
+            if pair.interface is not None:
+                self.module = pair.interface
+                self._resolve_struct_fields(
+                    pair.interface.structs,
+                    self.interface_structs[name],
+                    is_interface=True,
+                )
+                self._match_interface_types(name, pair.interface)
+
+            self.module = pair.source
             self.source_sigs[name] = {}
             func_names = [func.name for func in pair.source.funcs]
-            self._collect_funcs(pair.source.funcs, func_names, self.source_sigs[name])
+            self._collect_funcs(
+                pair.source.funcs, func_names, self.source_sigs[name], is_interface=False
+            )
             self.interface_sigs[name] = {}
             if pair.interface is not None:
+                self.module = pair.interface
                 iface_names = [func.name for func in pair.interface.funcs]
                 self._collect_funcs(
                     pair.interface.funcs,
                     iface_names,
                     self.interface_sigs[name],
+                    is_interface=True,
                 )
                 self._match_interface(name, pair.interface.funcs)
+            self.module = pair.source
             self._check_main(name, pair.source)
 
     def check_bodies(self) -> None:
+        self.in_spec = False
+        self.in_interface_spec = False
         for name, pair in self.program.modules.items():
             self.module_name = name
             self.module = pair.source
             self.func_names = set(self.source_sigs[name])
             for func in pair.source.funcs:
                 self._check_function(func)
+
+    def check_specs(self) -> None:
+        self.in_spec = True
+        for name, pair in self.program.modules.items():
+            self.module_name = name
+            if pair.interface is not None:
+                self.module = pair.interface
+                self.in_interface_spec = True
+                self.func_names = set(self.interface_sigs[name])
+                self._check_module_specs(pair.interface.specs)
+            self.module = pair.source
+            self.in_interface_spec = False
+            self.func_names = set(self.source_sigs[name])
+            self._check_module_specs(pair.source.specs)
+        self.in_spec = False
+        self.in_interface_spec = False
+
+    def _check_module_specs(self, specs: list[SpecDecl]) -> None:
+        seen: set[str] = set()
+        for spec in specs:
+            if spec.name in seen:
+                self._report(spec.span, f"{spec.kind} {spec.name} is already defined")
+            seen.add(spec.name)
+            frame = Frame({}, set())
+            param_seen: set[str] = set()
+            for param in spec.params:
+                if param.name in param_seen:
+                    self._report(param.span, f"parameter {param.name} is repeated")
+                    continue
+                param_seen.add(param.name)
+                ty = self._resolve_type(param.type, is_interface=self.in_interface_spec)
+                frame.types[param.name] = ty
+                frame.assigned.add(param.name)
+            self.frames = [frame]
+            body_ty = self._check_expr(spec.body)
+            self._expect(body_ty, "bool", spec.body.span)
+
+    def _register_types(
+        self,
+        module_name: str,
+        module: Module,
+        structs_dest: dict[str, StructInfo],
+        enums_dest: dict[str, EnumInfo],
+    ) -> None:
+        seen: set[str] = set()
+        for decl in module.structs:
+            if decl.name in PRIMITIVES or decl.name in seen:
+                self._report(decl.span, f"type {decl.name} is already defined")
+            else:
+                seen.add(decl.name)
+                structs_dest[decl.name] = StructInfo(module_name, decl.name, [], decl)
+        for decl in module.enums:
+            if decl.name in PRIMITIVES or decl.name in seen:
+                self._report(decl.span, f"type {decl.name} is already defined")
+            else:
+                seen.add(decl.name)
+                variants: list[str] = []
+                v_seen: set[str] = set()
+                for variant in decl.variants:
+                    if variant.name in v_seen:
+                        self._report(
+                            variant.span, f"variant {variant.name} is repeated"
+                        )
+                    else:
+                        v_seen.add(variant.name)
+                        variants.append(variant.name)
+                enums_dest[decl.name] = EnumInfo(
+                    module_name, decl.name, variants, decl
+                )
+
+    def _resolve_struct_fields(
+        self,
+        decls: list[StructDecl],
+        dest: dict[str, StructInfo],
+        is_interface: bool,
+    ) -> None:
+        for decl in decls:
+            info = dest.get(decl.name)
+            if info is None or info.decl is not decl:
+                continue
+            fields: list[tuple[str, str]] = []
+            seen: set[str] = set()
+            for field in decl.fields:
+                if field.name in seen:
+                    self._report(field.span, f"field {field.name} is repeated")
+                    continue
+                seen.add(field.name)
+                ty = self._resolve_type(field.type, is_interface=is_interface)
+                fields.append((field.name, ty))
+            info.fields = fields
+
+    def _match_interface_types(self, module_name: str, iface: Module) -> None:
+        src_structs = self.source_structs[module_name]
+        for decl in iface.structs:
+            found = src_structs.get(decl.name)
+            if found is None:
+                self._report(
+                    decl.span,
+                    f"{module_name}.lmi declares struct {decl.name} "
+                    f"but {module_name}.lm does not define it",
+                )
+                continue
+            if not _same_struct(found.decl, decl):
+                self._report(
+                    found.decl.span,
+                    f"struct {decl.name} does not match {module_name}.lmi",
+                )
+        src_enums = self.source_enums[module_name]
+        for decl in iface.enums:
+            found = src_enums.get(decl.name)
+            if found is None:
+                self._report(
+                    decl.span,
+                    f"{module_name}.lmi declares enum {decl.name} "
+                    f"but {module_name}.lm does not define it",
+                )
+                continue
+            if not _same_enum(found.decl, decl):
+                self._report(
+                    found.decl.span,
+                    f"enum {decl.name} does not match {module_name}.lmi",
+                )
 
     def _check_module_name(self, expected: str, module: Module) -> None:
         stem = Path(module.path).stem
@@ -122,6 +348,7 @@ class Checker:
         funcs: list[Func],
         func_names: list[str],
         dest: dict[str, Sig],
+        is_interface: bool,
     ) -> None:
         seen: set[str] = set()
         names = set(func_names)
@@ -129,12 +356,14 @@ class Checker:
             if func.name in seen:
                 self._report(func.span, f"function {func.name} is already defined")
             seen.add(func.name)
-            sig = self._make_sig(func, names)
+            sig = self._make_sig(func, names, is_interface=is_interface)
             self.func_sigs[id(func)] = sig
             if func.name not in dest:
                 dest[func.name] = sig
 
-    def _make_sig(self, func: Func, func_names: set[str]) -> Sig:
+    def _make_sig(
+        self, func: Func, func_names: set[str], is_interface: bool
+    ) -> Sig:
         params: list[tuple[str, str]] = []
         seen: set[str] = set()
         for param in func.params:
@@ -144,8 +373,17 @@ class Checker:
                 seen.add(param.name)
                 if param.name in func_names:
                     self._report(param.span, f"{param.name} is already a function")
-                params.append((param.name, self._resolve_type(param.type)))
-        return Sig(params, self._resolve_type(func.ret), func)
+                params.append(
+                    (
+                        param.name,
+                        self._resolve_type(param.type, is_interface=is_interface),
+                    )
+                )
+        ret = self._resolve_type(func.ret, is_interface=is_interface)
+        if is_slice_type(ret):
+            self._report(func.ret.span, "cannot return a slice from a function")
+            ret = ERROR
+        return Sig(params, ret, func)
 
     def _match_interface(self, module_name: str, funcs: list[Func]) -> None:
         source = self.source_sigs[module_name]
@@ -216,6 +454,8 @@ class Checker:
             self._check_return(stmt)
         elif isinstance(stmt, If):
             self._check_if(stmt)
+        elif isinstance(stmt, While):
+            self._check_while(stmt)
         elif isinstance(stmt, ExprStmt):
             self._check_expr_stmt(stmt)
         else:
@@ -227,8 +467,16 @@ class Checker:
         existing = self._lookup(stmt.name)
         if existing is not None:
             self._report(stmt.span, f"{stmt.name} is already declared")
-        declared = self._resolve_type(stmt.type) if stmt.type is not None else None
-        init_ty = self._check_expr(stmt.init) if stmt.init is not None else None
+        declared = (
+            self._resolve_type(stmt.type, is_interface=False)
+            if stmt.type is not None
+            else None
+        )
+        init_ty = (
+            self._check_expr(stmt.init, expected=declared)
+            if stmt.init is not None
+            else None
+        )
         if declared is None and init_ty is None:
             self._report(stmt.span, "let needs a type or a value")
             ty = ERROR
@@ -246,7 +494,8 @@ class Checker:
 
     def _check_assign(self, stmt: Assign) -> None:
         found = self._lookup(stmt.name)
-        ty = self._check_expr(stmt.expr)
+        expected = found[0] if found is not None else None
+        ty = self._check_expr(stmt.expr, expected=expected)
         if found is None:
             self._report(stmt.span, f"{stmt.name} is not declared")
             return
@@ -255,7 +504,7 @@ class Checker:
         frame.assigned.add(stmt.name)
 
     def _check_return(self, stmt: Return) -> None:
-        ty = self._check_expr(stmt.expr)
+        ty = self._check_expr(stmt.expr, expected=self.ret)
         self._expect(ty, self.ret, stmt.expr.span)
 
     def _check_if(self, stmt: If) -> None:
@@ -279,13 +528,22 @@ class Checker:
             if found is not None:
                 found[1].assigned.add(name)
 
+    def _check_while(self, stmt: While) -> None:
+        cond_ty = self._check_expr(stmt.cond)
+        self._expect(cond_ty, "bool", stmt.cond.span)
+        snap = self._snapshot()
+        self.frames.append(Frame({}, set()))
+        self._check_stmts(stmt.body)
+        self.frames.pop()
+        self._restore(snap)
+
     def _check_expr_stmt(self, stmt: ExprStmt) -> None:
         if not isinstance(stmt.expr, Call):
             self._report(stmt.span, "expected a function call")
             return
         self._check_call(stmt.expr, need_value=False)
 
-    def _check_expr(self, expr: Expr) -> str:
+    def _check_expr(self, expr: Expr, expected: str | None = None) -> str:
         if isinstance(expr, IntLit):
             return self._check_int(expr)
         if isinstance(expr, BoolLit):
@@ -302,6 +560,14 @@ class Checker:
             return self._check_binary(expr)
         if isinstance(expr, Call):
             return self._check_call(expr, need_value=True)
+        if isinstance(expr, FieldAccess):
+            return self._check_field_access(expr)
+        if isinstance(expr, StructLit):
+            return self._check_struct_lit(expr)
+        if isinstance(expr, SliceLit):
+            return self._check_slice_lit(expr, expected=expected)
+        if isinstance(expr, Index):
+            return self._check_index(expr)
         raise AssertionError(type(expr))
 
     def _check_int(self, expr: IntLit) -> str:
@@ -366,7 +632,7 @@ class Checker:
             return result
         if expr.op in {"==", "!="}:
             return self._check_eq(expr, left, right)
-        if expr.op in {"&&", "||"}:
+        if expr.op in {"&&", "||", "=>", "<=>"}:
             ok = (
                 self._expect(left, "bool", expr.left.span) == "bool"
                 and self._expect(right, "bool", expr.right.span) == "bool"
@@ -395,22 +661,201 @@ class Checker:
             expr.ty = ERROR
             return ERROR
         if left != right:
-            self._report(expr.span, f"expected {left}, found {right}")
+            self._report(
+                expr.span,
+                f"expected {format_type(left, self.module_name)}, "
+                f"found {format_type(right, self.module_name)}",
+            )
             expr.ty = ERROR
             return ERROR
-        if left not in {"i32", "bool"}:
-            self._report(expr.span, "cannot compare strings")
+        if left not in {"i32", "bool"} and not is_enum_type(left):
+            if left == "string":
+                self._report(expr.span, "cannot compare strings")
+            else:
+                self._report(
+                    expr.span,
+                    f"cannot compare {format_type(left, self.module_name)}",
+                )
             expr.ty = ERROR
             return ERROR
         expr.ty = "bool"
         return "bool"
 
+    def _check_field_access(self, expr: FieldAccess) -> str:
+        # Local enum variant: EnumName.Variant
+        if isinstance(expr.target, Name) and self._lookup(expr.target.name) is None:
+            enum_map = (
+                self.interface_enums[self.module_name]
+                if self.in_interface_spec
+                else self.source_enums[self.module_name]
+            )
+            info = enum_map.get(expr.target.name)
+            if info is not None:
+                if expr.field not in info.variants:
+                    self._report(
+                        expr.span,
+                        f"enum {info.name} has no variant {expr.field}",
+                    )
+                    expr.ty = ERROR
+                    return ERROR
+                expr.enum_variant = (info.module, info.name, expr.field)
+                expr.ty = f"enum:{info.module}:{info.name}"
+                return expr.ty
+
+        # Imported enum variant: mod.EnumName.Variant
+        if (
+            isinstance(expr.target, FieldAccess)
+            and isinstance(expr.target.target, Name)
+            and self._lookup(expr.target.target.name) is None
+        ):
+            mod_name = expr.target.target.name
+            imported = {name for name, _span in self._current_module().uses}
+            if mod_name in imported:
+                info = self.interface_enums.get(mod_name, {}).get(expr.target.field)
+                if info is None:
+                    self._report(
+                        expr.target.span,
+                        f"{mod_name}.lmi does not declare enum {expr.target.field}",
+                    )
+                    expr.ty = ERROR
+                    return ERROR
+                if expr.field not in info.variants:
+                    self._report(
+                        expr.span,
+                        f"enum {mod_name}.{info.name} has no variant {expr.field}",
+                    )
+                    expr.ty = ERROR
+                    return ERROR
+                expr.enum_variant = (info.module, info.name, expr.field)
+                expr.ty = f"enum:{info.module}:{info.name}"
+                return expr.ty
+
+        target_ty = self._check_expr(expr.target)
+        if target_ty == ERROR:
+            expr.ty = ERROR
+            return ERROR
+        if not is_struct_type(target_ty):
+            self._report(
+                expr.span,
+                f"cannot access field {expr.field} on "
+                f"{format_type(target_ty, self.module_name)}",
+            )
+            expr.ty = ERROR
+            return ERROR
+        mod, struct_name = parse_named_type(target_ty)
+        info = self.source_structs.get(mod, {}).get(struct_name)
+        if info is None:
+            info = self.interface_structs.get(mod, {}).get(struct_name)
+        if info is None:
+            expr.ty = ERROR
+            return ERROR
+        for fname, fty in info.fields:
+            if fname == expr.field:
+                expr.ty = fty
+                return fty
+        self._report(expr.span, f"struct {struct_name} has no field {expr.field}")
+        expr.ty = ERROR
+        return ERROR
+
+    def _check_struct_lit(self, expr: StructLit) -> str:
+        info = self._lookup_struct(expr.module, expr.name, expr.span)
+        if info is None:
+            for _fname, val, _span in expr.fields:
+                self._check_expr(val)
+            expr.ty = ERROR
+            return ERROR
+        expected_fields = dict(info.fields)
+        seen: set[str] = set()
+        ok = True
+        for fname, val, fspan in expr.fields:
+            if fname in seen:
+                self._report(fspan, f"field {fname} is repeated")
+                self._check_expr(val)
+                ok = False
+                continue
+            seen.add(fname)
+            if fname not in expected_fields:
+                self._report(fspan, f"struct {info.name} has no field {fname}")
+                self._check_expr(val)
+                ok = False
+                continue
+            val_ty = self._check_expr(val, expected=expected_fields[fname])
+            if self._expect(val_ty, expected_fields[fname], val.span) == ERROR:
+                ok = False
+        for fname, _fty in info.fields:
+            if fname not in seen:
+                self._report(
+                    expr.span, f"struct {info.name} is missing field {fname}"
+                )
+                ok = False
+        expr.ty = f"struct:{info.module}:{info.name}" if ok else ERROR
+        return expr.ty
+
+    def _check_slice_lit(
+        self, expr: SliceLit, expected: str | None = None
+    ) -> str:
+        expected_elem = (
+            slice_elem(expected)
+            if expected is not None and is_slice_type(expected)
+            else None
+        )
+        if not expr.elements:
+            if expected is not None and is_slice_type(expected):
+                expr.ty = expected
+                return expected
+            self._report(expr.span, "empty slice needs a type")
+            expr.ty = ERROR
+            return ERROR
+        first_ty = self._check_expr(expr.elements[0], expected=expected_elem)
+        elem_ty = expected_elem if expected_elem is not None else first_ty
+        ok = self._expect(first_ty, elem_ty, expr.elements[0].span) != ERROR
+        for elem in expr.elements[1:]:
+            ty = self._check_expr(elem, expected=elem_ty)
+            if self._expect(ty, elem_ty, elem.span) == ERROR:
+                ok = False
+        if not ok or elem_ty == ERROR:
+            expr.ty = ERROR
+            return ERROR
+        expr.ty = f"[]{elem_ty}"
+        return expr.ty
+
+    def _check_index(self, expr: Index) -> str:
+        target_ty = self._check_expr(expr.target)
+        idx_ty = self._check_expr(expr.index)
+        idx_ok = self._expect(idx_ty, "i32", expr.index.span) == "i32"
+        if target_ty == ERROR:
+            expr.ty = ERROR
+            return ERROR
+        if not is_slice_type(target_ty):
+            self._report(
+                expr.target.span,
+                f"cannot index {format_type(target_ty, self.module_name)}",
+            )
+            expr.ty = ERROR
+            return ERROR
+        if not idx_ok:
+            expr.ty = ERROR
+            return ERROR
+        expr.ty = slice_elem(target_ty)
+        return expr.ty
+
     def _check_call(self, expr: Call, need_value: bool) -> str:
         callee = expr.callee
         if isinstance(callee, Name) and callee.name == "print":
+            if self.in_spec:
+                self._report(expr.span, "print cannot be used in a specification")
+                expr.ty = ERROR
+                return ERROR
             return self._check_print(expr, need_value)
+        if isinstance(callee, Name) and callee.name == "len":
+            return self._check_len(expr)
         if isinstance(callee, Name):
-            sig = self.source_sigs.get(self.module_name, {}).get(callee.name)
+            sigs = (
+                self.interface_sigs.get(self.module_name, {})
+                if self.in_interface_spec
+                else self.source_sigs.get(self.module_name, {})
+            )
+            sig = sigs.get(callee.name)
             if sig is None:
                 self._report(callee.span, f"unknown function {callee.name}")
                 self._check_each(expr.args)
@@ -420,6 +865,29 @@ class Checker:
         if isinstance(callee, Select):
             return self._check_select(expr, callee)
         raise AssertionError(type(callee))
+
+    def _check_len(self, expr: Call) -> str:
+        if len(expr.args) != 1:
+            self._report(
+                expr.span,
+                f"len expects {_arguments(1)}, found {_arguments(len(expr.args))}",
+            )
+            self._check_each(expr.args)
+            expr.ty = ERROR
+            return ERROR
+        ty = self._check_expr(expr.args[0])
+        if ty == ERROR:
+            expr.ty = ERROR
+            return ERROR
+        if not is_slice_type(ty):
+            self._report(
+                expr.args[0].span,
+                f"len expects a slice, found {format_type(ty, self.module_name)}",
+            )
+            expr.ty = ERROR
+            return ERROR
+        expr.ty = "i32"
+        return "i32"
 
     def _check_print(self, expr: Call, need_value: bool) -> str:
         if len(expr.args) != 1:
@@ -438,8 +906,11 @@ class Checker:
         if ty == ERROR:
             expr.ty = ERROR
             return ERROR
-        if ty not in TYPES:
-            self._report(expr.args[0].span, f"print cannot take {ty}")
+        if ty not in PRIMITIVES:
+            self._report(
+                expr.args[0].span,
+                f"print cannot take {format_type(ty, self.module_name)}",
+            )
             expr.ty = ERROR
             return ERROR
         expr.ty = "unit"
@@ -475,27 +946,86 @@ class Checker:
             return ERROR
         ok = True
         for arg, (_name, ty) in zip(expr.args, sig.params):
-            found = self._check_expr(arg)
+            found = self._check_expr(arg, expected=ty)
             if self._expect(found, ty, arg.span) == ERROR:
                 ok = False
-        expr.ty = sig.ret if ok and sig.ret in TYPES else ERROR
+        expr.ty = sig.ret if ok and sig.ret != ERROR else ERROR
         return expr.ty
 
     def _check_each(self, exprs: list[Expr]) -> None:
         for expr in exprs:
             self._check_expr(expr)
 
-    def _resolve_type(self, type_ref: TypeRef) -> str:
-        if type_ref.name not in TYPES:
-            self._report(type_ref.span, f"unknown type {type_ref.name}")
-            return ERROR
-        return type_ref.name
+    def _lookup_struct(
+        self, module: str | None, name: str, span: Span
+    ) -> StructInfo | None:
+        if module is None:
+            struct_map = (
+                self.interface_structs[self.module_name]
+                if self.in_interface_spec
+                else self.source_structs[self.module_name]
+            )
+            info = struct_map.get(name)
+            if info is None:
+                self._report(span, f"unknown struct {name}")
+            return info
+        imported = {mod for mod, _span in self._current_module().uses}
+        if module not in imported:
+            self._report(span, f"unknown module {module}")
+            return None
+        info = self.interface_structs.get(module, {}).get(name)
+        if info is None:
+            self._report(span, f"{module}.lmi does not declare struct {name}")
+        return info
+
+    def _resolve_type(self, type_ref: TypeRef, is_interface: bool = False) -> str:
+        base: str
+        if type_ref.module is not None:
+            imported = {name for name, _span in self._current_module().uses}
+            if type_ref.module not in imported:
+                self._report(type_ref.span, f"unknown module {type_ref.module}")
+                return ERROR
+            if type_ref.name in self.interface_structs.get(type_ref.module, {}):
+                base = f"struct:{type_ref.module}:{type_ref.name}"
+            elif type_ref.name in self.interface_enums.get(type_ref.module, {}):
+                base = f"enum:{type_ref.module}:{type_ref.name}"
+            else:
+                self._report(
+                    type_ref.span,
+                    f"{type_ref.module}.lmi does not declare type {type_ref.name}",
+                )
+                return ERROR
+        elif type_ref.name in PRIMITIVES:
+            base = type_ref.name
+        else:
+            structs = (
+                self.interface_structs[self.module_name]
+                if is_interface
+                else self.source_structs[self.module_name]
+            )
+            enums = (
+                self.interface_enums[self.module_name]
+                if is_interface
+                else self.source_enums[self.module_name]
+            )
+            if type_ref.name in structs:
+                base = f"struct:{self.module_name}:{type_ref.name}"
+            elif type_ref.name in enums:
+                base = f"enum:{self.module_name}:{type_ref.name}"
+            else:
+                self._report(type_ref.span, f"unknown type {type_ref.display()}")
+                return ERROR
+        return f"[]{base}" if type_ref.is_slice else base
 
     def _expect(self, found: str, wanted: str, span: Span) -> str:
         if found == ERROR or wanted == ERROR:
             return ERROR
         if found != wanted:
-            self._report(span, f"expected {wanted}, found {found}")
+            self._report(
+                span,
+                f"expected {format_type(wanted, self.module_name)}, "
+                f"found {format_type(found, self.module_name)}",
+            )
             return ERROR
         return wanted
 
@@ -535,19 +1065,39 @@ def _arguments(count: int) -> str:
 
 
 def _same_written(source: Func, interface: Func) -> bool:
-    if source.ret.name != interface.ret.name:
+    if source.ret.display() != interface.ret.display():
         return False
     if len(source.params) != len(interface.params):
         return False
     for left, right in zip(source.params, interface.params):
-        if left.name != right.name or left.type.name != right.type.name:
+        if left.name != right.name or left.type.display() != right.type.display():
+            return False
+    return True
+
+
+def _same_struct(source: StructDecl, interface: StructDecl) -> bool:
+    if len(source.fields) != len(interface.fields):
+        return False
+    for left, right in zip(source.fields, interface.fields):
+        if left.name != right.name or left.type.display() != right.type.display():
+            return False
+    return True
+
+
+def _same_enum(source: EnumDecl, interface: EnumDecl) -> bool:
+    if len(source.variants) != len(interface.variants):
+        return False
+    for left, right in zip(source.variants, interface.variants):
+        if left.name != right.name:
             return False
     return True
 
 
 def _format_func(func: Func) -> str:
-    params = ", ".join(f"{param.name}: {param.type.name}" for param in func.params)
-    return f"fn {func.name}({params}) -> {func.ret.name}"
+    params = ", ".join(
+        f"{param.name}: {param.type.display()}" for param in func.params
+    )
+    return f"fn {func.name}({params}) -> {func.ret.display()}"
 
 
 def _const_int(expr: Expr) -> int | None:

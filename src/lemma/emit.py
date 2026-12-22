@@ -9,20 +9,33 @@ from lemma.ast import (
     Call,
     Expr,
     ExprStmt,
+    FieldAccess,
     Func,
     If,
+    Index,
     IntLit,
     Let,
     Name,
     Program,
     Return,
     Select,
+    SliceLit,
     Stmt,
     StringLit,
+    StructLit,
+    TypeRef,
     Unary,
+    While,
+)
+from lemma.check import (
+    is_enum_type,
+    is_slice_type,
+    is_struct_type,
+    parse_named_type,
+    slice_elem,
 )
 
-C_TYPE = {
+C_PRIMITIVE = {
     "i32": "int32_t",
     "bool": "bool",
     "string": "const char *",
@@ -52,17 +65,207 @@ def emit_c(program: Program) -> str:
     writer.line("#include <stdint.h>")
     writer.line("#include <inttypes.h>")
     writer.line("#include <stdio.h>")
+    writer.line("#include <stdlib.h>")
     writer.line()
+
     order = _order(program)
+    slice_types = _collect_slice_types(program, order)
+
+    # 1. Enums
+    for name in order:
+        for enum_decl in program.modules[name].source.enums:
+            writer.line("typedef enum {")
+            writer.level += 1
+            for idx, variant in enumerate(enum_decl.variants):
+                comma = "," if idx + 1 < len(enum_decl.variants) else ""
+                writer.line(f"{_enum_variant(name, enum_decl.name, variant.name)}{comma}")
+            writer.level -= 1
+            writer.line(f"}} {_type_ident(name, enum_decl.name)};")
+            writer.line()
+
+    # 2. Slice typedefs for primitives & enums (may appear inside struct fields)
+    non_struct_slices = [t for t in slice_types if not is_struct_type(slice_elem(t))]
+    for st in non_struct_slices:
+        _emit_slice_def(writer, st)
+
+    # 3. Structs
+    for name in order:
+        for struct_decl in program.modules[name].source.structs:
+            writer.line("typedef struct {")
+            writer.level += 1
+            for field in struct_decl.fields:
+                ty = _resolve_typeref(program, name, field.type)
+                writer.line(f"{_c_type(ty)} {_field(field.name)};")
+            writer.level -= 1
+            writer.line(f"}} {_type_ident(name, struct_decl.name)};")
+            writer.line()
+
+    # 4. Slice typedefs for structs
+    struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
+    for st in struct_slices:
+        _emit_slice_def(writer, st)
+
+    # 5. Prototypes
     for name in order:
         for func in program.modules[name].source.funcs:
             writer.line(f"{_prototype(program, name, func)};")
     writer.line()
+
+    # 6. Function definitions
     for name in order:
         for func in program.modules[name].source.funcs:
             _emit_function(writer, program, name, func)
             writer.line()
+
     return writer.text()
+
+
+def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
+    elem = slice_elem(slice_ty)
+    c_elem = _c_type(elem)
+    sname = _slice_c_name(slice_ty)
+    iname = _slice_idx_name(slice_ty)
+    writer.line("typedef struct {")
+    writer.level += 1
+    writer.line(f"const {c_elem} *data;")
+    writer.line("int32_t len;")
+    writer.level -= 1
+    writer.line(f"}} {sname};")
+    writer.line()
+    writer.line(f"static {c_elem} {iname}({sname} s, int32_t i) {{")
+    writer.level += 1
+    writer.line("if (i < 0 || i >= s.len) {")
+    writer.level += 1
+    writer.line(
+        'fprintf(stderr, "panic: slice index %" PRId32 '
+        '" out of bounds (len %" PRId32 ")\\n", i, s.len);'
+    )
+    writer.line("abort();")
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return s.data[i];")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+
+
+def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
+    seen: list[str] = []
+
+    def add(ty: str | None) -> None:
+        if ty is not None and is_slice_type(ty) and ty not in seen:
+            seen.append(ty)
+
+    def walk_expr(expr: Expr) -> None:
+        add(expr.ty)
+        if isinstance(expr, Unary):
+            walk_expr(expr.expr)
+        elif isinstance(expr, Binary):
+            walk_expr(expr.left)
+            walk_expr(expr.right)
+        elif isinstance(expr, Call):
+            for arg in expr.args:
+                walk_expr(arg)
+        elif isinstance(expr, FieldAccess):
+            walk_expr(expr.target)
+        elif isinstance(expr, StructLit):
+            for _fname, val, _span in expr.fields:
+                walk_expr(val)
+        elif isinstance(expr, SliceLit):
+            for elem in expr.elements:
+                walk_expr(elem)
+        elif isinstance(expr, Index):
+            walk_expr(expr.target)
+            walk_expr(expr.index)
+
+    def walk_stmts(stmts: list[Stmt]) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, Let):
+                add(stmt.ty)
+                if stmt.init is not None:
+                    walk_expr(stmt.init)
+            elif isinstance(stmt, Assign):
+                walk_expr(stmt.expr)
+            elif isinstance(stmt, Return):
+                walk_expr(stmt.expr)
+            elif isinstance(stmt, If):
+                walk_expr(stmt.cond)
+                walk_stmts(stmt.then_body)
+                if stmt.else_body is not None:
+                    walk_stmts(stmt.else_body)
+            elif isinstance(stmt, While):
+                walk_expr(stmt.cond)
+                walk_stmts(stmt.body)
+            elif isinstance(stmt, ExprStmt):
+                walk_expr(stmt.expr)
+
+    for name in order:
+        mod = program.modules[name].source
+        for struct_decl in mod.structs:
+            for field in struct_decl.fields:
+                add(_resolve_typeref(program, name, field.type))
+        for func in mod.funcs:
+            for param in func.params:
+                add(_resolve_typeref(program, name, param.type))
+            add(_resolve_typeref(program, name, func.ret))
+            walk_stmts(func.body or [])
+    return seen
+
+
+def _resolve_typeref(program: Program, current_mod: str, ref: TypeRef) -> str:
+    target_mod = ref.module if ref.module is not None else current_mod
+    if ref.module is None and ref.name in C_PRIMITIVE:
+        base = ref.name
+    else:
+        mod = program.modules[target_mod].source
+        struct_names = {s.name for s in mod.structs}
+        if ref.name in struct_names:
+            base = f"struct:{target_mod}:{ref.name}"
+        else:
+            base = f"enum:{target_mod}:{ref.name}"
+    return f"[]{base}" if ref.is_slice else base
+
+
+def _c_type(ty: str) -> str:
+    if ty in C_PRIMITIVE:
+        return C_PRIMITIVE[ty]
+    if is_slice_type(ty):
+        return _slice_c_name(ty)
+    if is_struct_type(ty) or is_enum_type(ty):
+        mod, name = parse_named_type(ty)
+        return _type_ident(mod, name)
+    raise AssertionError(ty)
+
+
+def _mangle_type(ty: str) -> str:
+    if ty in C_PRIMITIVE:
+        return ty
+    if is_slice_type(ty):
+        return f"slice_{_mangle_type(slice_elem(ty))}"
+    if is_struct_type(ty) or is_enum_type(ty):
+        mod, name = parse_named_type(ty)
+        return f"{mod}_{name}"
+    raise AssertionError(ty)
+
+
+def _slice_c_name(slice_ty: str) -> str:
+    return f"lm_slice_{_mangle_type(slice_elem(slice_ty))}"
+
+
+def _slice_idx_name(slice_ty: str) -> str:
+    return f"lm_idx_{_mangle_type(slice_elem(slice_ty))}"
+
+
+def _type_ident(module: str, name: str) -> str:
+    return f"lm_t_{module}_{name}"
+
+
+def _enum_variant(module: str, enum_name: str, variant: str) -> str:
+    return f"lm_e_{module}_{enum_name}_{variant}"
+
+
+def _field(name: str) -> str:
+    return f"f_{name}"
 
 
 def _order(program: Program) -> list[str]:
@@ -90,11 +293,13 @@ def _prototype(program: Program, module: str, func: Func) -> str:
     if module == program.entry and func.name == "main":
         return "int main(void)"
     params = ", ".join(
-        f"{C_TYPE[param.type.name]} {_var(param.name)}" for param in func.params
+        f"{_c_type(_resolve_typeref(program, module, param.type))} {_var(param.name)}"
+        for param in func.params
     )
     if not params:
         params = "void"
-    return f"static {C_TYPE[func.ret.name]} {_func(program, module, func.name)}({params})"
+    ret_c = _c_type(_resolve_typeref(program, module, func.ret))
+    return f"static {ret_c} {_func(program, module, func.name)}({params})"
 
 
 def _emit_function(writer: Writer, program: Program, module: str, func: Func) -> None:
@@ -110,9 +315,9 @@ def _emit_stmt(
     writer: Writer, program: Program, module: str, func: Func, stmt: Stmt
 ) -> None:
     if isinstance(stmt, Let):
-        if stmt.ty not in C_TYPE:
-            raise AssertionError(stmt.ty)
-        rendered = C_TYPE[stmt.ty]
+        if stmt.ty is None:
+            raise AssertionError("unchecked let")
+        rendered = _c_type(stmt.ty)
         name = _var(stmt.name)
         if stmt.init is None:
             writer.line(f"{rendered} {name};")
@@ -129,7 +334,8 @@ def _emit_stmt(
         if module == program.entry and func.name == "main":
             writer.line(f"return (int)({expr});")
             return
-        writer.line(f"return ({C_TYPE[func.ret.name]})({expr});")
+        ret_c = _c_type(_resolve_typeref(program, module, func.ret))
+        writer.line(f"return ({ret_c})({expr});")
         return
     if isinstance(stmt, If):
         writer.line(f"if ({_emit_expr(program, module, stmt.cond)}) {{")
@@ -143,6 +349,14 @@ def _emit_stmt(
             for child in stmt.else_body:
                 _emit_stmt(writer, program, module, func, child)
             writer.level -= 1
+        writer.line("}")
+        return
+    if isinstance(stmt, While):
+        writer.line(f"while ({_emit_expr(program, module, stmt.cond)}) {{")
+        writer.level += 1
+        for child in stmt.body:
+            _emit_stmt(writer, program, module, func, child)
+        writer.level -= 1
         writer.line("}")
         return
     if isinstance(stmt, ExprStmt):
@@ -190,15 +404,58 @@ def _emit_expr(program: Program, module: str, expr: Expr) -> str:
     if isinstance(expr, Binary):
         left = _emit_expr(program, module, expr.left)
         right = _emit_expr(program, module, expr.right)
+        if expr.op == "=>":
+            return f"((!({left})) || ({right}))"
+        if expr.op == "<=>":
+            return f"(({left}) == ({right}))"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
-        args = ", ".join(_emit_expr(program, module, arg) for arg in expr.args)
         callee = expr.callee
+        if isinstance(callee, Name) and callee.name == "len":
+            arg = _emit_expr(program, module, expr.args[0])
+            return f"({arg}).len"
+        args = ", ".join(_emit_expr(program, module, arg) for arg in expr.args)
         if isinstance(callee, Name):
             return f"{_func(program, module, callee.name)}({args})"
         if isinstance(callee, Select):
             return f"{_func(program, callee.module, callee.name)}({args})"
         raise AssertionError(type(callee))
+    if isinstance(expr, FieldAccess):
+        if expr.enum_variant is not None:
+            emod, ename, variant = expr.enum_variant
+            return _enum_variant(emod, ename, variant)
+        target = _emit_expr(program, module, expr.target)
+        return f"({target}).{_field(expr.field)}"
+    if isinstance(expr, StructLit):
+        if expr.ty is None:
+            raise AssertionError("unchecked struct literal")
+        smod, sname = parse_named_type(expr.ty)
+        inits = ", ".join(
+            f".{_field(fname)} = {_emit_expr(program, module, val)}"
+            for fname, val, _span in expr.fields
+        )
+        return f"({_type_ident(smod, sname)}){{ {inits} }}"
+    if isinstance(expr, SliceLit):
+        if expr.ty is None:
+            raise AssertionError("unchecked slice literal")
+        sname = _slice_c_name(expr.ty)
+        c_elem = _c_type(slice_elem(expr.ty))
+        if not expr.elements:
+            return f"({sname}){{ NULL, INT32_C(0) }}"
+        elems = ", ".join(
+            _emit_expr(program, module, elem) for elem in expr.elements
+        )
+        return (
+            f"({sname}){{ (const {c_elem}[]){{ {elems} }}, "
+            f"INT32_C({len(expr.elements)}) }}"
+        )
+    if isinstance(expr, Index):
+        if expr.target.ty is None:
+            raise AssertionError("unchecked index")
+        iname = _slice_idx_name(expr.target.ty)
+        target = _emit_expr(program, module, expr.target)
+        idx = _emit_expr(program, module, expr.index)
+        return f"{iname}({target}, {idx})"
     raise AssertionError(type(expr))
 
 

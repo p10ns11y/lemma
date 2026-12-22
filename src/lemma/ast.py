@@ -30,12 +30,54 @@ class LocatedError(Exception):
 class TypeRef:
     name: str
     span: Span
+    is_slice: bool = False
+    module: str | None = None
+
+    def display(self) -> str:
+        base = f"{self.module}.{self.name}" if self.module else self.name
+        return f"[]{base}" if self.is_slice else base
 
 
 @dataclass(frozen=True)
 class Param:
     name: str
     type: TypeRef
+    span: Span
+
+
+@dataclass(frozen=True)
+class Field:
+    name: str
+    type: TypeRef
+    span: Span
+
+
+@dataclass(frozen=True)
+class StructDecl:
+    name: str
+    fields: list[Field]
+    span: Span
+
+
+@dataclass(frozen=True)
+class EnumVariant:
+    name: str
+    span: Span
+
+
+@dataclass(frozen=True)
+class EnumDecl:
+    name: str
+    variants: list[EnumVariant]
+    span: Span
+
+
+@dataclass
+class SpecDecl:
+    kind: str  # "axiom" or "invariant"
+    name: str
+    params: list[Param]
+    body: Expr
     span: Span
 
 
@@ -99,7 +141,52 @@ class Call:
     ty: str | None = None
 
 
-Expr = IntLit | BoolLit | StringLit | Name | Unary | Binary | Call
+@dataclass
+class FieldAccess:
+    target: Expr
+    field: str
+    span: Span
+    ty: str | None = None
+    enum_variant: tuple[str, str, str] | None = None
+
+
+@dataclass
+class StructLit:
+    module: str | None
+    name: str
+    fields: list[tuple[str, Expr, Span]]
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
+class SliceLit:
+    elements: list[Expr]
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
+class Index:
+    target: Expr
+    index: Expr
+    span: Span
+    ty: str | None = None
+
+
+Expr = (
+    IntLit
+    | BoolLit
+    | StringLit
+    | Name
+    | Unary
+    | Binary
+    | Call
+    | FieldAccess
+    | StructLit
+    | SliceLit
+    | Index
+)
 
 
 @dataclass
@@ -133,12 +220,19 @@ class If:
 
 
 @dataclass
+class While:
+    cond: Expr
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
 class ExprStmt:
     expr: Expr
     span: Span
 
 
-Stmt = Let | Assign | Return | If | ExprStmt
+Stmt = Let | Assign | Return | If | While | ExprStmt
 
 
 @dataclass
@@ -158,6 +252,9 @@ class Module:
     funcs: list[Func]
     span: Span
     path: str
+    structs: list[StructDecl]
+    enums: list[EnumDecl]
+    specs: list[SpecDecl]
 
 
 @dataclass
