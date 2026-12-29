@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from lemma.ast import Diagnostic, LocatedError
+from lemma.escape import INPUT_ESCAPES, match_input_escape, unknown_escape_spelling
+from lemma.printable import is_printable_char
 
 KEYWORDS = {
     "module",
@@ -22,6 +24,8 @@ KEYWORDS = {
     "axiom",
     "invariant",
     "forall",
+    "exists",
+    "Nat",
 }
 
 THREE_CHAR = {"<=>"}
@@ -39,8 +43,11 @@ UNICODE_OPS = {
     "⇔": "<=>",
     "≔": ":=",
     "∀": "forall",
+    "∃": "exists",
+    "ℕ": "Nat",
 }
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
+ASCII_DIGITS = set("0123456789")
 
 
 @dataclass(frozen=True)
@@ -61,8 +68,8 @@ def lex(text: str, path: str) -> list[Tok]:
             raise LocatedError(
                 Diagnostic(path, line_no, column, "tabs are not allowed")
             )
-        code = _strip_comment(line).rstrip()
-        if code.strip() == "":
+        code = _strip_comment(line).rstrip(" ")
+        if code.strip(" ") == "":
             continue
         indent = len(code) - len(code.lstrip(" "))
         if indent > indents[-1]:
@@ -89,6 +96,31 @@ def lex(text: str, path: str) -> list[Tok]:
         tokens.append(Tok("dedent", "", end_line, 1))
     tokens.append(Tok("eof", "", end_line, 1))
     return tokens
+
+
+def unexpected_char_repr(char: str) -> str:
+    quote = '"' if char == "'" else "'"
+    if char == "\\":
+        body = "\\\\"
+    elif char == "\t":
+        body = "\\t"
+    elif char == "\n":
+        body = "\\n"
+    elif char == "\r":
+        body = "\\r"
+    elif char == quote:
+        body = "\\" + char
+    elif is_printable_char(char):
+        body = char
+    else:
+        code = ord(char)
+        if code < 0x100:
+            body = f"\\x{code:02x}"
+        elif code <= 0xFFFF:
+            body = f"\\u{code:04x}"
+        else:
+            body = f"\\U{code:08x}"
+    return f"{quote}{body}{quote}"
 
 
 def _strip_comment(line: str) -> str:
@@ -129,12 +161,19 @@ def _tokenize_line(
             index, value = _scan_string(code, index, line_no, column, path)
             tokens.append(Tok("string", value, line_no, column))
             continue
-        if char.isdigit():
+        if char in ASCII_DIGITS:
             end = index + 1
-            while end < length and code[end].isdigit():
+            while end < length and code[end] in ASCII_DIGITS:
                 end += 1
             tokens.append(Tok("int", code[index:end], line_no, column))
             index = end
+            continue
+        if char == "\\":
+            index = _scan_input_escape(code, index, line_no, column, path, tokens)
+            continue
+        if char in UNICODE_OPS:
+            tokens.append(Tok(UNICODE_OPS[char], char, line_no, column))
+            index += 1
             continue
         if char.isalpha() or char == "_":
             end = index + 1
@@ -155,17 +194,43 @@ def _tokenize_line(
             tokens.append(Tok(pair, pair, line_no, column))
             index += 2
             continue
-        if char in UNICODE_OPS:
-            tokens.append(Tok(UNICODE_OPS[char], char, line_no, column))
-            index += 1
-            continue
         if char in ONE_CHAR:
             tokens.append(Tok(char, char, line_no, column))
             index += 1
             continue
         raise LocatedError(
-            Diagnostic(path, line_no, column, f"unexpected character {char!r}")
+            Diagnostic(
+                path,
+                line_no,
+                column,
+                f"unexpected character {unexpected_char_repr(char)}",
+            )
         )
+
+
+def _scan_input_escape(
+    code: str,
+    index: int,
+    line_no: int,
+    column: int,
+    path: str,
+    tokens: list[Tok],
+) -> int:
+    rest = code[index + 1 :]
+    name = match_input_escape(rest)
+    if name is None:
+        spelling = unknown_escape_spelling(rest)
+        raise LocatedError(
+            Diagnostic(
+                path,
+                line_no,
+                column,
+                f"unknown escape '\\{spelling}'",
+            )
+        )
+    lexeme = "\\" + name
+    tokens.append(Tok(INPUT_ESCAPES[name], lexeme, line_no, column))
+    return index + 1 + len(name)
 
 
 def _scan_string(

@@ -10,7 +10,29 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
 
-Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using either ASCII (`forall`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`) or Unicode math operators (`∀`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), which are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
+Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`, `Nat`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`, `ℕ`), or LaTeX-style input escapes. Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
+
+### Input escapes
+
+Both lexers share one escape table. Each escape lexes to the same canonical kind as the matching Unicode operator or ASCII word. The token dump prints that canonical kind. The lexeme is the source text as written, so `\forall` dumps as kind `forall` with lexeme `\forall`, `∀` dumps as kind `forall` with lexeme `∀`, and `forall` dumps as kind `forall` with lexeme `forall`.
+
+| Escape | Also | Unicode | ASCII | Kind |
+| --- | --- | --- | --- | --- |
+| `\forall` | | `∀` | `forall` | `forall` |
+| `\exists` | | `∃` | `exists` | `exists` |
+| `\land` | | `∧` | `&&` | `&&` |
+| `\lor` | | `∨` | `\|\|` | `\|\|` |
+| `\neg` | | `¬` | `!` | `!` |
+| `\Rightarrow` | `\implies` | `⇒` | `=>` | `=>` |
+| `\iff` | | `⇔` | `<=>` | `<=>` |
+| `\le` | | `≤` | `<=` | `<=` |
+| `\ge` | | `≥` | `>=` | `>=` |
+| `\ne` | | `≠` | `!=` | `!=` |
+| `\to` | | `→` | `->` | `->` |
+| `\coloneqq` | | `≔` | `:=` | `:=` |
+| `\Nat` | `\mathbb{N}` | `ℕ` | `Nat` | `Nat` |
+
+An unknown escape is a lexer error. Both lexers write the same message and the same `line:col`, and both exit with status 1.
 
 ```
 module hello
@@ -48,7 +70,9 @@ Run the tests with `python3 tests/test_lemma.py`.
 
 ## Token dump
 
-`./lemma tokens <file>` and `stage0/target/release/lemma0 tokens <file>` write one token per line to stdout. Each line has three tab-separated fields: kind, `line:col`, and lexeme. Line and column are 1-based. The kind is the ASCII name (`&&`, `forall`, `->`, and so on). A Unicode operator keeps its original lexeme, so `∀` dumps as kind `forall` with lexeme `∀`. Empty lexemes stay empty. In a lexeme, `\`, tab, newline, and carriage return are written as `\\`, `\t`, `\n`, and `\r`.
+`./lemma tokens <file>` and `stage0/target/release/lemma0 tokens <file>` write one token per line to stdout. Each line has three tab-separated fields: kind, `line:col`, and lexeme. Line and column are 1-based. The kind is the canonical ASCII name (`&&`, `forall`, `->`, `Nat`, and so on). The lexeme is the source text as written: a Unicode operator keeps its original spelling, so `∀` dumps as kind `forall` with lexeme `∀`, and `\forall` dumps as kind `forall` with lexeme `\forall`. Empty lexemes stay empty. In a lexeme, `\`, tab, newline, and carriage return are written as `\\`, `\t`, `\n`, and `\r`.
+
+Only ASCII space is whitespace. A trailing non-breaking space is a lexer error. Integer literals use ASCII digits `0`-`9`. A non-ASCII Unicode digit is a lexer error. A letter numeral such as `Ⅳ` is a lexer error at the start of a token. An unexpected character is reported with Python `repr` spelling, including invisible characters such as zero-width space. A path that cannot be read is reported as `cannot read <path>` after the same path normalisation in both commands.
 
 A lexer error writes one line to stderr and exits with status 1:
 
@@ -61,6 +85,12 @@ A lexer error writes one line to stderr and exits with status 1:
 ## Stage-0 status
 
 The Rust Stage-0 seed in `stage0/` is a lexer only. `lemma0 tokens` matches the Python prototype. The parser is next.
+
+```
+cd stage0
+cargo build --release
+./target/release/lemma0 tokens ../examples/hello.lm
+```
 
 ## Implementation
 
