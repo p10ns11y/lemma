@@ -1,0 +1,5 @@
+module lex_escape
+
+fn main() -> i32
+    print("bad\q")
+    return 0

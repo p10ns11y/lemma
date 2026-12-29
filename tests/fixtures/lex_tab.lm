@@ -1,0 +1,4 @@
+module lex_tab
+
+fn main() -> i32
+	return 0

@@ -1,0 +1,522 @@
+//! Turn Lemma source into tokens. Indentation marks blocks.
+
+use std::cmp::Ordering;
+
+use crate::token::{LexError, Token, TokenKind};
+
+pub fn lex(text: &str, path: &str) -> Result<Vec<Token>, LexError> {
+    let mut tokens = Vec::new();
+    let mut indents = vec![0usize];
+    let lines = split_lines(text);
+    for (index, line) in lines.iter().enumerate() {
+        let line_no = index + 1;
+        if let Some(tab_at) = line.chars().position(|ch| ch == '\t') {
+            return Err(LexError {
+                path: path.to_string(),
+                line: line_no,
+                column: tab_at + 1,
+                message: "tabs are not allowed".to_string(),
+            });
+        }
+        let stripped = strip_comment(line);
+        let code = rstrip_spaces(&stripped);
+        if code.chars().all(|ch| ch == ' ') {
+            continue;
+        }
+        let indent = leading_spaces(&code);
+        let current = *indents.last().expect("indent stack starts with 0");
+        match indent.cmp(&current) {
+            Ordering::Greater => {
+                tokens.push(Token {
+                    kind: TokenKind::Indent,
+                    lexeme: String::new(),
+                    line: line_no,
+                    column: indent + 1,
+                });
+                indents.push(indent);
+            }
+            Ordering::Less => {
+                while indent < *indents.last().expect("indent stack starts with 0") {
+                    indents.pop();
+                    tokens.push(Token {
+                        kind: TokenKind::Dedent,
+                        lexeme: String::new(),
+                        line: line_no,
+                        column: indent + 1,
+                    });
+                }
+                if indent != *indents.last().expect("indent stack starts with 0") {
+                    return Err(LexError {
+                        path: path.to_string(),
+                        line: line_no,
+                        column: indent + 1,
+                        message: "indent does not match an outer block".to_string(),
+                    });
+                }
+            }
+            Ordering::Equal => {}
+        }
+        tokenize_line(&code, line_no, indent, path, &mut tokens)?;
+        tokens.push(Token {
+            kind: TokenKind::Newline,
+            lexeme: String::new(),
+            line: line_no,
+            column: code.chars().count() + 1,
+        });
+    }
+    let end_line = if lines.is_empty() { 1 } else { lines.len() };
+    while indents.len() > 1 {
+        indents.pop();
+        tokens.push(Token {
+            kind: TokenKind::Dedent,
+            lexeme: String::new(),
+            line: end_line,
+            column: 1,
+        });
+    }
+    tokens.push(Token {
+        kind: TokenKind::Eof,
+        lexeme: String::new(),
+        line: end_line,
+        column: 1,
+    });
+    Ok(tokens)
+}
+
+fn split_lines(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if is_line_break(ch) {
+            lines.push(chars[start..index].iter().collect());
+            if ch == '\r' && index + 1 < chars.len() && chars[index + 1] == '\n' {
+                index += 1;
+            }
+            index += 1;
+            start = index;
+            continue;
+        }
+        index += 1;
+    }
+    if start < chars.len() {
+        lines.push(chars[start..].iter().collect());
+    }
+    lines
+}
+
+fn is_line_break(ch: char) -> bool {
+    matches!(
+        ch,
+        '\n' | '\r'
+            | '\u{000b}'
+            | '\u{000c}'
+            | '\u{001c}'
+            | '\u{001d}'
+            | '\u{001e}'
+            | '\u{0085}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
+}
+
+fn strip_comment(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut in_string = false;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if in_string {
+            if ch == '\\' && index + 1 < chars.len() {
+                index += 2;
+                continue;
+            }
+            if ch == '"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            index += 1;
+            continue;
+        }
+        if ch == '#' {
+            return chars[..index].iter().collect();
+        }
+        index += 1;
+    }
+    line.to_string()
+}
+
+fn rstrip_spaces(text: &str) -> String {
+    text.trim_end_matches(' ').to_string()
+}
+
+fn leading_spaces(text: &str) -> usize {
+    text.chars().take_while(|ch| *ch == ' ').count()
+}
+
+fn tokenize_line(
+    code: &str,
+    line_no: usize,
+    start: usize,
+    path: &str,
+    tokens: &mut Vec<Token>,
+) -> Result<(), LexError> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut index = start;
+    let length = chars.len();
+    while index < length {
+        let ch = chars[index];
+        if ch == ' ' {
+            index += 1;
+            continue;
+        }
+        let column = index + 1;
+        if ch == '"' {
+            let (next, value) = scan_string(&chars, index, line_no, column, path)?;
+            tokens.push(Token {
+                kind: TokenKind::String,
+                lexeme: value,
+                line: line_no,
+                column,
+            });
+            index = next;
+            continue;
+        }
+        if ch.is_ascii_digit() || (!ch.is_ascii() && ch.is_numeric() && is_python_digit(ch)) {
+            let mut end = index + 1;
+            while end < length && is_digit(chars[end]) {
+                end += 1;
+            }
+            tokens.push(Token {
+                kind: TokenKind::Int,
+                lexeme: chars[index..end].iter().collect(),
+                line: line_no,
+                column,
+            });
+            index = end;
+            continue;
+        }
+        if is_ident_start(ch) {
+            let mut end = index + 1;
+            while end < length && is_ident_continue(chars[end]) {
+                end += 1;
+            }
+            let text: String = chars[index..end].iter().collect();
+            let kind = TokenKind::from_keyword(&text).unwrap_or(TokenKind::Ident);
+            tokens.push(Token {
+                kind,
+                lexeme: text,
+                line: line_no,
+                column,
+            });
+            index = end;
+            continue;
+        }
+        if index + 2 < length {
+            let triple: String = chars[index..index + 3].iter().collect();
+            if triple == "<=>" {
+                tokens.push(Token {
+                    kind: TokenKind::Iff,
+                    lexeme: triple,
+                    line: line_no,
+                    column,
+                });
+                index += 3;
+                continue;
+            }
+        }
+        if index + 1 < length {
+            let pair: String = chars[index..index + 2].iter().collect();
+            if let Some(kind) = two_char_kind(&pair) {
+                tokens.push(Token {
+                    kind,
+                    lexeme: pair,
+                    line: line_no,
+                    column,
+                });
+                index += 2;
+                continue;
+            }
+        }
+        if let Some(kind) = unicode_kind(ch) {
+            tokens.push(Token {
+                kind,
+                lexeme: ch.to_string(),
+                line: line_no,
+                column,
+            });
+            index += 1;
+            continue;
+        }
+        if let Some(kind) = one_char_kind(ch) {
+            tokens.push(Token {
+                kind,
+                lexeme: ch.to_string(),
+                line: line_no,
+                column,
+            });
+            index += 1;
+            continue;
+        }
+        return Err(LexError {
+            path: path.to_string(),
+            line: line_no,
+            column,
+            message: format!("unexpected character {}", python_repr_char(ch)),
+        });
+    }
+    Ok(())
+}
+
+fn scan_string(
+    chars: &[char],
+    mut index: usize,
+    line_no: usize,
+    column: usize,
+    path: &str,
+) -> Result<(usize, String), LexError> {
+    index += 1;
+    let mut value = String::new();
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '"' {
+            return Ok((index + 1, value));
+        }
+        if ch == '\\' {
+            if index + 1 >= chars.len() {
+                return Err(LexError {
+                    path: path.to_string(),
+                    line: line_no,
+                    column,
+                    message: "unterminated string".to_string(),
+                });
+            }
+            let escape = chars[index + 1];
+            let decoded = match escape {
+                'n' => '\n',
+                't' => '\t',
+                '\\' => '\\',
+                '"' => '"',
+                _ => {
+                    return Err(LexError {
+                        path: path.to_string(),
+                        line: line_no,
+                        column: index + 2,
+                        message: format!("unknown string escape '\\{escape}'"),
+                    });
+                }
+            };
+            value.push(decoded);
+            index += 2;
+            continue;
+        }
+        value.push(ch);
+        index += 1;
+    }
+    Err(LexError {
+        path: path.to_string(),
+        line: line_no,
+        column,
+        message: "unterminated string".to_string(),
+    })
+}
+
+fn two_char_kind(pair: &str) -> Option<TokenKind> {
+    match pair {
+        "->" => Some(TokenKind::Arrow),
+        "==" => Some(TokenKind::EqEq),
+        "!=" => Some(TokenKind::NotEq),
+        "<=" => Some(TokenKind::LtEq),
+        ">=" => Some(TokenKind::GtEq),
+        "&&" => Some(TokenKind::AndAnd),
+        "||" => Some(TokenKind::OrOr),
+        "=>" => Some(TokenKind::FatArrow),
+        ":=" => Some(TokenKind::ColonEq),
+        _ => None,
+    }
+}
+
+fn unicode_kind(ch: char) -> Option<TokenKind> {
+    match ch {
+        '→' => Some(TokenKind::Arrow),
+        '∧' => Some(TokenKind::AndAnd),
+        '∨' => Some(TokenKind::OrOr),
+        '¬' => Some(TokenKind::Bang),
+        '≠' => Some(TokenKind::NotEq),
+        '≤' => Some(TokenKind::LtEq),
+        '≥' => Some(TokenKind::GtEq),
+        '⇒' => Some(TokenKind::FatArrow),
+        '⇔' => Some(TokenKind::Iff),
+        '≔' => Some(TokenKind::ColonEq),
+        '∀' => Some(TokenKind::Forall),
+        _ => None,
+    }
+}
+
+fn one_char_kind(ch: char) -> Option<TokenKind> {
+    match ch {
+        '(' => Some(TokenKind::LParen),
+        ')' => Some(TokenKind::RParen),
+        ':' => Some(TokenKind::Colon),
+        ',' => Some(TokenKind::Comma),
+        '=' => Some(TokenKind::Eq),
+        '+' => Some(TokenKind::Plus),
+        '-' => Some(TokenKind::Minus),
+        '*' => Some(TokenKind::Star),
+        '/' => Some(TokenKind::Slash),
+        '%' => Some(TokenKind::Percent),
+        '!' => Some(TokenKind::Bang),
+        '<' => Some(TokenKind::Lt),
+        '>' => Some(TokenKind::Gt),
+        '.' => Some(TokenKind::Dot),
+        '[' => Some(TokenKind::LBracket),
+        ']' => Some(TokenKind::RBracket),
+        '{' => Some(TokenKind::LBrace),
+        '}' => Some(TokenKind::RBrace),
+        _ => None,
+    }
+}
+
+fn is_digit(ch: char) -> bool {
+    ch.is_ascii_digit() || is_python_digit(ch)
+}
+
+fn is_python_digit(ch: char) -> bool {
+    ch.is_ascii_digit() || matches!(ch, '²' | '³' | '¹' | '٠'..='٩' | '۰'..='۹')
+}
+
+fn is_ident_start(ch: char) -> bool {
+    ch == '_' || ch.is_alphabetic()
+}
+
+fn is_ident_continue(ch: char) -> bool {
+    ch == '_' || ch.is_alphanumeric() || is_python_digit(ch)
+}
+
+fn python_repr_char(ch: char) -> String {
+    let quote = if ch == '\'' { '"' } else { '\'' };
+    let mut out = String::new();
+    out.push(quote);
+    match ch {
+        '\\' => out.push_str("\\\\"),
+        '\t' => out.push_str("\\t"),
+        '\n' => out.push_str("\\n"),
+        '\r' => out.push_str("\\r"),
+        c if c == quote => {
+            out.push('\\');
+            out.push(c);
+        }
+        c if c.is_ascii_graphic() || c == ' ' || (!c.is_ascii() && !c.is_control()) => {
+            out.push(c);
+        }
+        c if (c as u32) < 0x100 => {
+            out.push_str(&format!("\\x{:02x}", c as u32));
+        }
+        c if (c as u32) <= 0xffff => {
+            out.push_str(&format!("\\u{:04x}", c as u32));
+        }
+        c => {
+            out.push_str(&format!("\\U{:08x}", c as u32));
+        }
+    }
+    out.push(quote);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lex;
+    use crate::token::TokenKind;
+
+    fn kinds_and_lexemes(source: &str) -> Vec<(TokenKind, String)> {
+        lex(source, "pair.lm")
+            .expect("pair source should lex")
+            .into_iter()
+            .filter(|token| {
+                !matches!(
+                    token.kind,
+                    TokenKind::Newline | TokenKind::Eof | TokenKind::Indent | TokenKind::Dedent
+                )
+            })
+            .map(|token| (token.kind, token.lexeme))
+            .collect()
+    }
+
+    fn assert_pair(
+        unicode_src: &str,
+        ascii_src: &str,
+        kind: TokenKind,
+        unicode: &str,
+        ascii: &str,
+    ) {
+        let unicode_tokens = kinds_and_lexemes(unicode_src);
+        let ascii_tokens = kinds_and_lexemes(ascii_src);
+        assert_eq!(unicode_tokens.len(), 1, "{unicode_src}");
+        assert_eq!(ascii_tokens.len(), 1, "{ascii_src}");
+        assert_eq!(unicode_tokens[0].0, kind);
+        assert_eq!(ascii_tokens[0].0, kind);
+        assert_eq!(unicode_tokens[0].1, unicode);
+        assert_eq!(ascii_tokens[0].1, ascii);
+    }
+
+    #[test]
+    fn forall_matches_ascii() {
+        assert_pair("∀", "forall", TokenKind::Forall, "∀", "forall");
+    }
+
+    #[test]
+    fn and_matches_ascii() {
+        assert_pair("∧", "&&", TokenKind::AndAnd, "∧", "&&");
+    }
+
+    #[test]
+    fn or_matches_ascii() {
+        assert_pair("∨", "||", TokenKind::OrOr, "∨", "||");
+    }
+
+    #[test]
+    fn not_matches_ascii() {
+        assert_pair("¬", "!", TokenKind::Bang, "¬", "!");
+    }
+
+    #[test]
+    fn implies_matches_ascii() {
+        assert_pair("⇒", "=>", TokenKind::FatArrow, "⇒", "=>");
+    }
+
+    #[test]
+    fn iff_matches_ascii() {
+        assert_pair("⇔", "<=>", TokenKind::Iff, "⇔", "<=>");
+    }
+
+    #[test]
+    fn le_matches_ascii() {
+        assert_pair("≤", "<=", TokenKind::LtEq, "≤", "<=");
+    }
+
+    #[test]
+    fn ge_matches_ascii() {
+        assert_pair("≥", ">=", TokenKind::GtEq, "≥", ">=");
+    }
+
+    #[test]
+    fn ne_matches_ascii() {
+        assert_pair("≠", "!=", TokenKind::NotEq, "≠", "!=");
+    }
+
+    #[test]
+    fn arrow_matches_ascii() {
+        assert_pair("→", "->", TokenKind::Arrow, "→", "->");
+    }
+
+    #[test]
+    fn define_matches_ascii() {
+        assert_pair("≔", ":=", TokenKind::ColonEq, "≔", ":=");
+    }
+}
