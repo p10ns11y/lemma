@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from lemma.ast import (
     Assign,
     Binary,
@@ -39,6 +41,15 @@ from lemma.dump import escape_lexeme
 
 
 def format_tree_dump(module: Module) -> str:
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, 20000))
+    try:
+        return _format_tree_dump(module)
+    finally:
+        sys.setrecursionlimit(old_limit)
+
+
+def _format_tree_dump(module: Module) -> str:
     lines: list[str] = []
     _write(
         lines,
@@ -113,117 +124,144 @@ def _dump_spec(spec: SpecDecl, lines: list[str]) -> None:
     _dump_expr(spec.body, lines, 3)
 
 
-def _dump_stmt(stmt: Stmt, lines: list[str], indent: int) -> None:
+def _dump_stmt(stmt: Stmt, lines: list[str], depth: int) -> None:
+    stack: list[tuple[str, int, object]] = [("stmt", depth, stmt)]
+    while stack:
+        kind, current, node = stack.pop()
+        if kind == "line":
+            _write(lines, current, str(node))
+            continue
+        if kind == "expr":
+            _push_expr(stack, node, current)
+            continue
+        _push_stmt(stack, node, current)
+
+
+def _dump_expr(expr: Expr, lines: list[str], depth: int) -> None:
+    stack: list[tuple[str, int, object]] = [("expr", depth, expr)]
+    while stack:
+        kind, current, node = stack.pop()
+        if kind == "line":
+            _write(lines, current, str(node))
+            continue
+        _push_expr(stack, node, current)
+
+
+def _push_stmt(stack: list[tuple[str, int, object]], stmt: object, depth: int) -> None:
     if isinstance(stmt, Let):
-        _write(lines, indent, f"let {stmt.name} {_at(stmt.span)}")
-        if stmt.type is not None:
-            _write(lines, indent + 1, f"type {_type_text(stmt.type)} {_at(stmt.type.span)}")
         if stmt.init is not None:
-            _write(lines, indent + 1, "init")
-            _dump_expr(stmt.init, lines, indent + 2)
+            stack.append(("expr", depth + 2, stmt.init))
+            stack.append(("line", depth + 1, "init"))
+        if stmt.type is not None:
+            stack.append(
+                ("line", depth + 1, f"type {_type_text(stmt.type)} {_at(stmt.type.span)}")
+            )
+        stack.append(("line", depth, f"let {stmt.name} {_at(stmt.span)}"))
         return
     if isinstance(stmt, Assign):
-        _write(lines, indent, f"assign {stmt.name} {_at(stmt.span)}")
-        _dump_expr(stmt.expr, lines, indent + 1)
+        stack.append(("expr", depth + 1, stmt.expr))
+        stack.append(("line", depth, f"assign {stmt.name} {_at(stmt.span)}"))
         return
     if isinstance(stmt, Return):
-        _write(lines, indent, f"return {_at(stmt.span)}")
-        _dump_expr(stmt.expr, lines, indent + 1)
+        stack.append(("expr", depth + 1, stmt.expr))
+        stack.append(("line", depth, f"return {_at(stmt.span)}"))
         return
     if isinstance(stmt, If):
-        _write(lines, indent, f"if {_at(stmt.span)}")
-        _write(lines, indent + 1, "cond")
-        _dump_expr(stmt.cond, lines, indent + 2)
-        _write(lines, indent + 1, "then")
-        for child in stmt.then_body:
-            _dump_stmt(child, lines, indent + 2)
         if stmt.else_body is not None:
-            _write(lines, indent + 1, "else")
-            for child in stmt.else_body:
-                _dump_stmt(child, lines, indent + 2)
+            for child in reversed(stmt.else_body):
+                stack.append(("stmt", depth + 2, child))
+            stack.append(("line", depth + 1, "else"))
+        for child in reversed(stmt.then_body):
+            stack.append(("stmt", depth + 2, child))
+        stack.append(("line", depth + 1, "then"))
+        stack.append(("expr", depth + 2, stmt.cond))
+        stack.append(("line", depth + 1, "cond"))
+        stack.append(("line", depth, f"if {_at(stmt.span)}"))
         return
     if isinstance(stmt, While):
-        _write(lines, indent, f"while {_at(stmt.span)}")
-        _write(lines, indent + 1, "cond")
-        _dump_expr(stmt.cond, lines, indent + 2)
-        _write(lines, indent + 1, "body")
-        for child in stmt.body:
-            _dump_stmt(child, lines, indent + 2)
+        for child in reversed(stmt.body):
+            stack.append(("stmt", depth + 2, child))
+        stack.append(("line", depth + 1, "body"))
+        stack.append(("expr", depth + 2, stmt.cond))
+        stack.append(("line", depth + 1, "cond"))
+        stack.append(("line", depth, f"while {_at(stmt.span)}"))
         return
     if isinstance(stmt, ExprStmt):
-        _write(lines, indent, f"expr {_at(stmt.span)}")
-        _dump_expr(stmt.expr, lines, indent + 1)
+        stack.append(("expr", depth + 1, stmt.expr))
+        stack.append(("line", depth, f"expr {_at(stmt.span)}"))
         return
     raise AssertionError(type(stmt))
 
 
-def _dump_expr(expr: Expr, lines: list[str], indent: int) -> None:
+def _push_expr(stack: list[tuple[str, int, object]], expr: object, depth: int) -> None:
     if isinstance(expr, IntLit):
-        _write(lines, indent, f"int {_int_text(expr.value)} {_at(expr.span)}")
+        stack.append(("line", depth, f"int {expr.value} {_at(expr.span)}"))
         return
     if isinstance(expr, BoolLit):
-        _write(lines, indent, f"bool {'true' if expr.value else 'false'} {_at(expr.span)}")
+        stack.append(
+            ("line", depth, f"bool {'true' if expr.value else 'false'} {_at(expr.span)}")
+        )
         return
     if isinstance(expr, StringLit):
-        _write(lines, indent, f'string "{_escape_string(expr.value)}" {_at(expr.span)}')
+        stack.append(("line", depth, f'string "{_escape_string(expr.value)}" {_at(expr.span)}'))
         return
     if isinstance(expr, Name):
-        _write(lines, indent, f"name {expr.name} {_at(expr.span)}")
+        stack.append(("line", depth, f"name {expr.name} {_at(expr.span)}"))
         return
     if isinstance(expr, Unary):
-        _write(lines, indent, f"unary {expr.op} {_at(expr.span)}")
-        _dump_expr(expr.expr, lines, indent + 1)
+        stack.append(("expr", depth + 1, expr.expr))
+        stack.append(("line", depth, f"unary {expr.op} {_at(expr.span)}"))
         return
     if isinstance(expr, Binary):
-        _write(lines, indent, f"binary {expr.op} {_at(expr.span)}")
-        _write(lines, indent + 1, "left")
-        _dump_expr(expr.left, lines, indent + 2)
-        _write(lines, indent + 1, "right")
-        _dump_expr(expr.right, lines, indent + 2)
+        stack.append(("expr", depth + 2, expr.right))
+        stack.append(("line", depth + 1, "right"))
+        stack.append(("expr", depth + 2, expr.left))
+        stack.append(("line", depth + 1, "left"))
+        stack.append(("line", depth, f"binary {expr.op} {_at(expr.span)}"))
         return
     if isinstance(expr, Call):
-        _write(lines, indent, f"call {_callee_text(expr.callee)} {_at(expr.span)}")
-        for arg in expr.args:
-            _write(lines, indent + 1, "arg")
-            _dump_expr(arg, lines, indent + 2)
+        for arg in reversed(expr.args):
+            stack.append(("expr", depth + 2, arg))
+            stack.append(("line", depth + 1, "arg"))
+        stack.append(("line", depth, f"call {_callee_text(expr.callee)} {_at(expr.span)}"))
         return
     if isinstance(expr, FieldAccess):
-        _write(lines, indent, f"field {expr.field} {_at(expr.span)}")
-        _dump_expr(expr.target, lines, indent + 1)
+        stack.append(("expr", depth + 1, expr.target))
+        stack.append(("line", depth, f"field {expr.field} {_at(expr.span)}"))
         return
     if isinstance(expr, StructLit):
         name = f"{expr.module}.{expr.name}" if expr.module else expr.name
-        _write(lines, indent, f"structlit {name} {_at(expr.span)}")
-        for field, value, span in expr.fields:
-            _write(lines, indent + 1, f"field {field} {_at(span)}")
-            _dump_expr(value, lines, indent + 2)
+        for field, value, span in reversed(expr.fields):
+            stack.append(("expr", depth + 2, value))
+            stack.append(("line", depth + 1, f"field {field} {_at(span)}"))
+        stack.append(("line", depth, f"structlit {name} {_at(expr.span)}"))
         return
     if isinstance(expr, SliceLit):
-        _write(lines, indent, f"slicelit {_at(expr.span)}")
-        for elem in expr.elements:
-            _write(lines, indent + 1, "elem")
-            _dump_expr(elem, lines, indent + 2)
+        for elem in reversed(expr.elements):
+            stack.append(("expr", depth + 2, elem))
+            stack.append(("line", depth + 1, "elem"))
+        stack.append(("line", depth, f"slicelit {_at(expr.span)}"))
         return
     if isinstance(expr, Index):
-        _write(lines, indent, f"index {_at(expr.span)}")
-        _write(lines, indent + 1, "target")
-        _dump_expr(expr.target, lines, indent + 2)
-        _write(lines, indent + 1, "index")
-        _dump_expr(expr.index, lines, indent + 2)
+        stack.append(("expr", depth + 2, expr.index))
+        stack.append(("line", depth + 1, "index"))
+        stack.append(("expr", depth + 2, expr.target))
+        stack.append(("line", depth + 1, "target"))
+        stack.append(("line", depth, f"index {_at(expr.span)}"))
         return
     if isinstance(expr, NotationAtom):
-        _write(lines, indent, f"notation-atom {expr.symbol} {_at(expr.span)}")
+        stack.append(("line", depth, f"notation-atom {expr.symbol} {_at(expr.span)}"))
         return
     if isinstance(expr, NotationPrefix):
-        _write(lines, indent, f"notation-prefix {expr.symbol} {_at(expr.span)}")
-        _dump_expr(expr.expr, lines, indent + 1)
+        stack.append(("expr", depth + 1, expr.expr))
+        stack.append(("line", depth, f"notation-prefix {expr.symbol} {_at(expr.span)}"))
         return
     if isinstance(expr, NotationInfix):
-        _write(lines, indent, f"notation-infix {expr.symbol} {_at(expr.span)}")
-        _write(lines, indent + 1, "left")
-        _dump_expr(expr.left, lines, indent + 2)
-        _write(lines, indent + 1, "right")
-        _dump_expr(expr.right, lines, indent + 2)
+        stack.append(("expr", depth + 2, expr.right))
+        stack.append(("line", depth + 1, "right"))
+        stack.append(("expr", depth + 2, expr.left))
+        stack.append(("line", depth + 1, "left"))
+        stack.append(("line", depth, f"notation-infix {expr.symbol} {_at(expr.span)}"))
         return
     raise AssertionError(type(expr))
 
@@ -244,21 +282,9 @@ def _escape_string(value: str) -> str:
     return escape_lexeme(value).replace('"', '\\"')
 
 
-def _int_text(value: int) -> str:
-    if value == 0:
-        return "0"
-    digits: list[str] = []
-    remaining = value
-    while remaining:
-        remaining, digit = divmod(remaining, 10)
-        digits.append(chr(48 + digit))
-    digits.reverse()
-    return "".join(digits)
-
-
 def _at(span: Span) -> str:
     return f"@{span.line}:{span.column}"
 
 
-def _write(lines: list[str], indent: int, text: str) -> None:
-    lines.append(("  " * indent) + text)
+def _write(lines: list[str], depth: int, text: str) -> None:
+    lines.append(f"{depth}\t{text}")

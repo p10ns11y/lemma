@@ -269,8 +269,8 @@ def test_parse_dump_hello() -> None:
         text=True,
     )
     expect(proc.returncode == 0, proc.stderr)
-    expect(proc.stdout.startswith("module hello examples/hello.lm @1:1 name @1:8\n"), proc.stdout)
-    expect('string "hello" @4:11' in proc.stdout, proc.stdout)
+    expect(proc.stdout.startswith("0\tmodule hello examples/hello.lm @1:1 name @1:8\n"), proc.stdout)
+    expect('6\tstring "hello" @4:11' in proc.stdout, proc.stdout)
 
 
 def test_parse_precedence_and_associativity() -> None:
@@ -292,35 +292,86 @@ def test_parse_precedence_and_associativity() -> None:
     expect(assoc.returncode == 0, assoc.stderr)
     expect("notation-infix ⊕ @7:20" in assoc.stdout, assoc.stdout)
     expect("notation-infix ⊕ @7:16" in assoc.stdout, assoc.stdout)
+    ops = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_ops.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(ops.returncode == 0, ops.stderr)
+    expect(ops.stdout.count("axiom p") == 225, ops.stdout)
+    expect("notation-infix ⊕" in ops.stdout, ops.stdout)
 
 
-def test_parse_depth_bigint_and_unclosed() -> None:
-    deep = subprocess.run(
-        ["./lemma", "parse", "tests/fixtures/parse_deep_parens.lm"],
+def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
+    for name, code in (
+        ("tests/fixtures/parse_depth_255.lmi", 0),
+        ("tests/fixtures/parse_depth_256.lmi", 0),
+        ("tests/fixtures/parse_depth_257.lmi", 1),
+    ):
+        proc = subprocess.run(
+            ["./lemma", "parse", name],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == code, proc.stderr)
+        if code == 1:
+            expect("program is nested too deeply" in proc.stderr, proc.stderr)
+    max_int = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_max.lm"],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
-    expect(deep.returncode == 1, deep.stdout)
-    expect("program is nested too deeply" in deep.stderr, deep.stderr)
-    bigint = subprocess.run(
-        ["./lemma", "parse", "tests/fixtures/parse_bigint.lm"],
+    expect(max_int.returncode == 0, max_int.stderr)
+    expect("int 2147483647" in max_int.stdout, max_int.stdout)
+    overflow = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_overflow.lm"],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
-    expect(bigint.returncode == 0, bigint.stderr)
-    expect("int " + ("1" * 4301) in bigint.stdout, "bigint dump missing digits")
-    started = time.monotonic()
-    unclosed = subprocess.run(
-        ["./lemma", "parse", "tests/fixtures/parse_unclosed.lm"],
+    expect(overflow.returncode == 1, overflow.stdout)
+    expect("integer does not fit in i32" in overflow.stderr, overflow.stderr)
+    huge = tmp / "parse_int_5000.lm"
+    huge.write_text(
+        "module parse_int_5000\n\nfn main() -> i32\n    return " + ("1" * 5000) + "\n",
+        encoding="utf-8",
+    )
+    huge_proc = subprocess.run(
+        ["./lemma", "parse", str(huge)],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
-    elapsed = time.monotonic() - started
-    expect(unclosed.returncode == 1, unclosed.stdout)
-    expect(elapsed < 5, f"unclosed notation prescan took {elapsed:.2f}s")
+    expect(huge_proc.returncode == 1, huge_proc.stdout)
+    expect("integer does not fit in i32" in huge_proc.stderr, huge_proc.stderr)
+    chain = tmp / "parse_chain_10k.lm"
+    chain.write_text(
+        "module parse_chain_10k\n\nfn main() -> i32\n    return " + " + ".join(["1"] * 10000) + "\n",
+        encoding="utf-8",
+    )
+    chain_proc = subprocess.run(
+        ["./lemma", "parse", str(chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(chain_proc.returncode == 0, chain_proc.stderr)
+    expect(chain_proc.stdout.count("binary +") == 9999, "10k chain dump is incomplete")
+    unclosed = tmp / "parse_unclosed_16k.lm"
+    unclosed.write_text("module parse_unclosed_16k\n\n" + "fn a(\n" * 16000, encoding="utf-8")
+    commands = [["./lemma", "parse", str(unclosed)]]
+    lemma0 = ROOT / "stage0/target/release/lemma0"
+    if lemma0.is_file():
+        commands.append([str(lemma0), "parse", str(unclosed)])
+    for command in commands:
+        started = time.monotonic()
+        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        elapsed = time.monotonic() - started
+        expect(proc.returncode == 1, proc.stdout)
+        expect(elapsed < 1, f"{command[0]} unclosed prescan took {elapsed:.2f}s")
 
 
 def test_parse_notation_diagnostics() -> None:
@@ -867,7 +918,7 @@ def main() -> int:
             lambda: test_notation_adjacent_symbols(),
             lambda: test_parse_dump_hello(),
             lambda: test_parse_precedence_and_associativity(),
-            lambda: test_parse_depth_bigint_and_unclosed(),
+            lambda: test_parse_depth_ints_and_unclosed(tmp),
             lambda: test_parse_notation_diagnostics(),
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),

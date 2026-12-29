@@ -54,6 +54,28 @@ for path in examples/*.lm examples/*.lmi tests/fixtures/*; do
     fi
 done
 
+# Large cases are generated so they stay out of the tree.
+python3 - "$tmpdir" <<'PY'
+import pathlib
+import sys
+root = pathlib.Path(sys.argv[1])
+(root / "parse_chain_10k.lm").write_text(
+    "module parse_chain_10k\n\nfn main() -> i32\n    return " + " + ".join(["1"] * 10000) + "\n",
+    encoding="utf-8",
+)
+(root / "parse_int_5000.lm").write_text(
+    "module parse_int_5000\n\nfn main() -> i32\n    return " + ("1" * 5000) + "\n",
+    encoding="utf-8",
+)
+(root / "parse_unclosed_16k.lm").write_text(
+    "module parse_unclosed_16k\n\n" + "fn a(\n" * 16000,
+    encoding="utf-8",
+)
+PY
+compare_one "$tmpdir/parse_chain_10k.lm"
+compare_one "$tmpdir/parse_int_5000.lm"
+compare_one "$tmpdir/parse_unclosed_16k.lm"
+
 # Missing files whose spelling needs path normalisation.
 for path in a//b/missing.lm missing/ a/./missing.lm 'a\b\missing.lm'; do
     compare_one "$path"

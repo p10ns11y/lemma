@@ -26,8 +26,10 @@ const LOWEST_FIRST: [&[TokenKind]; 7] = [
     &[TokenKind::Star, TokenKind::Slash, TokenKind::Percent],
 ];
 const MUL_LEVEL: usize = LOWEST_FIRST.len() - 1;
-const MAX_PARSE_DEPTH: usize = 128;
+const MAX_PARSE_DEPTH: usize = 256;
 const DEPTH_ERROR: &str = "program is nested too deeply";
+const I32_MAX_DIGITS: &str = "2147483647";
+const INT_RANGE_ERROR: &str = "integer does not fit in i32";
 
 pub fn parse(text: &str, path: &str, interface: bool) -> Result<Module, ParseError> {
     let tokens = lex(text, path).map_err(from_lex)?;
@@ -273,8 +275,11 @@ impl<'a> Parser<'a> {
             if self.interface {
                 return self.fail(self.peek(), "an interface file cannot give a function a body");
             }
-            self.bump();
-            body = Some(self.parse_stmts()?);
+            let indent = self.bump();
+            self.enter_nest(&indent)?;
+            let parsed = self.parse_stmts();
+            self.leave_nest();
+            body = Some(parsed?);
             self.expect(TokenKind::Dedent)?;
         } else if !self.interface {
             return self.fail(
@@ -361,13 +366,6 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
-        self.enter()?;
-        let result = self.parse_stmt_inner();
-        self.leave();
-        result
-    }
-
-    fn parse_stmt_inner(&mut self) -> Result<Stmt, ParseError> {
         match self.peek().kind {
             TokenKind::Let => self.parse_let(),
             TokenKind::Return => self.parse_return(),
@@ -440,15 +438,21 @@ impl<'a> Parser<'a> {
         let if_tok = self.expect(TokenKind::If)?;
         let cond = self.parse_expr(0)?;
         self.expect(TokenKind::Newline)?;
-        self.expect(TokenKind::Indent)?;
-        let then_body = self.parse_stmts()?;
+        let then_indent = self.expect(TokenKind::Indent)?;
+        self.enter_nest(&then_indent)?;
+        let then_parsed = self.parse_stmts();
+        self.leave_nest();
+        let then_body = then_parsed?;
         self.expect(TokenKind::Dedent)?;
         let mut else_body = None;
         if self.peek().kind == TokenKind::Else {
             self.bump();
             self.expect(TokenKind::Newline)?;
-            self.expect(TokenKind::Indent)?;
-            else_body = Some(self.parse_stmts()?);
+            let else_indent = self.expect(TokenKind::Indent)?;
+            self.enter_nest(&else_indent)?;
+            let else_parsed = self.parse_stmts();
+            self.leave_nest();
+            else_body = Some(else_parsed?);
             self.expect(TokenKind::Dedent)?;
         }
         Ok(Stmt::If {
@@ -463,8 +467,11 @@ impl<'a> Parser<'a> {
         let while_tok = self.expect(TokenKind::While)?;
         let cond = self.parse_expr(0)?;
         self.expect(TokenKind::Newline)?;
-        self.expect(TokenKind::Indent)?;
-        let body = self.parse_stmts()?;
+        let indent = self.expect(TokenKind::Indent)?;
+        self.enter_nest(&indent)?;
+        let parsed = self.parse_stmts();
+        self.leave_nest();
+        let body = parsed?;
         self.expect(TokenKind::Dedent)?;
         Ok(Stmt::While {
             cond,
@@ -474,24 +481,14 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self, level: usize) -> Result<Expr, ParseError> {
-        self.enter()?;
-        let result = self.parse_expr_inner(level);
-        self.leave();
-        result
-    }
-
-    fn parse_expr_inner(&mut self, level: usize) -> Result<Expr, ParseError> {
         if level >= LOWEST_FIRST.len() {
             return self.parse_unary();
         }
         let mut left = self.parse_expr(level + 1)?;
         let operators = LOWEST_FIRST[level];
-        let mut chain = 0usize;
         while operators.contains(&self.peek().kind)
             || (level == MUL_LEVEL && self.infix_notation(self.peek()))
         {
-            chain += 1;
-            self.check_depth(chain)?;
             let op = self.bump();
             if op.kind == TokenKind::Symbol && !self.interface {
                 return self.fail(&op, "notation is only allowed in an interface file");
@@ -517,13 +514,6 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
-        self.enter()?;
-        let result = self.parse_unary_inner();
-        self.leave();
-        result
-    }
-
-    fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
         if matches!(self.peek().kind, TokenKind::Bang | TokenKind::Minus) {
             let op = self.bump();
             let expr = self.parse_unary()?;
@@ -585,22 +575,17 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_primary()?;
-        let mut chain = 0usize;
         loop {
-            if matches!(
-                self.peek().kind,
-                TokenKind::Dot | TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket
-            ) {
-                chain += 1;
-                self.check_depth(chain)?;
-            }
             if self.peek().kind == TokenKind::Dot {
                 self.bump();
                 let field = self.expect_ident()?;
                 if self.peek().kind == TokenKind::LParen {
                     if let Expr::Name { name, span } = &expr {
-                        self.bump();
-                        let args = self.parse_args()?;
+                        let lparen = self.bump();
+                        self.enter_nest(&lparen)?;
+                        let parsed = self.parse_args();
+                        self.leave_nest();
+                        let args = parsed?;
                         expr = Expr::Call {
                             callee: Callee::Select {
                                 module: name.clone(),
@@ -642,8 +627,11 @@ impl<'a> Parser<'a> {
                     Expr::Name { name, .. } => name.clone(),
                     _ => return self.fail(self.peek(), "expected a function name"),
                 };
-                self.bump();
-                let args = self.parse_args()?;
+                let lparen = self.bump();
+                self.enter_nest(&lparen)?;
+                let parsed = self.parse_args();
+                self.leave_nest();
+                let args = parsed?;
                 expr = Expr::Call {
                     callee: Callee::Name { name, span: span.clone() },
                     args,
@@ -668,8 +656,12 @@ impl<'a> Parser<'a> {
             }
             if self.peek().kind == TokenKind::LBracket {
                 let bracket = self.bump();
-                let index = self.parse_expr(0)?;
-                self.expect(TokenKind::RBracket)?;
+                self.enter_nest(&bracket)?;
+                let parsed = self.parse_expr(0);
+                let closed = self.expect(TokenKind::RBracket);
+                self.leave_nest();
+                let index = parsed?;
+                closed?;
                 expr = Expr::Index {
                     target: Box::new(expr),
                     index: Box::new(index),
@@ -721,13 +713,33 @@ impl<'a> Parser<'a> {
         Ok(args)
     }
 
+    fn parse_slice_elements(&mut self) -> Result<Vec<Expr>, ParseError> {
+        let mut elements = Vec::new();
+        if self.peek().kind != TokenKind::RBracket {
+            elements.push(self.parse_expr(0)?);
+            while self.peek().kind == TokenKind::Comma {
+                self.bump();
+                if self.peek().kind == TokenKind::RBracket {
+                    return self.fail(self.peek(), "expected an expression");
+                }
+                elements.push(self.parse_expr(0)?);
+            }
+        }
+        self.expect(TokenKind::RBracket)?;
+        Ok(elements)
+    }
+
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::Int => {
                 self.bump();
+                let value = canonical_int(&tok.lexeme);
+                if !fits_i32(&value) {
+                    return self.fail(&tok, INT_RANGE_ERROR);
+                }
                 Ok(Expr::IntLit {
-                    value: canonical_int(&tok.lexeme),
+                    value,
                     span: self.span(&tok),
                 })
             }
@@ -771,24 +783,20 @@ impl<'a> Parser<'a> {
             }
             TokenKind::LParen => {
                 self.bump();
-                let expr = self.parse_expr(0)?;
-                self.expect(TokenKind::RParen)?;
+                self.enter_nest(&tok)?;
+                let parsed = self.parse_expr(0);
+                let closed = self.expect(TokenKind::RParen);
+                self.leave_nest();
+                let expr = parsed?;
+                closed?;
                 Ok(expr)
             }
             TokenKind::LBracket => {
                 self.bump();
-                let mut elements = Vec::new();
-                if self.peek().kind != TokenKind::RBracket {
-                    elements.push(self.parse_expr(0)?);
-                    while self.peek().kind == TokenKind::Comma {
-                        self.bump();
-                        if self.peek().kind == TokenKind::RBracket {
-                            return self.fail(self.peek(), "expected an expression");
-                        }
-                        elements.push(self.parse_expr(0)?);
-                    }
-                }
-                self.expect(TokenKind::RBracket)?;
+                self.enter_nest(&tok)?;
+                let parsed = self.parse_slice_elements();
+                self.leave_nest();
+                let elements = parsed?;
                 Ok(Expr::SliceLit {
                     elements,
                     span: self.span(&tok),
@@ -857,20 +865,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn enter(&mut self) -> Result<(), ParseError> {
-        self.depth += 1;
-        self.check_depth(0)
-    }
-
-    fn leave(&mut self) {
-        self.depth -= 1;
-    }
-
-    fn check_depth(&self, extra: usize) -> Result<(), ParseError> {
-        if self.depth + extra > MAX_PARSE_DEPTH {
-            return self.fail(self.peek(), DEPTH_ERROR);
+    fn enter_nest(&mut self, tok: &Token) -> Result<(), ParseError> {
+        if self.depth + 1 > MAX_PARSE_DEPTH {
+            return self.fail(tok, DEPTH_ERROR);
         }
+        self.depth += 1;
         Ok(())
+    }
+
+    fn leave_nest(&mut self) {
+        self.depth -= 1;
     }
 
     fn fail<T>(&self, tok: &Token, message: &str) -> Result<T, ParseError> {
@@ -943,6 +947,11 @@ fn canonical_int(digits: &str) -> String {
     } else {
         trimmed.to_string()
     }
+}
+
+fn fits_i32(digits: &str) -> bool {
+    digits.len() < I32_MAX_DIGITS.len()
+        || (digits.len() == I32_MAX_DIGITS.len() && digits <= I32_MAX_DIGITS)
 }
 
 fn prescan_notation_arity(tokens: &[Token]) -> HashMap<String, usize> {

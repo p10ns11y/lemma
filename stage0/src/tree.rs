@@ -5,6 +5,12 @@ use crate::ast::{
 };
 use crate::dump::escape_lexeme;
 
+enum Work<'a> {
+    Line(usize, String),
+    Stmt(usize, &'a Stmt),
+    Expr(usize, &'a Expr),
+}
+
 pub fn format_tree_dump(module: &Module) -> String {
     let mut lines = Vec::new();
     write_line(
@@ -173,7 +179,27 @@ fn dump_spec(spec: &SpecDecl, lines: &mut Vec<String>) {
     dump_expr(&spec.body, lines, 3);
 }
 
-fn dump_stmt(stmt: &Stmt, lines: &mut Vec<String>, indent: usize) {
+fn dump_stmt(stmt: &Stmt, lines: &mut Vec<String>, depth: usize) {
+    let mut stack = vec![Work::Stmt(depth, stmt)];
+    drain(&mut stack, lines);
+}
+
+fn dump_expr(expr: &Expr, lines: &mut Vec<String>, depth: usize) {
+    let mut stack = vec![Work::Expr(depth, expr)];
+    drain(&mut stack, lines);
+}
+
+fn drain(stack: &mut Vec<Work<'_>>, lines: &mut Vec<String>) {
+    while let Some(item) = stack.pop() {
+        match item {
+            Work::Line(depth, text) => write_line(lines, depth, &text),
+            Work::Stmt(depth, stmt) => push_stmt(stack, stmt, depth),
+            Work::Expr(depth, expr) => push_expr(stack, expr, depth),
+        }
+    }
+}
+
+fn push_stmt<'a>(stack: &mut Vec<Work<'a>>, stmt: &'a Stmt, depth: usize) {
     match stmt {
         Stmt::Let {
             name,
@@ -181,26 +207,25 @@ fn dump_stmt(stmt: &Stmt, lines: &mut Vec<String>, indent: usize) {
             init,
             span,
         } => {
-            write_line(lines, indent, &format!("let {name} {}", at(span)));
-            if let Some(ty) = ty {
-                write_line(
-                    lines,
-                    indent + 1,
-                    &format!("type {} {}", ty.display(), at(&ty.span)),
-                );
-            }
             if let Some(init) = init {
-                write_line(lines, indent + 1, "init");
-                dump_expr(init, lines, indent + 2);
+                stack.push(Work::Expr(depth + 2, init));
+                stack.push(Work::Line(depth + 1, "init".to_string()));
             }
+            if let Some(ty) = ty {
+                stack.push(Work::Line(
+                    depth + 1,
+                    format!("type {} {}", ty.display(), at(&ty.span)),
+                ));
+            }
+            stack.push(Work::Line(depth, format!("let {name} {}", at(span))));
         }
         Stmt::Assign { name, expr, span } => {
-            write_line(lines, indent, &format!("assign {name} {}", at(span)));
-            dump_expr(expr, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, expr));
+            stack.push(Work::Line(depth, format!("assign {name} {}", at(span))));
         }
         Stmt::Return { expr, span } => {
-            write_line(lines, indent, &format!("return {}", at(span)));
-            dump_expr(expr, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, expr));
+            stack.push(Work::Line(depth, format!("return {}", at(span))));
         }
         Stmt::If {
             cond,
@@ -208,65 +233,63 @@ fn dump_stmt(stmt: &Stmt, lines: &mut Vec<String>, indent: usize) {
             else_body,
             span,
         } => {
-            write_line(lines, indent, &format!("if {}", at(span)));
-            write_line(lines, indent + 1, "cond");
-            dump_expr(cond, lines, indent + 2);
-            write_line(lines, indent + 1, "then");
-            for child in then_body {
-                dump_stmt(child, lines, indent + 2);
-            }
             if let Some(else_body) = else_body {
-                write_line(lines, indent + 1, "else");
-                for child in else_body {
-                    dump_stmt(child, lines, indent + 2);
+                for child in else_body.iter().rev() {
+                    stack.push(Work::Stmt(depth + 2, child));
                 }
+                stack.push(Work::Line(depth + 1, "else".to_string()));
             }
+            for child in then_body.iter().rev() {
+                stack.push(Work::Stmt(depth + 2, child));
+            }
+            stack.push(Work::Line(depth + 1, "then".to_string()));
+            stack.push(Work::Expr(depth + 2, cond));
+            stack.push(Work::Line(depth + 1, "cond".to_string()));
+            stack.push(Work::Line(depth, format!("if {}", at(span))));
         }
         Stmt::While { cond, body, span } => {
-            write_line(lines, indent, &format!("while {}", at(span)));
-            write_line(lines, indent + 1, "cond");
-            dump_expr(cond, lines, indent + 2);
-            write_line(lines, indent + 1, "body");
-            for child in body {
-                dump_stmt(child, lines, indent + 2);
+            for child in body.iter().rev() {
+                stack.push(Work::Stmt(depth + 2, child));
             }
+            stack.push(Work::Line(depth + 1, "body".to_string()));
+            stack.push(Work::Expr(depth + 2, cond));
+            stack.push(Work::Line(depth + 1, "cond".to_string()));
+            stack.push(Work::Line(depth, format!("while {}", at(span))));
         }
         Stmt::Expr { expr, span } => {
-            write_line(lines, indent, &format!("expr {}", at(span)));
-            dump_expr(expr, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, expr));
+            stack.push(Work::Line(depth, format!("expr {}", at(span))));
         }
     }
 }
 
-fn dump_expr(expr: &Expr, lines: &mut Vec<String>, indent: usize) {
+fn push_expr<'a>(stack: &mut Vec<Work<'a>>, expr: &'a Expr, depth: usize) {
     match expr {
         Expr::IntLit { value, span } => {
-            write_line(lines, indent, &format!("int {value} {}", at(span)));
+            stack.push(Work::Line(depth, format!("int {value} {}", at(span))));
         }
         Expr::BoolLit { value, span } => {
-            write_line(
-                lines,
-                indent,
-                &format!(
+            stack.push(Work::Line(
+                depth,
+                format!(
                     "bool {} {}",
                     if *value { "true" } else { "false" },
                     at(span)
                 ),
-            );
+            ));
         }
         Expr::StringLit { value, span } => {
-            write_line(
-                lines,
-                indent,
-                &format!("string \"{}\" {}", escape_string(value), at(span)),
-            );
+            stack.push(Work::Line(
+                depth,
+                format!("string \"{}\" {}", escape_string(value), at(span)),
+            ));
         }
         Expr::Name { name, span } => {
-            write_line(lines, indent, &format!("name {name} {}", at(span)));
+            stack.push(Work::Line(depth, format!("name {name} {}", at(span))));
         }
         Expr::Unary { op, expr, span } => {
-            write_line(lines, indent, &format!("unary {op} {}", at(span)));
-            dump_expr(expr, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, expr));
+            stack.push(Work::Line(depth, format!("unary {op} {}", at(span))));
         }
         Expr::Binary {
             op,
@@ -274,30 +297,29 @@ fn dump_expr(expr: &Expr, lines: &mut Vec<String>, indent: usize) {
             right,
             span,
         } => {
-            write_line(lines, indent, &format!("binary {op} {}", at(span)));
-            write_line(lines, indent + 1, "left");
-            dump_expr(left, lines, indent + 2);
-            write_line(lines, indent + 1, "right");
-            dump_expr(right, lines, indent + 2);
+            stack.push(Work::Expr(depth + 2, right));
+            stack.push(Work::Line(depth + 1, "right".to_string()));
+            stack.push(Work::Expr(depth + 2, left));
+            stack.push(Work::Line(depth + 1, "left".to_string()));
+            stack.push(Work::Line(depth, format!("binary {op} {}", at(span))));
         }
         Expr::Call { callee, args, span } => {
-            write_line(
-                lines,
-                indent,
-                &format!("call {} {}", callee_text(callee), at(span)),
-            );
-            for arg in args {
-                write_line(lines, indent + 1, "arg");
-                dump_expr(arg, lines, indent + 2);
+            for arg in args.iter().rev() {
+                stack.push(Work::Expr(depth + 2, arg));
+                stack.push(Work::Line(depth + 1, "arg".to_string()));
             }
+            stack.push(Work::Line(
+                depth,
+                format!("call {} {}", callee_text(callee), at(span)),
+            ));
         }
         Expr::FieldAccess {
             target,
             field,
             span,
         } => {
-            write_line(lines, indent, &format!("field {field} {}", at(span)));
-            dump_expr(target, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, target));
+            stack.push(Work::Line(depth, format!("field {field} {}", at(span))));
         }
         Expr::StructLit {
             module,
@@ -309,48 +331,45 @@ fn dump_expr(expr: &Expr, lines: &mut Vec<String>, indent: usize) {
                 Some(module) => format!("{module}.{name}"),
                 None => name.clone(),
             };
-            write_line(lines, indent, &format!("structlit {text} {}", at(span)));
-            for (field, value, field_span) in fields {
-                write_line(
-                    lines,
-                    indent + 1,
-                    &format!("field {field} {}", at(field_span)),
-                );
-                dump_expr(value, lines, indent + 2);
+            for (field, value, field_span) in fields.iter().rev() {
+                stack.push(Work::Expr(depth + 2, value));
+                stack.push(Work::Line(
+                    depth + 1,
+                    format!("field {field} {}", at(field_span)),
+                ));
             }
+            stack.push(Work::Line(depth, format!("structlit {text} {}", at(span))));
         }
         Expr::SliceLit { elements, span } => {
-            write_line(lines, indent, &format!("slicelit {}", at(span)));
-            for elem in elements {
-                write_line(lines, indent + 1, "elem");
-                dump_expr(elem, lines, indent + 2);
+            for elem in elements.iter().rev() {
+                stack.push(Work::Expr(depth + 2, elem));
+                stack.push(Work::Line(depth + 1, "elem".to_string()));
             }
+            stack.push(Work::Line(depth, format!("slicelit {}", at(span))));
         }
         Expr::Index {
             target,
             index,
             span,
         } => {
-            write_line(lines, indent, &format!("index {}", at(span)));
-            write_line(lines, indent + 1, "target");
-            dump_expr(target, lines, indent + 2);
-            write_line(lines, indent + 1, "index");
-            dump_expr(index, lines, indent + 2);
+            stack.push(Work::Expr(depth + 2, index));
+            stack.push(Work::Line(depth + 1, "index".to_string()));
+            stack.push(Work::Expr(depth + 2, target));
+            stack.push(Work::Line(depth + 1, "target".to_string()));
+            stack.push(Work::Line(depth, format!("index {}", at(span))));
         }
         Expr::NotationAtom { symbol, span } => {
-            write_line(
-                lines,
-                indent,
-                &format!("notation-atom {symbol} {}", at(span)),
-            );
+            stack.push(Work::Line(
+                depth,
+                format!("notation-atom {symbol} {}", at(span)),
+            ));
         }
         Expr::NotationPrefix { symbol, expr, span } => {
-            write_line(
-                lines,
-                indent,
-                &format!("notation-prefix {symbol} {}", at(span)),
-            );
-            dump_expr(expr, lines, indent + 1);
+            stack.push(Work::Expr(depth + 1, expr));
+            stack.push(Work::Line(
+                depth,
+                format!("notation-prefix {symbol} {}", at(span)),
+            ));
         }
         Expr::NotationInfix {
             symbol,
@@ -358,15 +377,14 @@ fn dump_expr(expr: &Expr, lines: &mut Vec<String>, indent: usize) {
             right,
             span,
         } => {
-            write_line(
-                lines,
-                indent,
-                &format!("notation-infix {symbol} {}", at(span)),
-            );
-            write_line(lines, indent + 1, "left");
-            dump_expr(left, lines, indent + 2);
-            write_line(lines, indent + 1, "right");
-            dump_expr(right, lines, indent + 2);
+            stack.push(Work::Expr(depth + 2, right));
+            stack.push(Work::Line(depth + 1, "right".to_string()));
+            stack.push(Work::Expr(depth + 2, left));
+            stack.push(Work::Line(depth + 1, "left".to_string()));
+            stack.push(Work::Line(
+                depth,
+                format!("notation-infix {symbol} {}", at(span)),
+            ));
         }
     }
 }
@@ -386,6 +404,6 @@ fn at(span: &Span) -> String {
     format!("@{}:{}", span.line, span.column)
 }
 
-fn write_line(lines: &mut Vec<String>, indent: usize, text: &str) {
-    lines.push(format!("{}{text}", "  ".repeat(indent)));
+fn write_line(lines: &mut Vec<String>, depth: usize, text: &str) {
+    lines.push(format!("{depth}\t{text}"));
 }
