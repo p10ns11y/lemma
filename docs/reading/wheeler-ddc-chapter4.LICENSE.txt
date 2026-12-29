@@ -1,0 +1,27 @@
+Fully Countering Trusting Trust through Diverse Double-Compiling
+Copyright © 2009 David A. Wheeler
+Source PDF: https://dwheeler.com/trusting-trust/dissertation/wheeler-trusting-trust-ddc.pdf
+Source HTML: https://dwheeler.com/trusting-trust/dissertation/html/wheeler-trusting-trust-ddc.html
+Dissertation home: https://dwheeler.com/trusting-trust/dissertation/
+
+You may use and redistribute this work under the
+Creative Commons Attribution-Share Alike (CC-BY-SA) 3.0 United States License.
+You are free to Share (to copy, distribute, display, and perform the work)
+and to Remix (to make derivative works), under the following conditions:
+(1) Attribution. You must attribute the work in the manner specified by the author or licensor
+(but not in any way that suggests that they endorse you or your use of the work).
+(2) Share Alike. If you alter, transform, or build upon this work, you may distribute the
+resulting work only under the same, similar or a compatible license.
+Alternatively, permission is also granted to copy, distribute and/or modify this document
+under the terms of the GNU Free Documentation License, Version 1.2
+or any later version published by the Free Software Foundation.
+As a third alternative, permission is also granted to copy, distribute and/or modify this document
+under the terms of the GNU General Public License (GPL) version 2
+or any later version published by the Free Software Foundation.
+
+License URLs:
+- https://creativecommons.org/licenses/by-sa/3.0/us/
+- https://www.gnu.org/licenses/fdl-1.2.html
+- https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+The dissertation home page states: "I'm releasing all of the above under the same licensing conditions as the dissertation itself. That is, you may use, modify, and distribute these works them under the terms of the Creative Commons Attribution-Share Alike (CC-BY-SA) 3.0 U.S. license, the GNU Free Documentation License Version 1.2 or later, or the GNU General Public License (GPL) version 2 or later."
