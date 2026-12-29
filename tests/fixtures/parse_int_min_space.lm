@@ -1,0 +1,4 @@
+module parse_int_min_space
+
+fn main() -> i32
+    return - 2147483648

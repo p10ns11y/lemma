@@ -308,6 +308,12 @@ def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
         ("tests/fixtures/parse_depth_255.lmi", 0),
         ("tests/fixtures/parse_depth_256.lmi", 0),
         ("tests/fixtures/parse_depth_257.lmi", 1),
+        ("tests/fixtures/parse_unary_depth_255.lmi", 0),
+        ("tests/fixtures/parse_unary_depth_256.lmi", 0),
+        ("tests/fixtures/parse_unary_depth_257.lmi", 1),
+        ("tests/fixtures/parse_struct_depth_255.lmi", 0),
+        ("tests/fixtures/parse_struct_depth_256.lmi", 0),
+        ("tests/fixtures/parse_struct_depth_257.lmi", 1),
     ):
         proc = subprocess.run(
             ["./lemma", "parse", name],
@@ -334,6 +340,30 @@ def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
     )
     expect(overflow.returncode == 1, overflow.stdout)
     expect("integer does not fit in i32" in overflow.stderr, overflow.stderr)
+    min_ok = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_ok.returncode == 0, min_ok.stderr)
+    expect("int 2147483648" in min_ok.stdout, min_ok.stdout)
+    min_space = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min_space.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_space.returncode == 0, min_space.stderr)
+    expect("int 2147483648" in min_space.stdout, min_space.stdout)
+    min_paren = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min_paren.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_paren.returncode == 1, min_paren.stdout)
+    expect("integer does not fit in i32" in min_paren.stderr, min_paren.stderr)
     huge = tmp / "parse_int_5000.lm"
     huge.write_text(
         "module parse_int_5000\n\nfn main() -> i32\n    return " + ("1" * 5000) + "\n",
@@ -360,6 +390,43 @@ def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
     )
     expect(chain_proc.returncode == 0, chain_proc.stderr)
     expect(chain_proc.stdout.count("binary +") == 9999, "10k chain dump is incomplete")
+    spec_chain = tmp / "parse_spec_chain_10k.lmi"
+    spec_chain.write_text(
+        "module parse_spec_chain_10k\n\naxiom a: "
+        + " + ".join(["1"] * 10000)
+        + " == 10000\n",
+        encoding="utf-8",
+    )
+    parse_commands = [["./lemma", "parse", str(spec_chain)]]
+    lemma0 = ROOT / "stage0/target/release/lemma0"
+    if lemma0.is_file():
+        parse_commands.append([str(lemma0), "parse", str(spec_chain)])
+    debug0 = ROOT / "stage0/target/debug/lemma0"
+    if debug0.is_file():
+        parse_commands.append([str(debug0), "parse", str(spec_chain)])
+        parse_commands.append([str(debug0), "parse", "tests/fixtures/parse_depth_256.lmi"])
+    for command in parse_commands:
+        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        expect(proc.returncode == 0, proc.stderr)
+        if command[-1] == str(spec_chain):
+            expect(proc.stdout.count("binary +") == 9999, "10k spec chain dump is incomplete")
+    spec_text = spec_chain.read_text(encoding="utf-8")
+    spec_module = parse(spec_text, str(spec_chain), interface=True)
+    expect(verify_interface(spec_module) == [], "10k spec chain failed verify")
+    latex_proc = subprocess.run(
+        ["./lemma", "latex", str(spec_chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(latex_proc.returncode == 0, latex_proc.stderr)
+    fmt_proc = subprocess.run(
+        ["./lemma", "fmt", str(spec_chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(fmt_proc.returncode == 0, fmt_proc.stderr)
     unclosed = tmp / "parse_unclosed_16k.lm"
     unclosed.write_text("module parse_unclosed_16k\n\n" + "fn a(\n" * 16000, encoding="utf-8")
     commands = [["./lemma", "parse", str(unclosed)]]

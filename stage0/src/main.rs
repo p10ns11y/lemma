@@ -13,6 +13,7 @@ use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::process;
+use std::thread;
 
 use dump::{format_lex_error, format_parse_error, format_token_dump};
 use lex::lex;
@@ -22,16 +23,27 @@ use token::LexError;
 use tree::format_tree_dump;
 
 fn main() {
+    let handle = thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run)
+        .unwrap_or_else(|_| process::exit(1));
+    match handle.join() {
+        Ok(code) => process::exit(code),
+        Err(_) => process::exit(1),
+    }
+}
+
+fn run() -> i32 {
     let mut args = env::args();
     let _program = args.next();
     let command = args.next();
     let file = args.next();
     match (command.as_deref(), file.as_deref(), args.next()) {
-        (Some("tokens"), Some(path), None) => process::exit(dump_tokens(path)),
-        (Some("parse"), Some(path), None) => process::exit(dump_parse(path)),
+        (Some("tokens"), Some(path), None) => dump_tokens(path),
+        (Some("parse"), Some(path), None) => dump_parse(path),
         _ => {
             let _ = writeln!(io::stderr(), "usage: lemma0 tokens <file> | lemma0 parse <file>");
-            process::exit(1);
+            1
         }
     }
 }

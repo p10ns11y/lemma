@@ -71,8 +71,15 @@ root = pathlib.Path(sys.argv[1])
     "module parse_unclosed_16k\n\n" + "fn a(\n" * 16000,
     encoding="utf-8",
 )
+(root / "parse_spec_chain_10k.lmi").write_text(
+    "module parse_spec_chain_10k\n\naxiom a: "
+    + " + ".join(["1"] * 10000)
+    + " == 10000\n",
+    encoding="utf-8",
+)
 PY
 compare_one "$tmpdir/parse_chain_10k.lm"
+compare_one "$tmpdir/parse_spec_chain_10k.lmi"
 compare_one "$tmpdir/parse_int_5000.lm"
 compare_one "$tmpdir/parse_unclosed_16k.lm"
 

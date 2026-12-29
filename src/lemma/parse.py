@@ -57,6 +57,7 @@ MUL_LEVEL = len(LOWEST_FIRST) - 1
 MAX_PARSE_DEPTH = 256
 DEPTH_ERROR = "program is nested too deeply"
 I32_MAX_DIGITS = "2147483647"
+I32_MIN_MAGNITUDE_DIGITS = "2147483648"
 INT_RANGE_ERROR = "integer does not fit in i32"
 EXPR_START = {
     "int",
@@ -193,14 +194,23 @@ class Parser:
             )
         params: list[Param] = []
         quantifier = ""
+        quant_tok = None
         if self._peek().kind in {"forall", "exists"}:
-            quantifier = self._bump().kind
+            quant_tok = self._bump()
+            quantifier = quant_tok.kind
             params.append(self._parse_param())
             while self._peek().kind == ",":
                 self._bump()
                 params.append(self._parse_param())
             self._expect(".")
-        body = self._parse_expr()
+        if quant_tok is not None:
+            self._enter_nest(quant_tok)
+            try:
+                body = self._parse_expr()
+            finally:
+                self._leave_nest()
+        else:
+            body = self._parse_expr()
         self._expect("newline")
         return SpecDecl(
             kind_tok.kind,
@@ -399,8 +409,19 @@ class Parser:
     def _parse_unary(self) -> Expr:
         if self._peek().kind in {"!", "-"}:
             op = self._bump()
-            expr = self._parse_unary()
-            return Unary(op.kind, expr, self._span(op))
+            self._enter_nest(op)
+            try:
+                if op.kind == "-" and self._is_i32_min_literal(self._peek()):
+                    tok = self._bump()
+                    expr: Expr = IntLit(
+                        self._parse_int(tok, allow_min_magnitude=True),
+                        self._span(tok),
+                    )
+                else:
+                    expr = self._parse_unary()
+                return Unary(op.kind, expr, self._span(op))
+            finally:
+                self._leave_nest()
         if self._peek().kind == "symbol":
             op = self._bump()
             if not self.interface:
@@ -413,7 +434,11 @@ class Parser:
                     self._fail(op, f"infix notation {op.value} needs a left operand")
                 return NotationAtom(op.value, self._span(op))
             if self._peek().kind in EXPR_START:
-                return NotationPrefix(op.value, self._parse_unary(), self._span(op))
+                self._enter_nest(op)
+                try:
+                    return NotationPrefix(op.value, self._parse_unary(), self._span(op))
+                finally:
+                    self._leave_nest()
             return NotationAtom(op.value, self._span(op))
         return self._parse_postfix()
 
@@ -440,8 +465,12 @@ class Parser:
                     expr = Call(select, args, expr.span)
                     continue
                 if self._peek().kind == "{" and isinstance(expr, Name):
-                    self._bump()
-                    fields = self._parse_struct_fields()
+                    brace = self._bump()
+                    self._enter_nest(brace)
+                    try:
+                        fields = self._parse_struct_fields()
+                    finally:
+                        self._leave_nest()
                     expr = StructLit(expr.name, field.value, fields, expr.span)
                     continue
                 expr = FieldAccess(expr, field.value, self._span(field))
@@ -460,8 +489,12 @@ class Parser:
             if self._peek().kind == "{":
                 if not isinstance(expr, Name):
                     self._fail(self._peek(), "expected a struct name")
-                self._bump()
-                fields = self._parse_struct_fields()
+                brace = self._bump()
+                self._enter_nest(brace)
+                try:
+                    fields = self._parse_struct_fields()
+                finally:
+                    self._leave_nest()
                 expr = StructLit(None, expr.name, fields, expr.span)
                 continue
             if self._peek().kind == "[":
@@ -605,8 +638,16 @@ class Parser:
     def _leave_nest(self) -> None:
         self.depth -= 1
 
-    def _parse_int(self, tok: Tok) -> int:
+    def _is_i32_min_literal(self, tok: Tok) -> bool:
+        if tok.kind != "int":
+            return False
         digits = tok.value.lstrip("0") or "0"
+        return digits == I32_MIN_MAGNITUDE_DIGITS
+
+    def _parse_int(self, tok: Tok, allow_min_magnitude: bool = False) -> int:
+        digits = tok.value.lstrip("0") or "0"
+        if allow_min_magnitude and digits == I32_MIN_MAGNITUDE_DIGITS:
+            return 2147483648
         if len(digits) > len(I32_MAX_DIGITS) or (
             len(digits) == len(I32_MAX_DIGITS) and digits > I32_MAX_DIGITS
         ):

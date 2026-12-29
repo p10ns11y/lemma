@@ -29,6 +29,7 @@ const MUL_LEVEL: usize = LOWEST_FIRST.len() - 1;
 const MAX_PARSE_DEPTH: usize = 256;
 const DEPTH_ERROR: &str = "program is nested too deeply";
 const I32_MAX_DIGITS: &str = "2147483647";
+const I32_MIN_MAGNITUDE_DIGITS: &str = "2147483648";
 const INT_RANGE_ERROR: &str = "integer does not fit in i32";
 
 pub fn parse(text: &str, path: &str, interface: bool) -> Result<Module, ParseError> {
@@ -229,8 +230,10 @@ impl<'a> Parser<'a> {
         }
         let mut params = Vec::new();
         let mut quantifier = Quantifier::None;
+        let mut quant_tok = None;
         if matches!(self.peek().kind, TokenKind::Forall | TokenKind::Exists) {
-            quantifier = match self.bump().kind {
+            let tok = self.bump();
+            quantifier = match tok.kind {
                 TokenKind::Forall => Quantifier::Forall,
                 TokenKind::Exists => Quantifier::Exists,
                 _ => Quantifier::None,
@@ -241,8 +244,16 @@ impl<'a> Parser<'a> {
                 params.push(self.parse_param()?);
             }
             self.expect(TokenKind::Dot)?;
+            quant_tok = Some(tok);
         }
-        let body = self.parse_expr(0)?;
+        let body = if let Some(tok) = quant_tok.as_ref() {
+            self.enter_nest(tok)?;
+            let parsed = self.parse_expr(0);
+            self.leave_nest();
+            parsed?
+        } else {
+            self.parse_expr(0)?
+        };
         self.expect(TokenKind::Newline)?;
         Ok(SpecDecl {
             kind,
@@ -516,7 +527,18 @@ impl<'a> Parser<'a> {
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
         if matches!(self.peek().kind, TokenKind::Bang | TokenKind::Minus) {
             let op = self.bump();
-            let expr = self.parse_unary()?;
+            self.enter_nest(&op)?;
+            let parsed = if op.kind == TokenKind::Minus && is_i32_min_literal(self.peek()) {
+                let tok = self.bump();
+                Ok(Expr::IntLit {
+                    value: canonical_int(&tok.lexeme),
+                    span: self.span(&tok),
+                })
+            } else {
+                self.parse_unary()
+            };
+            self.leave_nest();
+            let expr = parsed?;
             return Ok(Expr::Unary {
                 op: op.kind.as_str().to_string(),
                 expr: Box::new(expr),
@@ -548,7 +570,10 @@ impl<'a> Parser<'a> {
                 });
             }
             if expr_start(self.peek().kind) {
-                let expr = self.parse_unary()?;
+                self.enter_nest(&op)?;
+                let parsed = self.parse_unary();
+                self.leave_nest();
+                let expr = parsed?;
                 return Ok(Expr::NotationPrefix {
                     symbol: op.lexeme.clone(),
                     expr: Box::new(expr),
@@ -600,8 +625,11 @@ impl<'a> Parser<'a> {
                 }
                 if self.peek().kind == TokenKind::LBrace {
                     if let Expr::Name { name, span } = &expr {
-                        self.bump();
-                        let fields = self.parse_struct_fields()?;
+                        let brace = self.bump();
+                        self.enter_nest(&brace)?;
+                        let parsed = self.parse_struct_fields();
+                        self.leave_nest();
+                        let fields = parsed?;
                         expr = Expr::StructLit {
                             module: Some(name.clone()),
                             name: field.lexeme.clone(),
@@ -644,8 +672,11 @@ impl<'a> Parser<'a> {
                     Expr::Name { name, span } => (name.clone(), span.clone()),
                     _ => return self.fail(self.peek(), "expected a struct name"),
                 };
-                self.bump();
-                let fields = self.parse_struct_fields()?;
+                let brace = self.bump();
+                self.enter_nest(&brace)?;
+                let parsed = self.parse_struct_fields();
+                self.leave_nest();
+                let fields = parsed?;
                 expr = Expr::StructLit {
                     module: None,
                     name,
@@ -952,6 +983,10 @@ fn canonical_int(digits: &str) -> String {
 fn fits_i32(digits: &str) -> bool {
     digits.len() < I32_MAX_DIGITS.len()
         || (digits.len() == I32_MAX_DIGITS.len() && digits <= I32_MAX_DIGITS)
+}
+
+fn is_i32_min_literal(tok: &Token) -> bool {
+    tok.kind == TokenKind::Int && canonical_int(&tok.lexeme) == I32_MIN_MAGNITUDE_DIGITS
 }
 
 fn prescan_notation_arity(tokens: &[Token]) -> HashMap<String, usize> {

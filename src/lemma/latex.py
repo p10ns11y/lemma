@@ -222,13 +222,52 @@ def _type_latex(type_ref: TypeRef) -> str:
 
 
 def _expr(expr: Expr, parent: int) -> str:
-    text, prec = _expr_prec(expr)
+    done: dict[int, tuple[str, int]] = {}
+    stack: list[tuple[Expr, bool]] = [(expr, False)]
+    while stack:
+        node, ready = stack.pop()
+        if not ready:
+            stack.append((node, True))
+            for child in reversed(_expr_children(node)):
+                stack.append((child, False))
+            continue
+        done[id(node)] = _expr_prec(node, done)
+    text, prec = done[id(expr)]
     if prec < parent:
         return rf"({text})"
     return text
 
 
-def _expr_prec(expr: Expr) -> tuple[str, int]:
+def _expr_children(expr: Expr) -> list[Expr]:
+    if isinstance(expr, Unary):
+        return [expr.expr]
+    if isinstance(expr, Binary):
+        return [expr.left, expr.right]
+    if isinstance(expr, Call):
+        return list(expr.args)
+    if isinstance(expr, FieldAccess):
+        return [expr.target]
+    if isinstance(expr, StructLit):
+        return [value for _field, value, _span in expr.fields]
+    if isinstance(expr, SliceLit):
+        return list(expr.elements)
+    if isinstance(expr, Index):
+        return [expr.target, expr.index]
+    if isinstance(expr, NotationPrefix):
+        return [expr.expr]
+    if isinstance(expr, NotationInfix):
+        return [expr.left, expr.right]
+    return []
+
+
+def _wrap(done: dict[int, tuple[str, int]], expr: Expr, parent: int) -> str:
+    text, prec = done[id(expr)]
+    if prec < parent:
+        return rf"({text})"
+    return text
+
+
+def _expr_prec(expr: Expr, done: dict[int, tuple[str, int]]) -> tuple[str, int]:
     if isinstance(expr, IntLit):
         return (str(expr.value), PREC_PRIMARY)
     if isinstance(expr, BoolLit):
@@ -240,11 +279,11 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
         return (_latex_ident(expr.name), PREC_PRIMARY)
     if isinstance(expr, Unary):
         op = r"\neg " if expr.op == "!" else "-"
-        return (f"{op}{_expr(expr.expr, PREC_UNARY)}", PREC_UNARY)
+        return (f"{op}{_wrap(done, expr.expr, PREC_UNARY)}", PREC_UNARY)
     if isinstance(expr, Binary):
         symbol, prec = BINARY_LATEX[expr.op]
-        left = _expr(expr.left, prec)
-        right = _expr(expr.right, prec + 1)
+        left = _wrap(done, expr.left, prec)
+        right = _wrap(done, expr.right, prec + 1)
         return (f"{left} {symbol} {right}", prec)
     if isinstance(expr, Call):
         callee = expr.callee
@@ -254,11 +293,11 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
             head = rf"{_latex_ident(callee.module)}.{_latex_ident(callee.name)}"
         else:
             raise AssertionError(type(callee))
-        args = ", ".join(_expr(arg, 0) for arg in expr.args)
+        args = ", ".join(_wrap(done, arg, 0) for arg in expr.args)
         return (f"{head}({args})", PREC_POSTFIX)
     if isinstance(expr, FieldAccess):
         return (
-            rf"{_expr(expr.target, PREC_POSTFIX)}.{_latex_ident(expr.field)}",
+            rf"{_wrap(done, expr.target, PREC_POSTFIX)}.{_latex_ident(expr.field)}",
             PREC_POSTFIX,
         )
     if isinstance(expr, StructLit):
@@ -268,28 +307,28 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
             else _latex_ident(expr.name)
         )
         fields = ", ".join(
-            rf"{_latex_ident(field)}: {_expr(value, 0)}"
+            rf"{_latex_ident(field)}: {_wrap(done, value, 0)}"
             for field, value, _span in expr.fields
         )
         return (rf"{name}\{{{fields}\}}", PREC_POSTFIX)
     if isinstance(expr, SliceLit):
-        elems = ", ".join(_expr(elem, 0) for elem in expr.elements)
+        elems = ", ".join(_wrap(done, elem, 0) for elem in expr.elements)
         return (rf"[{elems}]", PREC_PRIMARY)
     if isinstance(expr, Index):
         return (
-            rf"{_expr(expr.target, PREC_POSTFIX)}[{_expr(expr.index, 0)}]",
+            rf"{_wrap(done, expr.target, PREC_POSTFIX)}[{_wrap(done, expr.index, 0)}]",
             PREC_POSTFIX,
         )
     if isinstance(expr, NotationAtom):
         return (_symbol_latex(expr.symbol, 0), PREC_PRIMARY)
     if isinstance(expr, NotationPrefix):
         return (
-            rf"{_symbol_latex(expr.symbol, 1)} {_expr(expr.expr, PREC_UNARY)}",
+            rf"{_symbol_latex(expr.symbol, 1)} {_wrap(done, expr.expr, PREC_UNARY)}",
             PREC_UNARY,
         )
     if isinstance(expr, NotationInfix):
-        left = _expr(expr.left, PREC_MUL)
-        right = _expr(expr.right, PREC_MUL + 1)
+        left = _wrap(done, expr.left, PREC_MUL)
+        right = _wrap(done, expr.right, PREC_MUL + 1)
         return (f"{left} {_symbol_latex(expr.symbol, 2)} {right}", PREC_MUL)
     raise AssertionError(type(expr))
 
@@ -376,63 +415,62 @@ def _check_name(name: str, span: Span, diagnostics: list[Diagnostic]) -> None:
 
 
 def _check_expr(expr: Expr, source: str, diagnostics: list[Diagnostic]) -> None:
-    if isinstance(expr, (IntLit, BoolLit)):
-        return
-    if isinstance(expr, StringLit):
-        _check_string(expr, source, diagnostics)
-        return
-    if isinstance(expr, Name):
-        _check_name(expr.name, expr.span, diagnostics)
-        return
-    if isinstance(expr, Unary):
-        _check_expr(expr.expr, source, diagnostics)
-        return
-    if isinstance(expr, Binary):
-        _check_expr(expr.left, source, diagnostics)
-        _check_expr(expr.right, source, diagnostics)
-        return
-    if isinstance(expr, Call):
-        callee = expr.callee
-        if isinstance(callee, Name):
-            _check_name(callee.name, callee.span, diagnostics)
-        elif isinstance(callee, Select):
-            _check_name(callee.module, expr.span, diagnostics)
-            _check_name(callee.name, callee.span, diagnostics)
-        else:
-            raise AssertionError(type(callee))
-        for arg in expr.args:
-            _check_expr(arg, source, diagnostics)
-        return
-    if isinstance(expr, FieldAccess):
-        _check_expr(expr.target, source, diagnostics)
-        _check_name(expr.field, expr.span, diagnostics)
-        return
-    if isinstance(expr, StructLit):
-        if expr.module:
-            _check_name(expr.module, expr.span, diagnostics)
-        _check_name(expr.name, expr.span, diagnostics)
-        for field, value, span in expr.fields:
-            _check_name(field, span, diagnostics)
-            _check_expr(value, source, diagnostics)
-        return
-    if isinstance(expr, SliceLit):
-        for elem in expr.elements:
-            _check_expr(elem, source, diagnostics)
-        return
-    if isinstance(expr, Index):
-        _check_expr(expr.target, source, diagnostics)
-        _check_expr(expr.index, source, diagnostics)
-        return
-    if isinstance(expr, NotationAtom):
-        return
-    if isinstance(expr, NotationPrefix):
-        _check_expr(expr.expr, source, diagnostics)
-        return
-    if isinstance(expr, NotationInfix):
-        _check_expr(expr.left, source, diagnostics)
-        _check_expr(expr.right, source, diagnostics)
-        return
-    raise AssertionError(type(expr))
+    stack = [expr]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (IntLit, BoolLit, NotationAtom)):
+            continue
+        if isinstance(node, StringLit):
+            _check_string(node, source, diagnostics)
+            continue
+        if isinstance(node, Name):
+            _check_name(node.name, node.span, diagnostics)
+            continue
+        if isinstance(node, Unary):
+            stack.append(node.expr)
+            continue
+        if isinstance(node, Binary):
+            stack.append(node.right)
+            stack.append(node.left)
+            continue
+        if isinstance(node, Call):
+            callee = node.callee
+            if isinstance(callee, Name):
+                _check_name(callee.name, callee.span, diagnostics)
+            elif isinstance(callee, Select):
+                _check_name(callee.module, node.span, diagnostics)
+                _check_name(callee.name, callee.span, diagnostics)
+            else:
+                raise AssertionError(type(callee))
+            stack.extend(reversed(node.args))
+            continue
+        if isinstance(node, FieldAccess):
+            _check_name(node.field, node.span, diagnostics)
+            stack.append(node.target)
+            continue
+        if isinstance(node, StructLit):
+            if node.module:
+                _check_name(node.module, node.span, diagnostics)
+            _check_name(node.name, node.span, diagnostics)
+            for field, value, span in reversed(node.fields):
+                _check_name(field, span, diagnostics)
+                stack.append(value)
+            continue
+        if isinstance(node, SliceLit):
+            stack.extend(reversed(node.elements))
+            continue
+        if isinstance(node, Index):
+            stack.append(node.index)
+            stack.append(node.target)
+            continue
+        if isinstance(node, NotationPrefix):
+            stack.append(node.expr)
+            continue
+        if isinstance(node, NotationInfix):
+            stack.append(node.right)
+            stack.append(node.left)
+            continue
+        raise AssertionError(type(node))
 
 
 def _check_string(expr: StringLit, source: str, diagnostics: list[Diagnostic]) -> None:

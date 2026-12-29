@@ -625,9 +625,69 @@ class Checker:
         if not isinstance(stmt.expr, Call):
             self._report(stmt.span, "expected a function call")
             return
-        self._check_call(stmt.expr, need_value=False)
+        expecteds = self._call_arg_expected(stmt.expr)
+        types: dict[int, str] = {}
+        for index, arg in enumerate(stmt.expr.args):
+            expected = expecteds[index] if index < len(expecteds) else None
+            types[id(arg)] = self._check_expr(arg, expected=expected)
+        self._check_call(stmt.expr, need_value=False, types=types)
 
     def _check_expr(self, expr: Expr, expected: str | None = None) -> str:
+        types: dict[int, str] = {}
+        expected_for: dict[int, str | None] = {id(expr): expected}
+        order: list[Expr] = []
+        stack = [expr]
+        while stack:
+            node = stack.pop()
+            order.append(node)
+            for child, child_expected in self._child_expected(node, expected_for[id(node)]):
+                expected_for[id(child)] = child_expected
+                stack.append(child)
+        for node in reversed(order):
+            types[id(node)] = self._check_node(node, expected_for[id(node)], types)
+        return types[id(expr)]
+
+    def _child_expected(
+        self, expr: Expr, expected: str | None
+    ) -> list[tuple[Expr, str | None]]:
+        if isinstance(expr, Unary):
+            return [(expr.expr, None)]
+        if isinstance(expr, Binary):
+            return [(expr.left, None), (expr.right, None)]
+        if isinstance(expr, Call):
+            if self.in_spec and isinstance(expr.callee, Name) and expr.callee.name == "print":
+                return []
+            expecteds = self._call_arg_expected(expr)
+            return [
+                (arg, expecteds[index] if index < len(expecteds) else None)
+                for index, arg in enumerate(expr.args)
+            ]
+        if isinstance(expr, FieldAccess):
+            if self._enum_variant_access(expr):
+                return []
+            return [(expr.target, None)]
+        if isinstance(expr, StructLit):
+            info = self._struct_info_quiet(expr.module, expr.name)
+            fields = dict(info.fields) if info is not None else {}
+            return [(value, fields.get(name)) for name, value, _span in expr.fields]
+        if isinstance(expr, SliceLit):
+            elem = slice_elem(expected) if expected is not None and is_slice_type(expected) else None
+            return [(item, elem) for item in expr.elements]
+        if isinstance(expr, Index):
+            return [(expr.target, None), (expr.index, None)]
+        if isinstance(expr, NotationPrefix):
+            expecteds = self._notation_arg_expected(expr, 1)
+            return [(expr.expr, expecteds[0] if expecteds else None)]
+        if isinstance(expr, NotationInfix):
+            expecteds = self._notation_arg_expected(expr, 2)
+            left = expecteds[0] if len(expecteds) > 0 else None
+            right = expecteds[1] if len(expecteds) > 1 else None
+            return [(expr.left, left), (expr.right, right)]
+        return []
+
+    def _check_node(
+        self, expr: Expr, expected: str | None, types: dict[int, str]
+    ) -> str:
         if isinstance(expr, IntLit):
             return self._check_int(expr)
         if isinstance(expr, BoolLit):
@@ -639,29 +699,29 @@ class Checker:
         if isinstance(expr, Name):
             return self._check_name(expr)
         if isinstance(expr, Unary):
-            return self._check_unary(expr)
+            return self._check_unary(expr, types)
         if isinstance(expr, Binary):
-            return self._check_binary(expr)
+            return self._check_binary(expr, types)
         if isinstance(expr, Call):
-            return self._check_call(expr, need_value=True)
+            return self._check_call(expr, need_value=True, types=types)
         if isinstance(expr, FieldAccess):
-            return self._check_field_access(expr)
+            return self._check_field_access(expr, types)
         if isinstance(expr, StructLit):
-            return self._check_struct_lit(expr)
+            return self._check_struct_lit(expr, types)
         if isinstance(expr, SliceLit):
-            return self._check_slice_lit(expr, expected=expected)
+            return self._check_slice_lit(expr, types, expected=expected)
         if isinstance(expr, Index):
-            return self._check_index(expr)
+            return self._check_index(expr, types)
         if isinstance(expr, NotationAtom):
-            return self._check_notation(expr, [], 0)
+            return self._check_notation(expr, [], 0, types)
         if isinstance(expr, NotationPrefix):
-            return self._check_notation(expr, [expr.expr], 1)
+            return self._check_notation(expr, [expr.expr], 1, types)
         if isinstance(expr, NotationInfix):
-            return self._check_notation(expr, [expr.left, expr.right], 2)
+            return self._check_notation(expr, [expr.left, expr.right], 2, types)
         raise AssertionError(type(expr))
 
     def _check_int(self, expr: IntLit) -> str:
-        if expr.value < I32_MIN or expr.value > I32_MAX:
+        if expr.value < 0 or expr.value > 2147483648:
             self._report(expr.span, "integer does not fit in i32")
             expr.ty = ERROR
             return ERROR
@@ -685,7 +745,7 @@ class Checker:
         expr.ty = var_ty
         return var_ty
 
-    def _check_unary(self, expr: Unary) -> str:
+    def _check_unary(self, expr: Unary, types: dict[int, str]) -> str:
         if expr.op == "-" and isinstance(expr.expr, IntLit):
             value = -expr.expr.value
             if value < I32_MIN or value > I32_MAX:
@@ -697,19 +757,19 @@ class Checker:
             expr.ty = "i32"
             return "i32"
         if expr.op == "-":
-            ty = self._expect(self._check_expr(expr.expr), "i32", expr.expr.span)
+            ty = self._expect(types[id(expr.expr)], "i32", expr.expr.span)
             expr.ty = ty
             return ty
         if expr.op == "!":
-            ty = self._expect(self._check_expr(expr.expr), "bool", expr.expr.span)
+            ty = self._expect(types[id(expr.expr)], "bool", expr.expr.span)
             result = "bool" if ty == "bool" else ERROR
             expr.ty = result
             return result
         raise AssertionError(expr.op)
 
-    def _check_binary(self, expr: Binary) -> str:
-        left = self._check_expr(expr.left)
-        right = self._check_expr(expr.right)
+    def _check_binary(self, expr: Binary, types: dict[int, str]) -> str:
+        left = types[id(expr.left)]
+        right = types[id(expr.right)]
         if expr.op in {"+", "-", "*", "/", "%"}:
             return self._check_arith(expr, left, right)
         if expr.op in {"<", ">", "<=", ">="}:
@@ -771,7 +831,7 @@ class Checker:
         expr.ty = "bool"
         return "bool"
 
-    def _check_field_access(self, expr: FieldAccess) -> str:
+    def _check_field_access(self, expr: FieldAccess, types: dict[int, str]) -> str:
         # Local enum variant: EnumName.Variant
         if isinstance(expr.target, Name) and self._lookup(expr.target.name) is None:
             enum_map = (
@@ -820,7 +880,7 @@ class Checker:
                 expr.ty = f"enum:{info.module}:{info.name}"
                 return expr.ty
 
-        target_ty = self._check_expr(expr.target)
+        target_ty = types[id(expr.target)]
         if target_ty == ERROR:
             expr.ty = ERROR
             return ERROR
@@ -847,11 +907,9 @@ class Checker:
         expr.ty = ERROR
         return ERROR
 
-    def _check_struct_lit(self, expr: StructLit) -> str:
+    def _check_struct_lit(self, expr: StructLit, types: dict[int, str]) -> str:
         info = self._lookup_struct(expr.module, expr.name, expr.span)
         if info is None:
-            for _fname, val, _span in expr.fields:
-                self._check_expr(val)
             expr.ty = ERROR
             return ERROR
         expected_fields = dict(info.fields)
@@ -860,16 +918,14 @@ class Checker:
         for fname, val, fspan in expr.fields:
             if fname in seen:
                 self._report(fspan, f"field {fname} is repeated")
-                self._check_expr(val)
                 ok = False
                 continue
             seen.add(fname)
             if fname not in expected_fields:
                 self._report(fspan, f"struct {info.name} has no field {fname}")
-                self._check_expr(val)
                 ok = False
                 continue
-            val_ty = self._check_expr(val, expected=expected_fields[fname])
+            val_ty = types[id(val)]
             if self._expect(val_ty, expected_fields[fname], val.span) == ERROR:
                 ok = False
         for fname, _fty in info.fields:
@@ -882,7 +938,7 @@ class Checker:
         return expr.ty
 
     def _check_slice_lit(
-        self, expr: SliceLit, expected: str | None = None
+        self, expr: SliceLit, types: dict[int, str], expected: str | None = None
     ) -> str:
         expected_elem = (
             slice_elem(expected)
@@ -896,11 +952,11 @@ class Checker:
             self._report(expr.span, "empty slice needs a type")
             expr.ty = ERROR
             return ERROR
-        first_ty = self._check_expr(expr.elements[0], expected=expected_elem)
+        first_ty = types[id(expr.elements[0])]
         elem_ty = expected_elem if expected_elem is not None else first_ty
         ok = self._expect(first_ty, elem_ty, expr.elements[0].span) != ERROR
         for elem in expr.elements[1:]:
-            ty = self._check_expr(elem, expected=elem_ty)
+            ty = types[id(elem)]
             if self._expect(ty, elem_ty, elem.span) == ERROR:
                 ok = False
         if not ok or elem_ty == ERROR:
@@ -909,9 +965,9 @@ class Checker:
         expr.ty = f"[]{elem_ty}"
         return expr.ty
 
-    def _check_index(self, expr: Index) -> str:
-        target_ty = self._check_expr(expr.target)
-        idx_ty = self._check_expr(expr.index)
+    def _check_index(self, expr: Index, types: dict[int, str]) -> str:
+        target_ty = types[id(expr.target)]
+        idx_ty = types[id(expr.index)]
         idx_ok = self._expect(idx_ty, "i32", expr.index.span) == "i32"
         if target_ty == ERROR:
             expr.ty = ERROR
@@ -929,16 +985,16 @@ class Checker:
         expr.ty = slice_elem(target_ty)
         return expr.ty
 
-    def _check_call(self, expr: Call, need_value: bool) -> str:
+    def _check_call(self, expr: Call, need_value: bool, types: dict[int, str] | None) -> str:
         callee = expr.callee
         if isinstance(callee, Name) and callee.name == "print":
             if self.in_spec:
                 self._report(expr.span, "print cannot be used in a specification")
                 expr.ty = ERROR
                 return ERROR
-            return self._check_print(expr, need_value)
+            return self._check_print(expr, need_value, types)
         if isinstance(callee, Name) and callee.name == "len":
-            return self._check_len(expr)
+            return self._check_len(expr, types)
         if isinstance(callee, Name):
             sigs = (
                 self.interface_sigs.get(self.module_name, {})
@@ -948,24 +1004,22 @@ class Checker:
             sig = sigs.get(callee.name)
             if sig is None:
                 self._report(callee.span, f"unknown function {callee.name}")
-                self._check_each(expr.args)
                 expr.ty = ERROR
                 return ERROR
-            return self._check_resolved(expr, sig, callee.name)
+            return self._check_resolved(expr, sig, callee.name, types)
         if isinstance(callee, Select):
-            return self._check_select(expr, callee)
+            return self._check_select(expr, callee, types)
         raise AssertionError(type(callee))
 
-    def _check_len(self, expr: Call) -> str:
+    def _check_len(self, expr: Call, types: dict[int, str] | None) -> str:
         if len(expr.args) != 1:
             self._report(
                 expr.span,
                 f"len expects {_arguments(1)}, found {_arguments(len(expr.args))}",
             )
-            self._check_each(expr.args)
             expr.ty = ERROR
             return ERROR
-        ty = self._check_expr(expr.args[0])
+        ty = types[id(expr.args[0])] if types is not None else ERROR
         if ty == ERROR:
             expr.ty = ERROR
             return ERROR
@@ -979,16 +1033,15 @@ class Checker:
         expr.ty = "i32"
         return "i32"
 
-    def _check_print(self, expr: Call, need_value: bool) -> str:
+    def _check_print(self, expr: Call, need_value: bool, types: dict[int, str] | None) -> str:
         if len(expr.args) != 1:
             self._report(
                 expr.span,
                 f"print expects {_arguments(1)}, found {_arguments(len(expr.args))}",
             )
-            self._check_each(expr.args)
             expr.ty = ERROR
             return ERROR
-        ty = self._check_expr(expr.args[0])
+        ty = types[id(expr.args[0])] if types is not None else ERROR
         if need_value:
             self._report(expr.span, "print does not return a value")
             expr.ty = ERROR
@@ -1006,11 +1059,10 @@ class Checker:
         expr.ty = "unit"
         return "unit"
 
-    def _check_select(self, expr: Call, select: Select) -> str:
+    def _check_select(self, expr: Call, select: Select, types: dict[int, str] | None) -> str:
         imported = {name for name, _span in self._current_module().uses}
         if select.module not in imported:
             self._report(select.span, f"unknown module {select.module}")
-            self._check_each(expr.args)
             expr.ty = ERROR
             return ERROR
         sig = self.interface_sigs.get(select.module, {}).get(select.name)
@@ -1019,24 +1071,24 @@ class Checker:
                 select.span,
                 f"{select.module}.lmi does not declare {select.name}",
             )
-            self._check_each(expr.args)
             expr.ty = ERROR
             return ERROR
         label = f"{select.module}.{select.name}"
-        return self._check_resolved(expr, sig, label)
+        return self._check_resolved(expr, sig, label, types)
 
-    def _check_resolved(self, expr: Call, sig: Sig, label: str) -> str:
+    def _check_resolved(
+        self, expr: Call, sig: Sig, label: str, types: dict[int, str] | None
+    ) -> str:
         if len(expr.args) != len(sig.params):
             self._report(
                 expr.span,
                 f"{label} expects {_arguments(len(sig.params))}, found {_arguments(len(expr.args))}",
             )
-            self._check_each(expr.args)
             expr.ty = ERROR
             return ERROR
         ok = True
         for arg, (_name, ty) in zip(expr.args, sig.params):
-            found = self._check_expr(arg, expected=ty)
+            found = types[id(arg)] if types is not None else ERROR
             if self._expect(found, ty, arg.span) == ERROR:
                 ok = False
         expr.ty = sig.ret if ok and sig.ret != ERROR else ERROR
@@ -1047,16 +1099,15 @@ class Checker:
         expr: NotationAtom | NotationPrefix | NotationInfix,
         args: list[Expr],
         form_arity: int,
+        types: dict[int, str],
     ) -> str:
         if not self.in_spec:
             self._report(expr.span, "notation is only allowed in a specification")
-            self._check_each(args)
             expr.ty = ERROR
             return ERROR
         decl = self.notations.get(expr.symbol)
         if decl is None:
             self._report(expr.span, f"unknown notation {expr.symbol}")
-            self._check_each(args)
             expr.ty = ERROR
             return ERROR
         wanted = self.notation_arity[expr.symbol]
@@ -1066,24 +1117,81 @@ class Checker:
                 f"notation {expr.symbol} expects {_parameters(wanted)}, "
                 f"found {_form_name(form_arity)}",
             )
-            self._check_each(args)
             expr.ty = ERROR
             return ERROR
         sigs = self.interface_sigs.get(self.module_name, {})
         sig = sigs.get(decl.target)
         if sig is None:
             self._report(expr.span, f"unknown function {decl.target}")
-            self._check_each(args)
             expr.ty = ERROR
             return ERROR
         call = Call(Name(decl.target, expr.span), args, expr.span)
-        ty = self._check_resolved(call, sig, decl.target)
+        ty = self._check_resolved(call, sig, decl.target, types)
         expr.ty = ty
         return ty
 
-    def _check_each(self, exprs: list[Expr]) -> None:
-        for expr in exprs:
-            self._check_expr(expr)
+    def _call_arg_expected(self, expr: Call) -> list[str | None]:
+        callee = expr.callee
+        if isinstance(callee, Name) and callee.name in {"print", "len"}:
+            return [None] * len(expr.args)
+        sig: Sig | None = None
+        if isinstance(callee, Name):
+            sigs = (
+                self.interface_sigs.get(self.module_name, {})
+                if self.in_interface_spec
+                else self.source_sigs.get(self.module_name, {})
+            )
+            sig = sigs.get(callee.name)
+        elif isinstance(callee, Select):
+            imported = {name for name, _span in self._current_module().uses}
+            if callee.module in imported:
+                sig = self.interface_sigs.get(callee.module, {}).get(callee.name)
+        if sig is None or len(expr.args) != len(sig.params):
+            return [None] * len(expr.args)
+        return [ty for _name, ty in sig.params]
+
+    def _notation_arg_expected(
+        self, expr: NotationPrefix | NotationInfix, form_arity: int
+    ) -> list[str | None]:
+        if not self.in_spec:
+            return [None] * form_arity
+        decl = self.notations.get(expr.symbol)
+        if decl is None or self.notation_arity.get(expr.symbol) != form_arity:
+            return [None] * form_arity
+        sig = self.interface_sigs.get(self.module_name, {}).get(decl.target)
+        if sig is None or len(sig.params) != form_arity:
+            return [None] * form_arity
+        return [ty for _name, ty in sig.params]
+
+    def _enum_variant_access(self, expr: FieldAccess) -> bool:
+        if isinstance(expr.target, Name) and self._lookup(expr.target.name) is None:
+            enum_map = (
+                self.interface_enums[self.module_name]
+                if self.in_interface_spec
+                else self.source_enums[self.module_name]
+            )
+            return expr.target.name in enum_map
+        if (
+            isinstance(expr.target, FieldAccess)
+            and isinstance(expr.target.target, Name)
+            and self._lookup(expr.target.target.name) is None
+        ):
+            imported = {name for name, _span in self._current_module().uses}
+            return expr.target.target.name in imported
+        return False
+
+    def _struct_info_quiet(self, module: str | None, name: str) -> StructInfo | None:
+        if module is None:
+            struct_map = (
+                self.interface_structs[self.module_name]
+                if self.in_interface_spec
+                else self.source_structs[self.module_name]
+            )
+            return struct_map.get(name)
+        imported = {mod for mod, _span in self._current_module().uses}
+        if module not in imported:
+            return None
+        return self.interface_structs.get(module, {}).get(name)
 
     def _lookup_struct(
         self, module: str | None, name: str, span: Span

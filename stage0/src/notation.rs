@@ -95,56 +95,64 @@ fn check_decl(
 }
 
 fn check_expr(expr: &Expr, arities: &HashMap<String, usize>) -> Option<ParseError> {
-    match expr {
-        Expr::IntLit { .. }
-        | Expr::BoolLit { .. }
-        | Expr::StringLit { .. }
-        | Expr::Name { .. } => None,
-        Expr::Unary { expr, .. } => check_expr(expr, arities),
-        Expr::Binary { left, right, .. } => {
-            check_expr(left, arities).or_else(|| check_expr(right, arities))
-        }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                if let Some(error) = check_expr(arg, arities) {
+    let mut stack = vec![expr];
+    while let Some(node) = stack.pop() {
+        match node {
+            Expr::IntLit { .. }
+            | Expr::BoolLit { .. }
+            | Expr::StringLit { .. }
+            | Expr::Name { .. } => {}
+            Expr::Unary { expr, .. } => stack.push(expr),
+            Expr::Binary { left, right, .. } => {
+                stack.push(right);
+                stack.push(left);
+            }
+            Expr::Call { args, .. } => {
+                for arg in args.iter().rev() {
+                    stack.push(arg);
+                }
+            }
+            Expr::FieldAccess { target, .. } => stack.push(target),
+            Expr::StructLit { fields, .. } => {
+                for (_, value, _) in fields.iter().rev() {
+                    stack.push(value);
+                }
+            }
+            Expr::SliceLit { elements, .. } => {
+                for elem in elements.iter().rev() {
+                    stack.push(elem);
+                }
+            }
+            Expr::Index { target, index, .. } => {
+                stack.push(index);
+                stack.push(target);
+            }
+            Expr::NotationAtom { symbol, span } => {
+                if let Some(error) = check_form(symbol, span, 0, arities) {
                     return Some(error);
                 }
             }
-            None
-        }
-        Expr::FieldAccess { target, .. } => check_expr(target, arities),
-        Expr::StructLit { fields, .. } => {
-            for (_, value, _) in fields {
-                if let Some(error) = check_expr(value, arities) {
+            Expr::NotationPrefix { symbol, expr, span } => {
+                if let Some(error) = check_form(symbol, span, 1, arities) {
                     return Some(error);
                 }
+                stack.push(expr);
             }
-            None
-        }
-        Expr::SliceLit { elements, .. } => {
-            for elem in elements {
-                if let Some(error) = check_expr(elem, arities) {
+            Expr::NotationInfix {
+                symbol,
+                left,
+                right,
+                span,
+            } => {
+                if let Some(error) = check_form(symbol, span, 2, arities) {
                     return Some(error);
                 }
+                stack.push(right);
+                stack.push(left);
             }
-            None
         }
-        Expr::Index { target, index, .. } => {
-            check_expr(target, arities).or_else(|| check_expr(index, arities))
-        }
-        Expr::NotationAtom { symbol, span } => check_form(symbol, span, 0, arities),
-        Expr::NotationPrefix { symbol, expr, span } => {
-            check_form(symbol, span, 1, arities).or_else(|| check_expr(expr, arities))
-        }
-        Expr::NotationInfix {
-            symbol,
-            left,
-            right,
-            span,
-        } => check_form(symbol, span, 2, arities)
-            .or_else(|| check_expr(left, arities))
-            .or_else(|| check_expr(right, arities)),
     }
+    None
 }
 
 fn check_form(

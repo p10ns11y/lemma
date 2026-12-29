@@ -282,7 +282,7 @@ Expressions end with the node location:
 - `notation-prefix <symbol> @<line>:<column>` with the operand
 - `notation-infix <symbol> @<line>:<column>` with `left` and `right`
 
-The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix. The arity prescan walks the token list once. An integer literal whose value is outside the `i32` range reports `integer does not fit in i32` at the literal. Nesting deeper than 256 reports `program is nested too deeply` at the token that crossed the limit. Nesting counts parentheses, slice literals, calls, index brackets, and blocks. A flat chain of operators is parsed in a loop and does not add nesting.
+The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix. The arity prescan walks the token list once. An integer literal whose value is outside the `i32` range reports `integer does not fit in i32` at the literal. The literal `2147483648` is in range only when a unary minus token directly precedes it; whitespace between the minus and the literal is allowed. `-(2147483648)` is out of range, because the parentheses sit between the minus and the literal. Nesting deeper than 256 reports `program is nested too deeply` at the token that crossed the limit. Nesting counts parentheses, slice literals, calls, index brackets, blocks, struct literals, unary operators, quantifiers, and notation prefix forms. A flat chain of operators is parsed in a loop and does not add nesting.
 
 A lexer, parse, or notation error writes one line to stderr and exits with status 1:
 
@@ -307,7 +307,7 @@ For an interface file, after a successful parse, notation declarations are check
 4	int 0 @5:12
 ```
 
-`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, every ordered pair of builtin binary operators, associativity, nesting at the limit, `i32` bounds, and parse-error fixtures, plus generated 10,000-term chains, 5,000-digit literals, and 16,000 unclosed `fn a(` lines, and for the same missing-file paths as the token differential.
+`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, every ordered pair of builtin binary operators, associativity, nesting at the limit, `i32` bounds, and parse-error fixtures, plus generated 10,000-term chains in `.lm` and `.lmi` files, 5,000-digit literals, and 16,000 unclosed `fn a(` lines, and for the same missing-file paths as the token differential.
 
 ## Stage-0 status
 

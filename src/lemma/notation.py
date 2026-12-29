@@ -97,42 +97,50 @@ def _check_decl(
 
 
 def _check_expr(expr: Expr, arities: dict[str, int]) -> Diagnostic | None:
-    if isinstance(expr, Unary):
-        return _check_expr(expr.expr, arities)
-    if isinstance(expr, Binary):
-        return _check_expr(expr.left, arities) or _check_expr(expr.right, arities)
-    if isinstance(expr, Call):
-        for arg in expr.args:
-            diagnostic = _check_expr(arg, arities)
+    stack = [expr]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Unary):
+            stack.append(node.expr)
+            continue
+        if isinstance(node, Binary):
+            stack.append(node.right)
+            stack.append(node.left)
+            continue
+        if isinstance(node, Call):
+            stack.extend(reversed(node.args))
+            continue
+        if isinstance(node, FieldAccess):
+            stack.append(node.target)
+            continue
+        if isinstance(node, StructLit):
+            stack.extend(value for _name, value, _span in reversed(node.fields))
+            continue
+        if isinstance(node, SliceLit):
+            stack.extend(reversed(node.elements))
+            continue
+        if isinstance(node, Index):
+            stack.append(node.index)
+            stack.append(node.target)
+            continue
+        if isinstance(node, NotationAtom):
+            diagnostic = _check_form(node, 0, arities)
             if diagnostic is not None:
                 return diagnostic
-        return None
-    if isinstance(expr, FieldAccess):
-        return _check_expr(expr.target, arities)
-    if isinstance(expr, StructLit):
-        for _name, value, _span in expr.fields:
-            diagnostic = _check_expr(value, arities)
+            continue
+        if isinstance(node, NotationPrefix):
+            diagnostic = _check_form(node, 1, arities)
             if diagnostic is not None:
                 return diagnostic
-        return None
-    if isinstance(expr, SliceLit):
-        for elem in expr.elements:
-            diagnostic = _check_expr(elem, arities)
+            stack.append(node.expr)
+            continue
+        if isinstance(node, NotationInfix):
+            diagnostic = _check_form(node, 2, arities)
             if diagnostic is not None:
                 return diagnostic
-        return None
-    if isinstance(expr, Index):
-        return _check_expr(expr.target, arities) or _check_expr(expr.index, arities)
-    if isinstance(expr, NotationAtom):
-        return _check_form(expr, 0, arities)
-    if isinstance(expr, NotationPrefix):
-        return _check_form(expr, 1, arities) or _check_expr(expr.expr, arities)
-    if isinstance(expr, NotationInfix):
-        return (
-            _check_form(expr, 2, arities)
-            or _check_expr(expr.left, arities)
-            or _check_expr(expr.right, arities)
-        )
+            stack.append(node.right)
+            stack.append(node.left)
+            continue
     return None
 
 
