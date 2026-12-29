@@ -1,5 +1,7 @@
 mod dump;
+mod escape;
 mod lex;
+mod printable;
 mod token;
 
 use std::env;
@@ -56,5 +58,36 @@ fn dump_tokens(path: &str) -> i32 {
 }
 
 fn normalize(path: &str) -> String {
-    path.strip_prefix("./").unwrap_or(path).replace('\\', "/")
+    let replaced = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    let absolute = replaced.starts_with('/');
+    let preserve_double_root = replaced.starts_with("//") && !replaced.starts_with("///");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in replaced.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        parts.push(part);
+    }
+    let joined = parts.join("/");
+    if preserve_double_root {
+        if joined.is_empty() {
+            "//".to_string()
+        } else {
+            format!("//{joined}")
+        }
+    } else if absolute {
+        if joined.is_empty() {
+            "/".to_string()
+        } else {
+            format!("/{joined}")
+        }
+    } else if joined.is_empty() {
+        ".".to_string()
+    } else {
+        joined
+    }
 }

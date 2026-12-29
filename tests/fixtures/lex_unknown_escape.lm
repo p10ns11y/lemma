@@ -1,0 +1,4 @@
+module lex_unknown_escape
+
+fn main() -> i32
+    return \nope

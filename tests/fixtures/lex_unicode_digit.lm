@@ -1,0 +1,4 @@
+module lex_unicode_digit
+
+fn main() -> i32
+    return ①

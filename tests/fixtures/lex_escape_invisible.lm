@@ -1,0 +1,4 @@
+module lex_escape_invisible
+
+fn main() -> i32
+    return \​

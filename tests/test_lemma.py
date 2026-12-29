@@ -12,7 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)
 
+from lemma.ast import LocatedError
 from lemma.check import verify
+from lemma.escape import INPUT_ESCAPES
+from lemma.lex import lex
 from lemma.load import load_program
 
 
@@ -39,6 +42,80 @@ def compile_source(
 
 def run_binary(path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(path)], capture_output=True, text=True)
+
+
+def _content_tokens(source: str) -> list[tuple[str, str]]:
+    return [
+        (token.kind, token.value)
+        for token in lex(source, "pair.lm")
+        if token.kind not in {"newline", "eof", "indent", "dedent"}
+    ]
+
+
+def test_lexer_escapes() -> None:
+    pairs = [
+        ("\\forall", "∀", "forall", "forall"),
+        ("\\land", "∧", "&&", "&&"),
+        ("\\lor", "∨", "||", "||"),
+        ("\\neg", "¬", "!", "!"),
+        ("\\Rightarrow", "⇒", "=>", "=>"),
+        ("\\implies", "⇒", "=>", "=>"),
+        ("\\iff", "⇔", "<=>", "<=>"),
+        ("\\le", "≤", "<=", "<="),
+        ("\\ge", "≥", ">=", ">="),
+        ("\\ne", "≠", "!=", "!="),
+        ("\\to", "→", "->", "->"),
+        ("\\coloneqq", "≔", ":=", ":="),
+    ]
+    for escape, unicode, ascii_src, kind in pairs:
+        escape_tokens = _content_tokens(escape)
+        unicode_tokens = _content_tokens(unicode)
+        ascii_tokens = _content_tokens(ascii_src)
+        expect(escape_tokens == [(kind, escape)], str(escape_tokens))
+        expect(unicode_tokens == [(kind, unicode)], str(unicode_tokens))
+        expect(ascii_tokens == [(kind, ascii_src)], str(ascii_tokens))
+    expect(set(INPUT_ESCAPES) == {escape[1:] for escape, _, _, _ in pairs}, str(INPUT_ESCAPES))
+    for name in ("exists", "Nat", "∃", "ℕ"):
+        expect(_content_tokens(name) == [("ident", name)], name)
+    try:
+        lex("\\nope", "bad.lm")
+    except LocatedError as err:
+        expect(err.diagnostic.line == 1, str(err.diagnostic.line))
+        expect(err.diagnostic.column == 1, str(err.diagnostic.column))
+        expect(
+            err.diagnostic.message == "unknown escape '\\nope'",
+            err.diagnostic.message,
+        )
+    else:
+        raise Fail("unknown escape lexed")
+    for source, spelling in (
+        ("\\forall2", "\\forall2"),
+        ("\\forall_x", "\\forall_x"),
+        ("\\forallé", "\\forallé"),
+        ("\\exists", "\\exists"),
+        ("\\Nat", "\\Nat"),
+        ("\\mathbb{N}", "\\mathbb"),
+    ):
+        try:
+            lex(source, "bad.lm")
+        except LocatedError as err:
+            expect(err.diagnostic.line == 1, str(err.diagnostic.line))
+            expect(err.diagnostic.column == 1, str(err.diagnostic.column))
+            expect(
+                err.diagnostic.message == f"unknown escape '{spelling}'",
+                err.diagnostic.message,
+            )
+        else:
+            raise Fail(f"{source} lexed")
+    try:
+        lex("\\\u200b", "bad.lm")
+    except LocatedError as err:
+        expect(
+            err.diagnostic.message == "unknown escape '\\U+200B'",
+            err.diagnostic.message,
+        )
+    else:
+        raise Fail("invisible escape lexed")
 
 
 def test_verify_seam() -> None:
@@ -227,6 +304,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="lemma-test-") as directory:
         tmp = Path(directory)
         tests = [
+            lambda: test_lexer_escapes(),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),

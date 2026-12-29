@@ -1,0 +1,4 @@
+module lex_forall2
+
+fn main() -> i32
+    return \forall2

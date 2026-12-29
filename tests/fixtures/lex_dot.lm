@@ -1,0 +1,4 @@
+module lex_dot
+
+fn main() -> i32
+    return p.x

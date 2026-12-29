@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use crate::escape::{format_escape_spelling, kind_for_escape};
+use crate::printable::is_printable_char;
 use crate::token::{LexError, Token, TokenKind};
 
 pub fn lex(text: &str, path: &str) -> Result<Vec<Token>, LexError> {
@@ -188,9 +190,9 @@ fn tokenize_line(
             index = next;
             continue;
         }
-        if ch.is_ascii_digit() || (!ch.is_ascii() && ch.is_numeric() && is_python_digit(ch)) {
+        if ch.is_ascii_digit() {
             let mut end = index + 1;
-            while end < length && is_digit(chars[end]) {
+            while end < length && chars[end].is_ascii_digit() {
                 end += 1;
             }
             tokens.push(Token {
@@ -200,6 +202,20 @@ fn tokenize_line(
                 column,
             });
             index = end;
+            continue;
+        }
+        if ch == '\\' {
+            index = scan_input_escape(code, index, line_no, column, path, tokens)?;
+            continue;
+        }
+        if let Some(kind) = unicode_kind(ch) {
+            tokens.push(Token {
+                kind,
+                lexeme: ch.to_string(),
+                line: line_no,
+                column,
+            });
+            index += 1;
             continue;
         }
         if is_ident_start(ch) {
@@ -244,16 +260,6 @@ fn tokenize_line(
                 continue;
             }
         }
-        if let Some(kind) = unicode_kind(ch) {
-            tokens.push(Token {
-                kind,
-                lexeme: ch.to_string(),
-                line: line_no,
-                column,
-            });
-            index += 1;
-            continue;
-        }
         if let Some(kind) = one_char_kind(ch) {
             tokens.push(Token {
                 kind,
@@ -272,6 +278,64 @@ fn tokenize_line(
         });
     }
     Ok(())
+}
+
+fn rest_after_backslash(code: &str, char_index: usize) -> &str {
+    code.char_indices()
+        .nth(char_index)
+        .map(|(offset, _)| &code[offset..])
+        .unwrap_or("")
+}
+
+fn escape_name(text: &str) -> &str {
+    let mut chars = text.char_indices();
+    let Some((_, first)) = chars.next() else {
+        return "";
+    };
+    if !is_ident_start(first) {
+        return "";
+    }
+    let mut end = first.len_utf8();
+    for (offset, ch) in chars {
+        if !is_ident_continue(ch) {
+            break;
+        }
+        end = offset + ch.len_utf8();
+    }
+    &text[..end]
+}
+
+fn scan_input_escape(
+    code: &str,
+    index: usize,
+    line_no: usize,
+    column: usize,
+    path: &str,
+    tokens: &mut Vec<Token>,
+) -> Result<usize, LexError> {
+    let next = index + 1;
+    let rest = rest_after_backslash(code, next);
+    let name = escape_name(rest);
+    if let Some(kind) = kind_for_escape(name) {
+        tokens.push(Token {
+            kind,
+            lexeme: format!("\\{name}"),
+            line: line_no,
+            column,
+        });
+        return Ok(next + name.chars().count());
+    }
+    let spelling = if name.is_empty() {
+        rest.chars().next().map(|ch| ch.to_string()).unwrap_or_default()
+    } else {
+        name.to_string()
+    };
+    Err(LexError {
+        path: path.to_string(),
+        line: line_no,
+        column,
+        message: format!("unknown escape '\\{}'", format_escape_spelling(&spelling)),
+    })
 }
 
 fn scan_string(
@@ -383,20 +447,12 @@ fn one_char_kind(ch: char) -> Option<TokenKind> {
     }
 }
 
-fn is_digit(ch: char) -> bool {
-    ch.is_ascii_digit() || is_python_digit(ch)
-}
-
-fn is_python_digit(ch: char) -> bool {
-    ch.is_ascii_digit() || matches!(ch, '²' | '³' | '¹' | '٠'..='٩' | '۰'..='۹')
-}
-
 fn is_ident_start(ch: char) -> bool {
-    ch == '_' || ch.is_alphabetic()
+    ch == '_' || ch == '∃' || (ch.is_alphabetic() && !ch.is_numeric())
 }
 
 fn is_ident_continue(ch: char) -> bool {
-    ch == '_' || ch.is_alphanumeric() || is_python_digit(ch)
+    ch == '_' || ch == '∃' || ch.is_alphanumeric()
 }
 
 fn python_repr_char(ch: char) -> String {
@@ -412,7 +468,7 @@ fn python_repr_char(ch: char) -> String {
             out.push('\\');
             out.push(c);
         }
-        c if c.is_ascii_graphic() || c == ' ' || (!c.is_ascii() && !c.is_control()) => {
+        c if is_printable_char(c) => {
             out.push(c);
         }
         c if (c as u32) < 0x100 => {
@@ -432,6 +488,7 @@ fn python_repr_char(ch: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::lex;
+    use crate::escape::INPUT_ESCAPES;
     use crate::token::TokenKind;
 
     fn kinds_and_lexemes(source: &str) -> Vec<(TokenKind, String)> {
@@ -465,58 +522,137 @@ mod tests {
         assert_eq!(ascii_tokens[0].1, ascii);
     }
 
+    fn assert_escape(escape_src: &str, kind: TokenKind, lexeme: &str) {
+        let tokens = kinds_and_lexemes(escape_src);
+        assert_eq!(tokens.len(), 1, "{escape_src}");
+        assert_eq!(tokens[0].0, kind);
+        assert_eq!(tokens[0].1, lexeme);
+    }
+
     #[test]
     fn forall_matches_ascii() {
         assert_pair("∀", "forall", TokenKind::Forall, "∀", "forall");
+        assert_escape("\\forall", TokenKind::Forall, "\\forall");
+    }
+
+    #[test]
+    fn exists_and_nat_stay_identifiers() {
+        assert_eq!(
+            kinds_and_lexemes("exists"),
+            vec![(TokenKind::Ident, "exists".to_string())]
+        );
+        assert_eq!(
+            kinds_and_lexemes("Nat"),
+            vec![(TokenKind::Ident, "Nat".to_string())]
+        );
+        assert_eq!(
+            kinds_and_lexemes("∃"),
+            vec![(TokenKind::Ident, "∃".to_string())]
+        );
+        assert_eq!(
+            kinds_and_lexemes("ℕ"),
+            vec![(TokenKind::Ident, "ℕ".to_string())]
+        );
     }
 
     #[test]
     fn and_matches_ascii() {
         assert_pair("∧", "&&", TokenKind::AndAnd, "∧", "&&");
+        assert_escape("\\land", TokenKind::AndAnd, "\\land");
     }
 
     #[test]
     fn or_matches_ascii() {
         assert_pair("∨", "||", TokenKind::OrOr, "∨", "||");
+        assert_escape("\\lor", TokenKind::OrOr, "\\lor");
     }
 
     #[test]
     fn not_matches_ascii() {
         assert_pair("¬", "!", TokenKind::Bang, "¬", "!");
+        assert_escape("\\neg", TokenKind::Bang, "\\neg");
     }
 
     #[test]
     fn implies_matches_ascii() {
         assert_pair("⇒", "=>", TokenKind::FatArrow, "⇒", "=>");
+        assert_escape("\\Rightarrow", TokenKind::FatArrow, "\\Rightarrow");
+        assert_escape("\\implies", TokenKind::FatArrow, "\\implies");
     }
 
     #[test]
     fn iff_matches_ascii() {
         assert_pair("⇔", "<=>", TokenKind::Iff, "⇔", "<=>");
+        assert_escape("\\iff", TokenKind::Iff, "\\iff");
     }
 
     #[test]
     fn le_matches_ascii() {
         assert_pair("≤", "<=", TokenKind::LtEq, "≤", "<=");
+        assert_escape("\\le", TokenKind::LtEq, "\\le");
     }
 
     #[test]
     fn ge_matches_ascii() {
         assert_pair("≥", ">=", TokenKind::GtEq, "≥", ">=");
+        assert_escape("\\ge", TokenKind::GtEq, "\\ge");
     }
 
     #[test]
     fn ne_matches_ascii() {
         assert_pair("≠", "!=", TokenKind::NotEq, "≠", "!=");
+        assert_escape("\\ne", TokenKind::NotEq, "\\ne");
     }
 
     #[test]
     fn arrow_matches_ascii() {
         assert_pair("→", "->", TokenKind::Arrow, "→", "->");
+        assert_escape("\\to", TokenKind::Arrow, "\\to");
     }
 
     #[test]
     fn define_matches_ascii() {
         assert_pair("≔", ":=", TokenKind::ColonEq, "≔", ":=");
+        assert_escape("\\coloneqq", TokenKind::ColonEq, "\\coloneqq");
+    }
+
+    #[test]
+    fn every_escape_in_the_table_lexes() {
+        for (name, kind) in INPUT_ESCAPES {
+            let source = format!("\\{name}");
+            assert_escape(&source, *kind, &source);
+        }
+    }
+
+    #[test]
+    fn unknown_escape_is_an_error() {
+        let err = lex("\\nope", "bad.lm").expect_err("unknown escape");
+        assert_eq!(err.line, 1);
+        assert_eq!(err.column, 1);
+        assert_eq!(err.message, "unknown escape '\\nope'");
+    }
+
+    #[test]
+    fn escape_name_runs_over_identifier_characters() {
+        for source in ["\\forall2", "\\forall_x", "\\forallé"] {
+            let err = lex(source, "bad.lm").expect_err(source);
+            assert_eq!(err.line, 1, "{source}");
+            assert_eq!(err.column, 1, "{source}");
+            assert_eq!(
+                err.message,
+                format!("unknown escape '{source}'"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_escape_prints_invisible_as_u_plus() {
+        let err = lex("\\\u{200b}", "bad.lm").expect_err("invisible escape");
+        assert_eq!(err.line, 1);
+        assert_eq!(err.column, 1);
+        assert_eq!(err.message, "unknown escape '\\U+200B'");
+        let control = lex("\\\u{0001}", "bad.lm").expect_err("control escape");
+        assert_eq!(control.message, "unknown escape '\\U+0001'");
     }
 }
