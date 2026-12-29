@@ -125,6 +125,7 @@ Lean, F\*, Dafny, Idris, Coq/Rocq, Ada/SPARK, and Rust are far ahead on proofs, 
 | The same tree renders for people and checks for machines | built | `lemma latex` prints the tree; `verify_interface` checks it; `test_tex_roundtrip` in `tests/test_lemma.py` |
 | A small core planned to self-host and compile through a seed | planned | [#11](https://github.com/p10ns11y/lemma/issues/11) |
 | Designed so "SI proposes, rules decide, a person signs" can be checked | planned | [visualizer #113](https://github.com/p10ns11y/visualizer/issues/113) |
+| Bounded big operators, `first` as the only early exit, `forever` only at the entry point, and measured recursion | planned | [#13](https://github.com/p10ns11y/lemma/issues/13) |
 
 ## Where it shines
 
@@ -144,13 +145,13 @@ flowchart TD
   TREE --> VER["verify"]
   VER --> CBE["C backend built"]
   VER --> ZERO["zerolang with zero prove next"]
-  CBE --> WASM["Wasm seed candidate 11"]
-  CBE --> LLVM["LLVM or MLIR candidate"]
+  VER --> WASM["Wasm seed candidate 11"]
+  VER --> LLVM["LLVM or MLIR candidate"]
   VER --> EXPORT["proof export to Lean candidate"]
   PY["lemma Python"] -.-> PAR["Python and Rust parity"]
   RS["lemma0 Rust"] -.-> PAR
 ```
 
-Front ends `.lm`, `.lmi`, `.tex` import, and `notation` feed one tree. The tree goes to `verify`, then to backends. The C backend exists today. zerolang with `zero prove` for memory and termination is next. A direct Wasm seed, LLVM/MLIR, and proof export to Lean or another proof assistant are candidates. The Wasm seed is the path in [#11](https://github.com/p10ns11y/lemma/issues/11).
+Front ends `.lm`, `.lmi`, `.tex` import, and `notation` feed one tree. The tree goes to `verify`, then to backends. The C backend exists today. zerolang with `zero prove` for memory and termination is next. A direct Wasm seed, LLVM/MLIR, and proof export to Lean or another proof assistant are candidates that branch from `verify`. The Wasm seed is the path in [#11](https://github.com/p10ns11y/lemma/issues/11).
 
 Python `lemma` and Rust `lemma0` already match on `tokens` and `parse`. See `tests/diff_tokens.sh` and `tests/diff_parse.sh`. That parity is an extension point for later stages.
