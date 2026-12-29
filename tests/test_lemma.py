@@ -417,6 +417,29 @@ def test_symbol_allowlist() -> None:
         expect(command.startswith("\\"), command)
 
 
+def test_rust_symbol_latex_matches_python() -> None:
+    rust_pairs = _rust_symbol_latex_pairs()
+    python_pairs = list(SYMBOL_LATEX.items())
+    expect(rust_pairs == python_pairs, f"Rust SYMBOL_LATEX {rust_pairs} != Python {python_pairs}")
+    expect(len(rust_pairs) == 16, f"expected 16 notation pairs, found {len(rust_pairs)}")
+
+
+def _rust_symbol_latex_pairs() -> list[tuple[str, str]]:
+    text = (ROOT / "stage0/src/symbols.rs").read_text(encoding="utf-8")
+    start = text.find("pub const SYMBOL_LATEX")
+    expect(start >= 0, "stage0/src/symbols.rs is missing SYMBOL_LATEX")
+    end = text.find("];", start)
+    expect(end > start, "SYMBOL_LATEX table is not closed")
+    body = text[start:end]
+    pairs: list[tuple[str, str]] = []
+    for match in re.finditer(r'\("([^"]+)",\s*"((?:\\.|[^"\\])*)"\)', body):
+        symbol = match.group(1)
+        command = match.group(2).replace("\\\\", "\\")
+        pairs.append((symbol, command))
+    expect(pairs, "SYMBOL_LATEX table has no pairs")
+    return pairs
+
+
 def test_han_name_compiles(tmp: Path) -> None:
     output = tmp / "han_name"
     proc = compile_source("tests/fixtures/han_name.lm", output)
@@ -783,6 +806,7 @@ def main() -> int:
             lambda: test_unicode_runtime_name(tmp),
             lambda: test_han_name_compiles(tmp),
             lambda: test_symbol_allowlist(),
+            lambda: test_rust_symbol_latex_matches_python(),
             lambda: test_unicode_latex_samples(tmp),
             lambda: test_fmt_unicode(tmp),
             lambda: test_latex_roundtrip(tmp),

@@ -311,7 +311,7 @@ module hello
 
 ## Stage-0 status
 
-The Rust Stage-0 seed in `stage0/` has lexer and parser parity with the Python prototype. `lemma0 tokens` matches `lemma tokens`. `lemma0 parse` matches `lemma parse`. Checking and C emission are next.
+The Rust Stage-0 seed in `stage0/` has lexer and parser parity with the Python prototype. `lemma0 tokens` matches `lemma tokens`. `lemma0 parse` matches `lemma parse`. `python3 tests/test_lemma.py` checks that the Rust `SYMBOL_LATEX` table equals the Python table, both symbols and commands. Checking and C emission are next.
 
 ```
 cd stage0
