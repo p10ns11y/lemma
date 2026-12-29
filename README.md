@@ -16,7 +16,7 @@ A `.lmi` file holds public signatures, `axiom` and `invariant` contracts, and `n
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, and `fmt`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error.
+The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, and `escapes`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error.
 
 1. Build and run the hello program.
 
@@ -125,7 +125,8 @@ Lean, F\*, Dafny, Idris, Coq/Rocq, Ada/SPARK, and Rust are far ahead on proofs, 
 | The same tree renders for people and checks for machines | built | `lemma latex` prints the tree; `verify_interface` checks it; `test_tex_roundtrip` in `tests/test_lemma.py` |
 | A small core planned to self-host and compile through a seed | planned | [#11](https://github.com/p10ns11y/lemma/issues/11) |
 | Designed so "SI proposes, rules decide, a person signs" can be checked | planned | [visualizer #113](https://github.com/p10ns11y/visualizer/issues/113) |
-| Bounded big operators, `first` as the only early exit, `forever` only at the entry point, and measured recursion | planned | [#13](https://github.com/p10ns11y/lemma/issues/13) |
+| Bounded big operators, `first` as the only early exit, `forever` only at the entry point, measured recursion, and `escape` with a module opt-in | built | `src/lemma/parse.py`, `src/lemma/check.py`, `src/lemma/emit.py`, `docs/WHILE.md`, `tests/test_lemma.py` |
+| `⋃`, dropping a proved overflow check, accumulator tuples, linear types, a CI escape-count check with signed approval, and a Rust `.tex` importer | planned | [#13](https://github.com/p10ns11y/lemma/issues/13) |
 
 ## Where it shines
 

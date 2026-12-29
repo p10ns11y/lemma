@@ -20,6 +20,11 @@ pub(crate) const INPUT_ESCAPES: &[(&str, TokenKind)] = &[
     ("to", TokenKind::Arrow),
     ("Nat", TokenKind::Nat),
     ("mathbb{N}", TokenKind::Nat),
+    ("sum", TokenKind::Sum),
+    ("prod", TokenKind::Prod),
+    ("max", TokenKind::Max),
+    ("min", TokenKind::Min),
+    ("in", TokenKind::In),
 ];
 
 pub fn kind_for_escape(name: &str) -> Option<TokenKind> {

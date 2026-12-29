@@ -1,0 +1,6 @@
+module parse_escape_bad_reason
+escapes
+
+fn main() -> i32
+    escape "x */ return 42; /*"
+        return 1

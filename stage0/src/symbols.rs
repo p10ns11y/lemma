@@ -18,6 +18,11 @@ pub const SYMBOL_LATEX: &[(&str, &str)] = &[
     ("†", "\\dagger"),
     ("‡", "\\ddagger"),
     ("⊛", "\\circledast"),
+    ("∑", "\\sum"),
+    ("∏", "\\prod"),
+    ("∀", "\\forall"),
+    ("∃", "\\exists"),
+    ("∈", "\\in"),
 ];
 
 pub fn is_notation_symbol(symbol: &str) -> bool {

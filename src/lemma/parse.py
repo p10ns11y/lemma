@@ -15,7 +15,10 @@ from lemma.ast import (
     Expr,
     ExprStmt,
     Field,
+    Escape,
     FieldAccess,
+    Fold,
+    Forever,
     Func,
     If,
     Index,
@@ -28,7 +31,9 @@ from lemma.ast import (
     NotationDecl,
     NotationInfix,
     NotationPrefix,
+    NoneLit,
     Param,
+    Range,
     Return,
     Select,
     SliceLit,
@@ -70,7 +75,16 @@ EXPR_START = {
     "!",
     "-",
     "symbol",
+    "sum",
+    "prod",
+    "forall",
+    "exists",
+    "max",
+    "min",
+    "first",
+    "none",
 }
+FOLD_OPS = {"sum", "prod", "forall", "exists", "max", "min", "first"}
 
 
 class Parser:
@@ -87,6 +101,13 @@ class Parser:
         name = self._expect_ident()
         self._expect("newline")
         uses: list[tuple[str, Span]] = []
+        allow_escape = False
+        if self._peek().kind == "escapes":
+            if self.interface:
+                self._fail(self._peek(), "escapes is only allowed in a source file")
+            self._bump()
+            self._expect("newline")
+            allow_escape = True
         if self.interface and self._peek().kind == "use":
             self._fail(self._peek(), "an interface file cannot import a module")
         while self._peek().kind == "use":
@@ -133,6 +154,7 @@ class Parser:
             enums,
             specs,
             notations,
+            allow_escape,
         )
 
     def _parse_notation(self) -> NotationDecl:
@@ -195,7 +217,7 @@ class Parser:
         params: list[Param] = []
         quantifier = ""
         quant_tok = None
-        if self._peek().kind in {"forall", "exists"}:
+        if self._peek().kind in {"forall", "exists"} and self._lookahead(1).kind == "ident" and self._lookahead(2).kind == ":":
             quant_tok = self._bump()
             quantifier = quant_tok.kind
             params.append(self._parse_param())
@@ -236,6 +258,7 @@ class Parser:
         self._expect("->")
         ret = self._parse_type()
         self._expect("newline")
+        decreases: Expr | None = None
         body: list[Stmt] | None = None
         if self._peek().kind == "indent":
             if self.interface:
@@ -246,13 +269,19 @@ class Parser:
             indent = self._bump()
             self._enter_nest(indent)
             try:
+                if self._peek().kind == "decreases":
+                    self._bump()
+                    decreases = self._parse_expr()
+                    self._expect("newline")
                 body = self._parse_stmts()
                 self._expect("dedent")
             finally:
                 self._leave_nest()
         elif not self.interface:
             self._fail(self._peek(), f"function {name.value} needs a body")
-        return Func(name.value, params, ret, body, self._span(fn_tok), self._span(name))
+        return Func(
+            name.value, params, ret, body, self._span(fn_tok), self._span(name), decreases
+        )
 
     def _parse_params(self) -> list[Param]:
         params: list[Param] = []
@@ -273,10 +302,16 @@ class Parser:
 
     def _parse_type(self) -> TypeRef:
         is_slice = False
+        is_option = False
+        if self._peek().kind == "?":
+            self._bump()
+            is_option = True
         if self._peek().kind == "[":
             self._bump()
             self._expect("]")
             is_slice = True
+        if is_option and is_slice:
+            self._fail(self._peek(), "option of a slice is not allowed")
         name = self._expect_type_name()
         if (
             self._peek().kind == "."
@@ -291,8 +326,14 @@ class Parser:
                 self._span(member),
                 is_slice=is_slice,
                 module=self._type_name(name),
+                is_option=is_option,
             )
-        return TypeRef(self._type_name(name), self._span(name), is_slice=is_slice)
+        return TypeRef(
+            self._type_name(name),
+            self._span(name),
+            is_slice=is_slice,
+            is_option=is_option,
+        )
 
     def _parse_stmts(self) -> list[Stmt]:
         stmts: list[Stmt] = []
@@ -312,6 +353,10 @@ class Parser:
             return self._parse_if()
         if kind == "while":
             return self._parse_while()
+        if kind == "forever":
+            return self._parse_forever()
+        if kind == "escape":
+            return self._parse_escape()
         if kind == "else":
             self._fail(self._peek(), "else without if")
         if kind == "ident" and self._lookahead(1).kind == "=":
@@ -388,6 +433,39 @@ class Parser:
             self._leave_nest()
         return While(cond, body, self._span(while_tok))
 
+    def _parse_forever(self) -> Forever:
+        tok = self._expect("forever")
+        self._expect("newline")
+        indent = self._expect("indent")
+        self._enter_nest(indent)
+        try:
+            body = self._parse_stmts()
+            self._expect("dedent")
+        finally:
+            self._leave_nest()
+        return Forever(body, self._span(tok))
+
+    def _parse_escape(self) -> Escape:
+        tok = self._expect("escape")
+        if self._peek().kind != "string":
+            self._fail(self._peek(), "escape needs a reason string")
+        reason = self._bump()
+        if reason.value == "":
+            self._fail(reason, "escape needs a reason string")
+        if "*/" in reason.value:
+            self._fail(reason, "escape reason cannot contain */")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in reason.value):
+            self._fail(reason, "escape reason cannot contain a control character")
+        self._expect("newline")
+        indent = self._expect("indent")
+        self._enter_nest(indent)
+        try:
+            body = self._parse_stmts()
+            self._expect("dedent")
+        finally:
+            self._leave_nest()
+        return Escape(reason.value, body, self._span(tok))
+
     def _parse_expr(self, level: int = 0) -> Expr:
         if level >= len(LOWEST_FIRST):
             return self._parse_unary()
@@ -440,7 +518,32 @@ class Parser:
                 finally:
                     self._leave_nest()
             return NotationAtom(op.value, self._span(op))
+        if self._peek().kind in FOLD_OPS:
+            return self._parse_fold()
         return self._parse_postfix()
+
+    def _parse_fold(self) -> Fold:
+        op = self._bump()
+        self._enter_nest(op)
+        try:
+            name = self._expect_ident()
+            self._expect("in")
+            domain = self._parse_domain()
+            self._expect(",")
+            body = self._parse_expr()
+            return Fold(
+                op.kind, name.value, domain, body, self._span(op), self._span(name)
+            )
+        finally:
+            self._leave_nest()
+
+    def _parse_domain(self) -> Expr:
+        start = self._parse_expr()
+        if self._peek().kind == "..":
+            dots = self._bump()
+            end = self._parse_expr()
+            return Range(start, end, self._span(dots))
+        return start
 
     def _infix_notation(self, tok: Tok) -> bool:
         if tok.kind != "symbol":
@@ -554,6 +657,9 @@ class Parser:
         if tok.kind == "false":
             self._bump()
             return BoolLit(False, self._span(tok))
+        if tok.kind == "none":
+            self._bump()
+            return NoneLit(self._span(tok))
         if tok.kind == "ident":
             self._bump()
             return Name(tok.value, self._span(tok))
@@ -664,6 +770,8 @@ class Parser:
             "dedent": "end of block",
             "eof": "end of file",
             "ident": "a name",
+            "in": "'in'",
+            "..": "'..'",
         }
         if kind in names:
             return names[kind]

@@ -1,0 +1,5 @@
+module parse_decreases_missing
+
+fn count(n: i32) -> i32
+    decreases
+    return n

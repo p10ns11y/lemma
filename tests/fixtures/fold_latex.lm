@@ -1,0 +1,10 @@
+module fold_latex
+
+fn main() -> i32
+    let s: i32 = \sum i \in 0..3, i
+    let p: i32 = \prod i \in 1..3, i
+    let a: bool = \forall i \in 0..3, i >= 0
+    let e: bool = \exists i \in 0..3, i == 2
+    let hi: i32 = \max i \in 1..3, i
+    let lo: i32 = \min i \in 1..3, i
+    return s + p + hi + lo

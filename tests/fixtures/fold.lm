@@ -1,0 +1,4 @@
+module fold
+
+fn main() -> i32
+    return ∑ i ∈ 0..3, i

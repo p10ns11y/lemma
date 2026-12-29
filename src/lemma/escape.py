@@ -21,6 +21,11 @@ INPUT_ESCAPES: dict[str, str] = {
     "coloneqq": ":=",
     "Nat": "Nat",
     "mathbb{N}": "Nat",
+    "sum": "sum",
+    "prod": "prod",
+    "max": "max",
+    "min": "min",
+    "in": "in",
 }
 
 

@@ -1,0 +1,6 @@
+module forms_escape
+escapes
+
+fn main() -> i32
+    escape "raw"
+        return 1

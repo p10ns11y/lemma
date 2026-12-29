@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from lemma.build import build_program
+from lemma.escapes import emit_escapes
 from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
 from lemma.parse_dump import dump_parse
@@ -23,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     parse_cmd = sub.add_parser("parse", help="dump the parse tree for a source file")
     parse_cmd.add_argument("file", help="source or interface file")
     latex = sub.add_parser("latex", help="print an interface file as LaTeX")
-    latex.add_argument("file", help="interface file (.lmi)")
+    latex.add_argument("file", help="interface file (.lmi) or source file (.lm)")
     latex.add_argument(
         "--json",
         action="store_true",
@@ -33,6 +34,8 @@ def main(argv: list[str] | None = None) -> int:
     load.add_argument("file", help="LaTeX file (.tex)")
     fmt = sub.add_parser("fmt", help="rewrite a file to canonical Unicode")
     fmt.add_argument("file", help="source or interface file")
+    escapes = sub.add_parser("escapes", help="list escape forms in a source file")
+    escapes.add_argument("file", help="source file (.lm)")
     args = parser.parse_args(argv)
     if args.command == "build":
         return build_program(args.file, args.output)
@@ -46,4 +49,6 @@ def main(argv: list[str] | None = None) -> int:
         return emit_load(args.file)
     if args.command == "fmt":
         return emit_fmt(args.file)
+    if args.command == "escapes":
+        return emit_escapes(args.file)
     return 1

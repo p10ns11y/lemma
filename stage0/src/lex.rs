@@ -425,6 +425,7 @@ fn two_char_kind(pair: &str) -> Option<TokenKind> {
         "||" => Some(TokenKind::OrOr),
         "=>" => Some(TokenKind::FatArrow),
         ":=" => Some(TokenKind::ColonEq),
+        ".." => Some(TokenKind::DotDot),
         _ => None,
     }
 }
@@ -444,6 +445,9 @@ fn unicode_kind(ch: char) -> Option<TokenKind> {
         '∀' => Some(TokenKind::Forall),
         '∃' => Some(TokenKind::Exists),
         'ℕ' => Some(TokenKind::Nat),
+        '∑' => Some(TokenKind::Sum),
+        '∏' => Some(TokenKind::Prod),
+        '∈' => Some(TokenKind::In),
         _ => None,
     }
 }
@@ -468,6 +472,7 @@ fn one_char_kind(ch: char) -> Option<TokenKind> {
         ']' => Some(TokenKind::RBracket),
         '{' => Some(TokenKind::LBrace),
         '}' => Some(TokenKind::RBrace),
+        '?' => Some(TokenKind::Question),
         _ => None,
     }
 }

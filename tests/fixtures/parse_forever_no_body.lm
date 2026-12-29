@@ -1,0 +1,5 @@
+module parse_forever_no_body
+
+fn main() -> i32
+    forever
+    return 0

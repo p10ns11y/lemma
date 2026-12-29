@@ -32,10 +32,15 @@ class TypeRef:
     span: Span
     is_slice: bool = False
     module: str | None = None
+    is_option: bool = False
 
     def display(self) -> str:
         base = f"{self.module}.{self.name}" if self.module else self.name
-        return f"[]{base}" if self.is_slice else base
+        if self.is_slice:
+            return f"[]{base}"
+        if self.is_option:
+            return f"?{base}"
+        return base
 
 
 @dataclass(frozen=True)
@@ -210,6 +215,32 @@ class NotationInfix:
     ty: str | None = None
 
 
+@dataclass
+class Range:
+    start: Expr
+    end: Expr
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
+class Fold:
+    op: str
+    name: str
+    domain: Expr
+    body: Expr
+    span: Span
+    name_span: Span
+    ty: str | None = None
+    elem_ty: str | None = None
+
+
+@dataclass
+class NoneLit:
+    span: Span
+    ty: str | None = None
+
+
 Expr = (
     IntLit
     | BoolLit
@@ -225,6 +256,9 @@ Expr = (
     | NotationAtom
     | NotationPrefix
     | NotationInfix
+    | Range
+    | Fold
+    | NoneLit
 )
 
 
@@ -266,12 +300,25 @@ class While:
 
 
 @dataclass
+class Forever:
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
+class Escape:
+    reason: str
+    body: list[Stmt]
+    span: Span
+
+
+@dataclass
 class ExprStmt:
     expr: Expr
     span: Span
 
 
-Stmt = Let | Assign | Return | If | While | ExprStmt
+Stmt = Let | Assign | Return | If | While | Forever | Escape | ExprStmt
 
 
 @dataclass
@@ -282,6 +329,7 @@ class Func:
     body: list[Stmt] | None
     span: Span
     name_span: Span
+    decreases: Expr | None = None
 
 
 @dataclass
@@ -296,6 +344,7 @@ class Module:
     enums: list[EnumDecl]
     specs: list[SpecDecl]
     notations: list[NotationDecl]
+    allow_escape: bool = False
 
 
 @dataclass

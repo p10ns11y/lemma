@@ -8,7 +8,21 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 ## Syntax
 
-A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length. Call arguments and struct fields are evaluated left to right. This order is defined since #9; before #9 it depended on the C compiler.
+A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, bounds-checked slices `[]T`, and options `?T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else`, bounded big operators, `first`, `forever` at the entry point, `escape`, and measured recursion. `while` is a `verify` error; see [WHILE.md](WHILE.md). `print` writes one value and a newline; `len` returns a slice's `i32` length. Call arguments and struct fields are evaluated left to right. This order is defined since #9; before #9 it depended on the C compiler.
+
+## Big operators, `first`, `forever`, `escape`, and recursion
+
+A big operator is `∑ i ∈ 0..n, body` or `∑ x ∈ xs, body`. The same shape works for `∏`, `∀`, `∃`, `max`, `min`, and `first`. ASCII words are `sum`, `prod`, `forall`, `exists`, `max`, `min`, and `in`. LaTeX escapes are `\sum`, `\prod`, `\forall`, `\exists`, `\max`, `\min`, and `\in`. Every operator becomes one left-fold node. Integer `∑` and `∏` use `i32` and trap on overflow. The check is never dropped.
+
+A spec quantifier stays `∀ x: T. formula`. A runtime fold is `∀ i ∈ s, body`. The parser tells them apart by `:` versus `∈`.
+
+`first i ∈ s, p` returns `?T`. `none`, `some(x)`, `is_some(o)`, and `get(o)` are the option forms. `first` is the only early exit.
+
+`forever` is allowed only in `main` of the entry module. It cannot nest, and its body cannot contain `escape`.
+
+`escape "reason"` needs a non-empty reason with no `*/` and no control character. The module must declare `escapes` on the line after `module`. `escape` cannot wrap `forever` or `first`. When the module has a `.lmi`, each escape needs a matching axiom there that carries the same reason, written as `axiom name: "reason"`. `lemma escapes` lists source escapes and checks that interface. `lemma latex` prints those axioms.
+
+A recursive function needs `decreases expr`. The C backend checks that the measure is non-negative and strictly smaller on every call inside a recursive cycle.
 
 A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name. Identifier classification uses the runtime's Unicode data, and stored tables are a later step.
 
@@ -39,6 +53,11 @@ Both lexers share one escape table. Each escape lexes to the same canonical kind
 | `\ne` | | `≠` | `!=` | `!=` |
 | `\to` | | `→` | `->` | `->` |
 | `\coloneqq` | | `≔` | `:=` | `:=` |
+| `\sum` | | `∑` | `sum` | `sum` |
+| `\prod` | | `∏` | `prod` | `prod` |
+| `\max` | | | `max` | `max` |
+| `\min` | | | `min` | `min` |
+| `\in` | | `∈` | `in` | `in` |
 
 An escape name runs over all identifier characters after the backslash. `\forall2`, `\forall_x`, and `\forallé` are each one unknown escape, not `forall` followed by another token. An unknown escape is a lexer error. Both lexers write the same message and the same `line:col`, and both exit with status 1. In that message, a control or invisible character is written as `U+XXXX`, with uppercase hex and at least four digits.
 
@@ -303,6 +322,7 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 ./lemma latex --json examples/math.lmi
 ./lemma load path/to/file.tex
 ./lemma fmt path/to/file.lmi
+./lemma escapes path/to/file.lm
 ```
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
@@ -345,6 +365,8 @@ Statements end with the statement location:
 - `return @<line>:<column>` with the expression
 - `if @<line>:<column>` with `cond`, `then`, and optional `else`
 - `while @<line>:<column>` with `cond` and `body`
+- `forever @<line>:<column>` with `body`
+- `escape "reason" @<line>:<column>` with `body`
 - `expr @<line>:<column>` with the expression
 
 Expressions end with the node location:
@@ -363,6 +385,9 @@ Expressions end with the node location:
 - `notation-atom <symbol> @<line>:<column>`
 - `notation-prefix <symbol> @<line>:<column>` with the operand
 - `notation-infix <symbol> @<line>:<column>` with `left` and `right`
+- `fold <op> <name> @<line>:<column> name @<line>:<column>` with `domain` and `body`
+- `range @<line>:<column>` with `start` and `end`
+- `none @<line>:<column>`
 
 The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix. The arity prescan walks the token list once. An integer literal whose value is outside the `i32` range reports `integer does not fit in i32` at the literal. The literal `2147483648` is in range only when a unary minus token directly precedes it; whitespace between the minus and the literal is allowed. `-(2147483648)` is out of range, because the parentheses sit between the minus and the literal. Nesting deeper than 256 reports `program is nested too deeply` at the token that crossed the limit. Nesting counts parentheses, slice literals, calls, index brackets, blocks, struct literals, unary operators, quantifiers, and notation prefix forms. A flat chain of operators is parsed in a loop and does not add nesting.
 
@@ -412,6 +437,12 @@ The C emitter encodes every Lemma name that is not made only of ASCII letters an
 
 ## Open / future work
 
+- `⋃`, which waits for set types
+- Dropping an overflow check once a bound is proved
+- Accumulator tuples beyond what `first` needs
+- Linear types
+- A CI escape-count check with signed approval
+- A Rust `.tex` importer
 - Formal proofs (Lean-style)
 - Multi-chip targeting (CPU/GPU/TPU/peripherals)
 - The security-by-default mandate for small communicating devices

@@ -101,7 +101,16 @@ fn check_expr(expr: &Expr, arities: &HashMap<String, usize>) -> Option<ParseErro
             Expr::IntLit { .. }
             | Expr::BoolLit { .. }
             | Expr::StringLit { .. }
-            | Expr::Name { .. } => {}
+            | Expr::Name { .. }
+            | Expr::NoneLit { .. } => {}
+            Expr::Range { start, end, .. } => {
+                stack.push(end);
+                stack.push(start);
+            }
+            Expr::Fold { domain, body, .. } => {
+                stack.push(body);
+                stack.push(domain);
+            }
             Expr::Unary { expr, .. } => stack.push(expr),
             Expr::Binary { left, right, .. } => {
                 stack.push(right);

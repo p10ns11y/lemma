@@ -9,14 +9,19 @@ from lemma.ast import (
     Call,
     Expr,
     ExprStmt,
+    Escape,
     FieldAccess,
+    Fold,
+    Forever,
     Func,
     If,
     Index,
     IntLit,
     Let,
     Name,
+    NoneLit,
     Program,
+    Range,
     Return,
     Select,
     SliceLit,
@@ -28,9 +33,12 @@ from lemma.ast import (
     While,
 )
 from lemma.check import (
+    cyclic_functions,
     is_enum_type,
+    is_option_type,
     is_slice_type,
     is_struct_type,
+    option_elem,
     parse_named_type,
     slice_elem,
 )
@@ -67,9 +75,17 @@ def emit_c(program: Program) -> str:
     writer.line("#include <stdio.h>")
     writer.line("#include <stdlib.h>")
     writer.line()
+    writer.line("static void lm_trap(const char *msg) {")
+    writer.level += 1
+    writer.line('fprintf(stderr, "panic: %s\\n", msg);')
+    writer.line("abort();")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
 
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
+    option_types = _collect_option_types(program, order)
 
     # 1. Enums
     for name in order:
@@ -104,6 +120,9 @@ def emit_c(program: Program) -> str:
     struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
     for st in struct_slices:
         _emit_slice_def(writer, st)
+
+    for ot in option_types:
+        _emit_option_def(writer, ot)
 
     # 5. Prototypes
     for name in order:
@@ -177,6 +196,12 @@ def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
             elif isinstance(node, Index):
                 stack.append(node.index)
                 stack.append(node.target)
+            elif isinstance(node, Range):
+                stack.append(node.end)
+                stack.append(node.start)
+            elif isinstance(node, Fold):
+                stack.append(node.body)
+                stack.append(node.domain)
 
     def walk_stmts(stmts: list[Stmt]) -> None:
         stack: list[Stmt] = list(reversed(stmts))
@@ -198,6 +223,8 @@ def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
             elif isinstance(stmt, While):
                 walk_expr(stmt.cond)
                 stack.extend(reversed(stmt.body))
+            elif isinstance(stmt, (Forever, Escape)):
+                stack.extend(reversed(stmt.body))
             elif isinstance(stmt, ExprStmt):
                 walk_expr(stmt.expr)
             else:
@@ -212,8 +239,91 @@ def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
             for param in func.params:
                 add(_resolve_typeref(program, name, param.type))
             add(_resolve_typeref(program, name, func.ret))
+            if func.decreases is not None:
+                walk_expr(func.decreases)
             walk_stmts(func.body or [])
     return seen
+
+
+def _collect_option_types(program: Program, order: list[str]) -> list[str]:
+    seen: list[str] = []
+
+    def add(ty: str | None) -> None:
+        if ty is not None and is_option_type(ty) and ty not in seen:
+            seen.append(ty)
+
+    def walk_expr(expr: Expr) -> None:
+        stack = [expr]
+        while stack:
+            node = stack.pop()
+            add(node.ty)
+            if isinstance(node, Unary):
+                stack.append(node.expr)
+            elif isinstance(node, Binary):
+                stack.append(node.right)
+                stack.append(node.left)
+            elif isinstance(node, Call):
+                stack.extend(reversed(node.args))
+            elif isinstance(node, FieldAccess):
+                stack.append(node.target)
+            elif isinstance(node, StructLit):
+                stack.extend(value for _fname, value, _span in reversed(node.fields))
+            elif isinstance(node, SliceLit):
+                stack.extend(reversed(node.elements))
+            elif isinstance(node, Index):
+                stack.append(node.index)
+                stack.append(node.target)
+            elif isinstance(node, Range):
+                stack.append(node.end)
+                stack.append(node.start)
+            elif isinstance(node, Fold):
+                stack.append(node.body)
+                stack.append(node.domain)
+
+    def walk_stmts(stmts: list[Stmt]) -> None:
+        stack: list[Stmt] = list(reversed(stmts))
+        while stack:
+            stmt = stack.pop()
+            if isinstance(stmt, Let):
+                add(stmt.ty)
+                if stmt.init is not None:
+                    walk_expr(stmt.init)
+            elif isinstance(stmt, Assign):
+                walk_expr(stmt.expr)
+            elif isinstance(stmt, Return):
+                walk_expr(stmt.expr)
+            elif isinstance(stmt, If):
+                walk_expr(stmt.cond)
+                if stmt.else_body is not None:
+                    stack.extend(reversed(stmt.else_body))
+                stack.extend(reversed(stmt.then_body))
+            elif isinstance(stmt, While):
+                walk_expr(stmt.cond)
+                stack.extend(reversed(stmt.body))
+            elif isinstance(stmt, (Forever, Escape)):
+                stack.extend(reversed(stmt.body))
+            elif isinstance(stmt, ExprStmt):
+                walk_expr(stmt.expr)
+
+    for name in order:
+        mod = program.modules[name].source
+        for func in mod.funcs:
+            for param in func.params:
+                add(_resolve_typeref(program, name, param.type))
+            add(_resolve_typeref(program, name, func.ret))
+            walk_stmts(func.body or [])
+    return seen
+
+
+def _emit_option_def(writer: Writer, opt_ty: str) -> None:
+    elem = option_elem(opt_ty)
+    writer.line("typedef struct {")
+    writer.level += 1
+    writer.line("bool some;")
+    writer.line(f"{_c_type(elem)} value;")
+    writer.level -= 1
+    writer.line(f"}} {_option_c_name(opt_ty)};")
+    writer.line()
 
 
 def _resolve_typeref(program: Program, current_mod: str, ref: TypeRef) -> str:
@@ -227,12 +337,28 @@ def _resolve_typeref(program: Program, current_mod: str, ref: TypeRef) -> str:
             base = f"struct:{target_mod}:{ref.name}"
         else:
             base = f"enum:{target_mod}:{ref.name}"
+    if ref.is_option:
+        return f"?{base}"
     return f"[]{base}" if ref.is_slice else base
+
+
+def _zero_value(ty: str) -> str:
+    if ty == "i32":
+        return "INT32_C(0)"
+    if ty == "bool":
+        return "false"
+    if ty == "string":
+        return "NULL"
+    if is_option_type(ty):
+        return f"({_c_type(ty)}){{ false, {_zero_value(option_elem(ty))} }}"
+    return "{0}"
 
 
 def _c_type(ty: str) -> str:
     if ty in C_PRIMITIVE:
         return C_PRIMITIVE[ty]
+    if is_option_type(ty):
+        return _option_c_name(ty)
     if is_slice_type(ty):
         return _slice_c_name(ty)
     if is_struct_type(ty) or is_enum_type(ty):
@@ -244,6 +370,8 @@ def _c_type(ty: str) -> str:
 def _mangle_type(ty: str) -> str:
     if ty in C_PRIMITIVE:
         return ty
+    if is_option_type(ty):
+        return f"opt_{_mangle_type(option_elem(ty))}"
     if is_slice_type(ty):
         return f"slice_{_mangle_type(slice_elem(ty))}"
     if is_struct_type(ty) or is_enum_type(ty):
@@ -258,6 +386,10 @@ def _slice_c_name(slice_ty: str) -> str:
 
 def _slice_idx_name(slice_ty: str) -> str:
     return f"lm_idx_{_mangle_type(slice_elem(slice_ty))}"
+
+
+def _option_c_name(opt_ty: str) -> str:
+    return f"lm_opt_{_mangle_type(option_elem(opt_ty))}"
 
 
 def c_ident(name: str) -> str:
@@ -328,6 +460,9 @@ class _Emitter:
         self.program = program
         self.module = module
         self.temps = 0
+        self.func: Func | None = None
+        self.measure_name = ""
+        self.cycles = cyclic_functions(program)
 
     def fresh(self, ty: str | None) -> str:
         if ty is None:
@@ -359,9 +494,21 @@ class _Emitter:
                         StructLit,
                         SliceLit,
                         Index,
+                        Fold,
+                        NoneLit,
                     ),
                 ):
                     raise AssertionError(type(node))
+                if isinstance(node, Fold):
+                    values.append(self.emit_fold(node))
+                    continue
+                if isinstance(node, NoneLit):
+                    if node.ty is None:
+                        raise AssertionError("unchecked none")
+                    values.append(
+                        f"({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty))} }}"
+                    )
+                    continue
                 leaf = _emit_leaf(node)
                 if leaf is not None:
                     values.append(leaf)
@@ -426,6 +573,12 @@ class _Emitter:
                 children = _emit_children(node)
                 rendered = [values.pop() for _ in children]
                 rendered.reverse()
+                if isinstance(node, Call):
+                    self.emit_call_measure(node, rendered)
+                    if isinstance(node.callee, Name) and node.callee.name == "get":
+                        self.writer.line(
+                            f"if (!({rendered[0]}).some) {{ lm_trap(\"get of none\"); }}"
+                        )
                 combined = _combine_expr(self.program, self.module, node, rendered)
                 temp = self.fresh(node.ty)
                 self.writer.line(f"{temp} = {combined};")
@@ -435,6 +588,137 @@ class _Emitter:
         if len(values) != 1:
             raise AssertionError("expression emit")
         return values[0]
+
+    def emit_fold(self, node: Fold) -> str:
+        if node.ty is None or node.elem_ty is None:
+            raise AssertionError("unchecked fold")
+        result = self.fresh(node.ty)
+        writer = self.writer
+        writer.line("{")
+        writer.level += 1
+        if isinstance(node.domain, Range):
+            start = self.emit_expr(node.domain.start)
+            end = self.emit_expr(node.domain.end)
+            lo = self.fresh("i32")
+            hi = self.fresh("i32")
+            writer.line(f"{lo} = {start};")
+            writer.line(f"{hi} = {end};")
+            writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
+            length_test = f"{_var(node.name)} < {hi}"
+            step = f"{_var(node.name)} = {_var(node.name)} + INT32_C(1);"
+            empty = f"{hi} <= {lo}"
+        else:
+            idx = self.fresh("i32")
+            writer.line(f"{idx} = INT32_C(0);")
+            domain = self.emit_expr(node.domain)
+            writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
+            length_test = f"{idx} < ({domain}).len"
+            step = f"{idx} = {idx} + INT32_C(1);"
+            empty = f"({domain}).len == INT32_C(0)"
+            bind = f"{_var(node.name)} = lm_idx_{_mangle_type(node.elem_ty)}({domain}, {idx});"
+        if node.op == "sum":
+            writer.line(f"{result} = INT32_C(0);")
+        elif node.op == "prod":
+            writer.line(f"{result} = INT32_C(1);")
+        elif node.op == "forall":
+            writer.line(f"{result} = true;")
+        elif node.op == "exists":
+            writer.line(f"{result} = false;")
+        elif node.op in {"max", "min"}:
+            writer.line(f"if ({empty}) {{ lm_trap(\"empty max or min\"); }}")
+            writer.line(f"{result} = INT32_C(0);")
+            started = self.fresh("bool")
+            writer.line(f"{started} = false;")
+        elif node.op == "first":
+            writer.line(
+                f"{result} = ({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty))} }};"
+            )
+        writer.line(f"for (; {length_test}; ) {{")
+        writer.level += 1
+        if not isinstance(node.domain, Range):
+            writer.line(bind)
+        body = self.emit_expr(node.body)
+        if node.op == "sum":
+            writer.line(f"if (__builtin_add_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}")
+        elif node.op == "prod":
+            writer.line(f"if (__builtin_mul_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}")
+        elif node.op == "forall":
+            writer.line(f"if (!({body})) {{ {result} = false; }}")
+        elif node.op == "exists":
+            writer.line(f"if ({body}) {{ {result} = true; }}")
+        elif node.op == "max":
+            writer.line(f"if (!{started}) {{ {result} = {body}; {started} = true; }}")
+            writer.line(f"else if ({body} > {result}) {{ {result} = {body}; }}")
+        elif node.op == "min":
+            writer.line(f"if (!{started}) {{ {result} = {body}; {started} = true; }}")
+            writer.line(f"else if ({body} < {result}) {{ {result} = {body}; }}")
+        elif node.op == "first":
+            found = _var(node.name) if isinstance(node.domain, Range) else _var(node.name)
+            writer.line(
+                f"if ({body}) {{ {result} = ({_c_type(node.ty)}){{ true, {found} }}; break; }}"
+            )
+        writer.line(step)
+        writer.level -= 1
+        writer.line("}")
+        writer.level -= 1
+        writer.line("}")
+        return result
+
+    def emit_call_measure(self, node: Call, rendered: list[str]) -> None:
+        callee = node.callee
+        target: Func | None = None
+        if isinstance(callee, Name):
+            for func in self.program.modules[self.module].source.funcs:
+                if func.name == callee.name:
+                    target = func
+                    break
+        elif isinstance(callee, Select):
+            pair = self.program.modules.get(callee.module)
+            if pair is not None:
+                for func in pair.source.funcs:
+                    if func.name == callee.name:
+                        target = func
+                        break
+        if target is None or target.decreases is None:
+            return
+        measure = _subst_params(target.decreases, target, rendered)
+        self.writer.line(f"if (({measure}) < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
+        callee_key: tuple[str, str] | None = None
+        if isinstance(callee, Name):
+            callee_key = (self.module, callee.name)
+        elif isinstance(callee, Select):
+            callee_key = (callee.module, callee.name)
+        caller = (self.module, self.func.name) if self.func is not None else None
+        same_cycle = (
+            caller is not None
+            and callee_key is not None
+            and caller in self.cycles
+            and callee_key in self.cycles
+            and self.cycles[caller] == self.cycles[callee_key]
+        )
+        if same_cycle and self.measure_name:
+            self.writer.line(
+                f"if (({measure}) >= {self.measure_name}) {{ lm_trap(\"decreases measure did not fall\"); }}"
+            )
+
+
+def _subst_params(expr: Expr, func: Func, rendered: list[str]) -> str:
+    names = {param.name: rendered[i] for i, param in enumerate(func.params) if i < len(rendered)}
+
+    def walk(node: Expr) -> str:
+        if isinstance(node, IntLit):
+            return _i32(node.value)
+        if isinstance(node, Name):
+            return names.get(node.name, _var(node.name))
+        if isinstance(node, Unary) and node.op == "-" and isinstance(node.expr, IntLit):
+            return _i32(-node.expr.value)
+        if isinstance(node, Unary):
+            return f"({node.op}({walk(node.expr)}))"
+        if isinstance(node, Binary):
+            return f"({walk(node.left)} {node.op} {walk(node.right)})"
+        raise AssertionError("decreases measure must be an integer expression")
+
+    return walk(expr)
 
 
 def _emit_leaf(expr: Expr) -> str | None:
@@ -490,6 +774,14 @@ def _combine_expr(
         callee = expr.callee
         if isinstance(callee, Name) and callee.name == "len":
             return f"({rendered[0]}).len"
+        if isinstance(callee, Name) and callee.name == "some":
+            if expr.ty is None:
+                raise AssertionError("unchecked some")
+            return f"({_c_type(expr.ty)}){{ true, {rendered[0]} }}"
+        if isinstance(callee, Name) and callee.name == "is_some":
+            return f"({rendered[0]}).some"
+        if isinstance(callee, Name) and callee.name == "get":
+            return f"({rendered[0]}).value"
         args = ", ".join(rendered)
         if isinstance(callee, Name):
             return f"{_func(program, module, callee.name)}({args})"
@@ -529,6 +821,11 @@ def _emit_function(writer: Writer, program: Program, module: str, func: Func) ->
     writer.line(_prototype(program, module, func) + " {")
     writer.level += 1
     emitter = _Emitter(writer, program, module)
+    emitter.func = func
+    if func.decreases is not None:
+        emitter.measure_name = "lm_measure"
+        writer.line(f"int32_t {emitter.measure_name} = {emitter.emit_expr(func.decreases)};")
+        writer.line(f"if ({emitter.measure_name} < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
     for stmt in func.body or []:
         _emit_stmt(emitter, func, stmt)
     writer.level -= 1
@@ -573,6 +870,19 @@ def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
                 _emit_stmt(emitter, func, child)
             writer.level -= 1
         writer.line("}")
+        return
+    if isinstance(stmt, Forever):
+        writer.line("while (true) {")
+        writer.level += 1
+        for child in stmt.body:
+            _emit_stmt(emitter, func, child)
+        writer.level -= 1
+        writer.line("}")
+        return
+    if isinstance(stmt, Escape):
+        writer.line(f"/* escape: {stmt.reason} */")
+        for child in stmt.body:
+            _emit_stmt(emitter, func, child)
         return
     if isinstance(stmt, While):
         writer.line("while (true) {")

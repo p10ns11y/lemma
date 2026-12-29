@@ -1,0 +1,5 @@
+module forms_forever
+
+fn main() -> i32
+    forever
+        return 0

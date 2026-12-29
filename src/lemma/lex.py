@@ -27,11 +27,22 @@ KEYWORDS = {
     "exists",
     "Nat",
     "notation",
+    "sum",
+    "prod",
+    "max",
+    "min",
+    "first",
+    "in",
+    "forever",
+    "escape",
+    "decreases",
+    "none",
+    "escapes",
 }
 
 THREE_CHAR = {"<=>"}
-TWO_CHAR = {"->", "==", "!=", "<=", ">=", "&&", "||", "=>", ":="}
-ONE_CHAR = set("():,=+-*/%!<>.[{}]")
+TWO_CHAR = {"->", "==", "!=", "<=", ">=", "&&", "||", "=>", ":=", ".."}
+ONE_CHAR = set("():,=+-*/%!<>.[{}]?")
 UNICODE_OPS = {
     "→": "->",
     "∧": "&&",
@@ -46,6 +57,9 @@ UNICODE_OPS = {
     "∀": "forall",
     "∃": "exists",
     "ℕ": "Nat",
+    "∑": "sum",
+    "∏": "prod",
+    "∈": "in",
 }
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
 ASCII_DIGITS = set("0123456789")

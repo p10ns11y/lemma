@@ -1,0 +1,5 @@
+module parse_first_no_comma
+
+fn main() -> i32
+    let x: ?i32 = first i ∈ 0..1 true
+    return 0
