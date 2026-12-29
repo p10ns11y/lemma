@@ -1,0 +1,7 @@
+module unicode_name
+
+fn main() -> i32
+    let α: i32 = 7
+    let _u3b1_: i32 = 1
+    print(α + _u3b1_)
+    return 0

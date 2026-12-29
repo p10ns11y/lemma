@@ -170,6 +170,11 @@ fn tokenize_line(
     tokens: &mut Vec<Token>,
 ) -> Result<(), LexError> {
     let chars: Vec<char> = code.chars().collect();
+    let bounds: Vec<usize> = code
+        .char_indices()
+        .map(|(offset, _)| offset)
+        .chain(std::iter::once(code.len()))
+        .collect();
     let mut index = start;
     let length = chars.len();
     while index < length {
@@ -205,7 +210,7 @@ fn tokenize_line(
             continue;
         }
         if ch == '\\' {
-            index = scan_input_escape(code, index, line_no, column, path, tokens)?;
+            index = scan_input_escape(code, &bounds, index, line_no, column, path, tokens)?;
             continue;
         }
         if let Some(kind) = unicode_kind(ch) {
@@ -294,13 +299,6 @@ fn tokenize_line(
     Ok(())
 }
 
-fn rest_after_backslash(code: &str, char_index: usize) -> &str {
-    code.char_indices()
-        .nth(char_index)
-        .map(|(offset, _)| &code[offset..])
-        .unwrap_or("")
-}
-
 fn escape_name(text: &str) -> &str {
     let mut chars = text.char_indices();
     let Some((_, first)) = chars.next() else {
@@ -321,6 +319,7 @@ fn escape_name(text: &str) -> &str {
 
 fn scan_input_escape(
     code: &str,
+    bounds: &[usize],
     index: usize,
     line_no: usize,
     column: usize,
@@ -328,7 +327,10 @@ fn scan_input_escape(
     tokens: &mut Vec<Token>,
 ) -> Result<usize, LexError> {
     let next = index + 1;
-    let rest = rest_after_backslash(code, next);
+    let rest = bounds
+        .get(next)
+        .map(|offset| &code[*offset..])
+        .unwrap_or("");
     let name = if rest.starts_with("mathbb{N}") {
         "mathbb{N}"
     } else {
@@ -344,7 +346,10 @@ fn scan_input_escape(
         return Ok(next + name.chars().count());
     }
     let spelling = if name.is_empty() {
-        rest.chars().next().map(|ch| ch.to_string()).unwrap_or_default()
+        rest.chars()
+            .next()
+            .map(|ch| ch.to_string())
+            .unwrap_or_default()
     } else {
         name.to_string()
     };
@@ -476,11 +481,7 @@ fn is_ident_continue(ch: char) -> bool {
 }
 
 fn is_symbol_char(ch: char) -> bool {
-    if ch.is_whitespace()
-        || ch.is_ascii_digit()
-        || is_ident_start(ch)
-        || is_ident_continue(ch)
-    {
+    if ch.is_whitespace() || ch.is_ascii_digit() || is_ident_start(ch) || is_ident_continue(ch) {
         return false;
     }
     if one_char_kind(ch).is_some() || matches!(ch, '"' | '\\' | '#') {
@@ -527,6 +528,7 @@ mod tests {
     use super::lex;
     use crate::escape::INPUT_ESCAPES;
     use crate::token::TokenKind;
+    use std::time::{Duration, Instant};
 
     fn kinds_and_lexemes(source: &str) -> Vec<(TokenKind, String)> {
         lex(source, "pair.lm")
@@ -684,5 +686,33 @@ mod tests {
         assert_eq!(err.message, "unknown escape '\\U+200B'");
         let control = lex("\\\u{0001}", "bad.lm").expect_err("control escape");
         assert_eq!(control.message, "unknown escape '\\U+0001'");
+    }
+
+    #[test]
+    fn exists_nat_are_two_tokens() {
+        assert_eq!(
+            kinds_and_lexemes("∃ℕ"),
+            vec![
+                (TokenKind::Exists, "∃".to_string()),
+                (TokenKind::Nat, "ℕ".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn many_escapes_lex_quickly() {
+        let source = "\\forall ".repeat(40_000);
+        let start = Instant::now();
+        let tokens = lex(&source, "many.lm").expect("many escapes");
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "lexing 40000 escapes took {elapsed:?}"
+        );
+        let foralls = tokens
+            .iter()
+            .filter(|token| token.kind == TokenKind::Forall)
+            .count();
+        assert_eq!(foralls, 40_000);
     }
 }

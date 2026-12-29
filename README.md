@@ -10,6 +10,8 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
 
+A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name.
+
 Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specification parameters may use the type `Nat` (`ℕ`, `\Nat`, `\mathbb{N}`). Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
 
 ### Input escapes
@@ -33,6 +35,8 @@ Both lexers share one escape table. Each escape lexes to the same canonical kind
 | `\coloneqq` | | `≔` | `:=` | `:=` |
 
 An escape name runs over all identifier characters after the backslash. `\forall2`, `\forall_x`, and `\forallé` are each one unknown escape, not `forall` followed by another token. An unknown escape is a lexer error. Both lexers write the same message and the same `line:col`, and both exit with status 1. In that message, a control or invisible character is written as `U+XXXX`, with uppercase hex and at least four digits.
+
+Source keeps escapes and ASCII words as written. Unicode is the stored syntax. `./lemma fmt <file>` rewrites escapes and ASCII words to that Unicode form. It leaves strings, comments, and the parsed tree unchanged. Running `fmt` twice gives the same text as running it once.
 
 ```
 module hello
@@ -110,6 +114,7 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 ./calc
 
 ./lemma latex examples/math.lmi
+./lemma fmt path/to/file.lmi
 ```
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
@@ -145,6 +150,8 @@ cargo build --release
 The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer; see Stage-0 status above.
 
 Parsing, checking, and lowering are separate. `src/lemma/check.py` defines `verify`. `verify` takes the parsed program and returns a list of errors. It typechecks the program, checks that each name is initialised before use, and checks that every `.lm` definition matches its `.lmi` signature. If `verify` returns any error, the build stops before it emits C and before it writes a binary. Each error names the file and the line. A later proof pass can sit beside `verify` and follow the same rule.
+
+The C emitter encodes every Lemma name that is not made only of ASCII letters and digits. Each other character, including `_`, becomes `_u{hex}_` with lowercase hex. `α` becomes `_u3b1_`. The ASCII name `_u3b1_` becomes `_u5f_u3b1_u5f_`, so the two names cannot collide. `tests/fixtures/unicode_name.lm` uses both names.
 
 ## Open / future work
 

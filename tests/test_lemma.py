@@ -15,6 +15,7 @@ os.chdir(ROOT)
 from lemma.ast import LocatedError
 from lemma.check import verify, verify_interface
 from lemma.escape import INPUT_ESCAPES
+from lemma.fmt import format_source
 from lemma.latex import print_module
 from lemma.lex import lex
 from lemma.load import load_program
@@ -177,6 +178,59 @@ def test_notation_errors() -> None:
         expect(proc.returncode == 1, proc.stdout)
         expect(text in proc.stderr, proc.stderr)
         expect(re.search(r":\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+
+
+def test_exists_nat_are_two_tokens() -> None:
+    expect(
+        _content_tokens("∃ℕ") == [("exists", "∃"), ("Nat", "ℕ")],
+        str(_content_tokens("∃ℕ")),
+    )
+
+
+def test_unicode_runtime_name(tmp: Path) -> None:
+    output = tmp / "unicode_name"
+    proc = compile_source("tests/fixtures/unicode_name.lm", output)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(output)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "8\n", repr(ran.stdout))
+
+
+def test_fmt_unicode(tmp: Path) -> None:
+    source = (ROOT / "tests/fixtures/fmt_ascii.lmi").read_text(encoding="utf-8")
+    dest = tmp / "fmt_ascii.lmi"
+    dest.write_text(source, encoding="utf-8")
+    before = parse(source, "fmt_ascii.lmi", interface=True)
+    proc = subprocess.run(
+        ["./lemma", "fmt", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    once = dest.read_text(encoding="utf-8")
+    expect("∀" in once, once)
+    expect("ℕ" in once, once)
+    expect("forall" not in once, once)
+    expect("->" not in once, once)
+    after = parse(once, "fmt_ascii.lmi", interface=True)
+    expect(module_key(before) == module_key(after), "fmt changed the parsed tree")
+    proc = subprocess.run(
+        ["./lemma", "fmt", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    twice = dest.read_text(encoding="utf-8")
+    expect(twice == once, "fmt is not idempotent")
+    expect(format_source(once) == once, "format_source is not idempotent")
+    escaped = "axiom t: \\forall n: \\mathbb{N}. n \\le n\n"
+    formatted = format_source(escaped)
+    expect(formatted == "axiom t: ∀ n: ℕ. n ≤ n\n", formatted)
+    expect(format_source(formatted) == formatted, format_source(formatted))
+    kept = 'print("forall ->") # forall\n'
+    expect(format_source(kept) == kept, format_source(kept))
 
 
 def test_verify_seam() -> None:
@@ -366,6 +420,9 @@ def main() -> int:
         tmp = Path(directory)
         tests = [
             lambda: test_lexer_escapes(),
+            lambda: test_exists_nat_are_two_tokens(),
+            lambda: test_unicode_runtime_name(tmp),
+            lambda: test_fmt_unicode(tmp),
             lambda: test_latex_roundtrip(tmp),
             lambda: test_notation_errors(),
             lambda: test_verify_seam(),

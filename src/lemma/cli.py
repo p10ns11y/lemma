@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from lemma.build import build_program
+from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
 from lemma.tokens import dump_tokens
 
@@ -19,6 +20,8 @@ def main(argv: list[str] | None = None) -> int:
     tokens.add_argument("file", help="source or interface file")
     latex = sub.add_parser("latex", help="print an interface file as LaTeX")
     latex.add_argument("file", help="interface file (.lmi)")
+    fmt = sub.add_parser("fmt", help="rewrite a file to canonical Unicode")
+    fmt.add_argument("file", help="source or interface file")
     args = parser.parse_args(argv)
     if args.command == "build":
         return build_program(args.file, args.output)
@@ -26,4 +29,6 @@ def main(argv: list[str] | None = None) -> int:
         return dump_tokens(args.file)
     if args.command == "latex":
         return emit_latex(args.file)
+    if args.command == "fmt":
+        return emit_fmt(args.file)
     return 1
