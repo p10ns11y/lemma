@@ -832,6 +832,26 @@ def test_hello_and_calc(tmp: Path) -> None:
     expect(ran.returncode == 0, ran.stderr)
     expect(ran.stdout == "14\ntrue\ntrue\n", repr(ran.stdout))
 
+    chain_dir = tmp / "chain_build"
+    chain_dir.mkdir()
+    terms = ["1", "1", "1"] + ["0"] * 9997
+    chain_src = (
+        "module chain_build\n\nfn main() -> i32\n    let x: i32 = "
+        + " + ".join(terms)
+        + "\n    return x\n"
+    )
+    chain_lm = chain_dir / "chain_build.lm"
+    chain_lm.write_text(chain_src, encoding="utf-8")
+    (chain_dir / "chain_build.lmi").write_text(
+        "module chain_build\n\nfn main() -> i32\n",
+        encoding="utf-8",
+    )
+    chain_bin = chain_dir / "chain_build"
+    proc = compile_source(str(chain_lm), chain_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(chain_bin)
+    expect(ran.returncode == 3, f"10k chain exit {ran.returncode}")
+
 
 def test_phase1_checks_and_bounds(tmp: Path) -> None:
     def write_case(name: str, source: str, iface: str | None = None) -> Path:
