@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from lemma.ast import (
     NotationPrefix,
     Select,
     SliceLit,
+    Span,
     SpecDecl,
     StringLit,
     StructDecl,
@@ -34,8 +36,11 @@ from lemma.ast import (
     format_diagnostic,
 )
 from lemma.check import verify_interface
+from lemma.latex_chars import math_name_char, text_char
+from lemma.lex import ESCAPES
 from lemma.load import normalize
 from lemma.parse import parse
+from lemma.symbols import SYMBOL_LATEX
 
 # Binding power of each printed form. Higher binds tighter.
 PREC_IFF = 1
@@ -48,13 +53,6 @@ PREC_MUL = 7
 PREC_UNARY = 8
 PREC_POSTFIX = 9
 PREC_PRIMARY = 10
-
-# User symbols that KaTeX does not accept as raw Unicode.
-SYMBOL_LATEX = {
-    "⊕": r"\oplus",
-    "⋆": r"\star",
-    "◇": r"\diamond",
-}
 
 LATEX_SPECIAL = {
     "\\": r"\textbackslash{}",
@@ -88,7 +86,7 @@ BINARY_LATEX = {
 }
 
 
-def emit_latex(path: str) -> int:
+def emit_latex(path: str, as_json: bool = False) -> int:
     display = normalize(Path(path))
     if Path(path).suffix != ".lmi":
         diagnostic = Diagnostic(display, 1, 1, "expected a .lmi interface file")
@@ -106,66 +104,87 @@ def emit_latex(path: str) -> int:
         print(format_diagnostic(err.diagnostic, {display: text}), file=sys.stderr)
         return 1
     diagnostics = verify_interface(module)
+    diagnostics.extend(check_latex(module, text))
     if diagnostics:
         sources = {display: text}
         for diagnostic in diagnostics:
             print(format_diagnostic(diagnostic, sources), file=sys.stderr)
         return 1
+    if as_json:
+        sys.stdout.write(json.dumps(formula_list(module), ensure_ascii=False))
+        sys.stdout.write("\n")
+        return 0
     sys.stdout.write(print_module(module))
     return 0
 
 
-def print_module(module: Module) -> str:
+def formula_list(module: Module) -> list[str]:
     arity = {func.name: len(func.params) for func in module.funcs}
-    blocks = [_module_block(module)]
+    formulas = [_module_formula(module)]
     for decl in module.structs:
-        blocks.append(_struct_block(decl))
+        formulas.append(_struct_formula(decl))
     for decl in module.enums:
-        blocks.append(_enum_block(decl))
+        formulas.append(_enum_formula(decl))
     for func in module.funcs:
-        blocks.append(_func_block(func))
+        formulas.append(_func_formula(func))
     for decl in module.notations:
-        blocks.append(_notation_block(decl, arity.get(decl.target, 0)))
+        formulas.append(_notation_formula(decl, arity.get(decl.target, 0)))
     for spec in module.specs:
-        blocks.append(_spec_block(spec))
+        formulas.append(_spec_body(spec))
+    return formulas
+
+
+def print_module(module: Module) -> str:
+    blocks = [
+        _environment("definition", "module", _module_formula(module)),
+    ]
+    for decl in module.structs:
+        blocks.append(_environment("definition", decl.name, _struct_formula(decl)))
+    for decl in module.enums:
+        blocks.append(_environment("definition", decl.name, _enum_formula(decl)))
+    for func in module.funcs:
+        blocks.append(_environment("definition", func.name, _func_formula(func)))
+    arity = {func.name: len(func.params) for func in module.funcs}
+    for decl in module.notations:
+        blocks.append(
+            _environment(
+                "definition",
+                f"notation:{decl.symbol}",
+                _notation_formula(decl, arity.get(decl.target, 0)),
+            )
+        )
+    for spec in module.specs:
+        env = "axiom" if spec.kind == "axiom" else "lemma"
+        blocks.append(_environment(env, spec.name, _spec_body(spec)))
     return "\n".join(blocks) + "\n"
 
 
-def _module_block(module: Module) -> str:
+def _module_formula(module: Module) -> str:
     name = _escape_math(module.name)
-    return _environment("definition", "module", rf"\mathrm{{module}}\;\mathtt{{{name}}}")
+    return rf"\mathrm{{module}}\;\mathtt{{{name}}}"
 
 
-def _struct_block(decl: StructDecl) -> str:
+def _struct_formula(decl: StructDecl) -> str:
     fields = r",\;".join(
         rf"{_latex_ident(field.name)}: {_type_latex(field.type)}" for field in decl.fields
     )
-    body = rf"\mathrm{{struct}}\;{_latex_ident(decl.name)}\;({fields})"
-    return _environment("definition", decl.name, body)
+    return rf"\mathrm{{struct}}\;{_latex_ident(decl.name)}\;({fields})"
 
 
-def _enum_block(decl: EnumDecl) -> str:
+def _enum_formula(decl: EnumDecl) -> str:
     variants = r",\;".join(_latex_ident(variant.name) for variant in decl.variants)
-    body = rf"\mathrm{{enum}}\;{_latex_ident(decl.name)}\;({variants})"
-    return _environment("definition", decl.name, body)
+    return rf"\mathrm{{enum}}\;{_latex_ident(decl.name)}\;({variants})"
 
 
-def _func_block(func: Func) -> str:
+def _func_formula(func: Func) -> str:
     params = r" \times ".join(_type_latex(param.type) for param in func.params)
     if not params:
         params = r"()"
-    body = rf"{_latex_ident(func.name)} : {params} \to {_type_latex(func.ret)}"
-    return _environment("definition", func.name, body)
+    return rf"{_latex_ident(func.name)} : {params} \to {_type_latex(func.ret)}"
 
 
-def _notation_block(decl: NotationDecl, arity: int) -> str:
-    body = rf"{_symbol_latex(decl.symbol, arity)} \mapsto {_latex_ident(decl.target)}"
-    return _environment("definition", f"notation:{decl.symbol}", body)
-
-
-def _spec_block(spec: SpecDecl) -> str:
-    env = "axiom" if spec.kind == "axiom" else "lemma"
-    return _environment(env, spec.name, _spec_body(spec))
+def _notation_formula(decl: NotationDecl, arity: int) -> str:
+    return rf"{_symbol_latex(decl.symbol, arity)} \mapsto {_latex_ident(decl.target)}"
 
 
 def _spec_body(spec: SpecDecl) -> str:
@@ -216,7 +235,7 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
         name = "true" if expr.value else "false"
         return (rf"\mathrm{{{name}}}", PREC_PRIMARY)
     if isinstance(expr, StringLit):
-        return (rf"\text{{{_escape_text(expr.value)}}}", PREC_PRIMARY)
+        return (rf"\text{{{_escape_chars(expr.value)}}}", PREC_PRIMARY)
     if isinstance(expr, Name):
         return (_latex_ident(expr.name), PREC_PRIMARY)
     if isinstance(expr, Unary):
@@ -286,7 +305,7 @@ def _label_latex(label: str) -> str:
 
 
 def _symbol_latex(symbol: str, arity: int) -> str:
-    body = "".join(_symbol_char(char) for char in symbol)
+    body = SYMBOL_LATEX[symbol]
     if arity == 2:
         return rf"\mathbin{{{body}}}"
     if arity == 1:
@@ -296,35 +315,157 @@ def _symbol_latex(symbol: str, arity: int) -> str:
     raise AssertionError(arity)
 
 
-def _symbol_char(char: str) -> str:
-    mapped = SYMBOL_LATEX.get(char)
-    if mapped is not None:
-        return mapped
-    return rf"\mathrm{{u{ord(char):x}}}"
-
-
 def _escape_math(value: str) -> str:
-    return "".join(_math_char(char) for char in value)
+    return "".join(LATEX_SPECIAL.get(char, char) for char in value)
 
 
-def _math_char(char: str) -> str:
-    escaped = LATEX_SPECIAL.get(char)
-    if escaped is not None:
-        return escaped
-    if char.isascii():
-        return char
-    return rf"\mathrm{{u{ord(char):x}}}"
+def _escape_chars(value: str) -> str:
+    return "".join(LATEX_SPECIAL.get(char, char) for char in value)
 
 
-def _escape_text(value: str) -> str:
-    return "".join(_text_char(char) for char in value)
+def check_latex(module: Module, source: str) -> list[Diagnostic]:
+    diagnostics: list[Diagnostic] = []
+    _check_name(module.name, module.name_span, diagnostics)
+    for decl in module.structs:
+        _check_name(decl.name, decl.name_span, diagnostics)
+        for field in decl.fields:
+            _check_name(field.name, field.span, diagnostics)
+            _check_type(field.type, diagnostics)
+    for decl in module.enums:
+        _check_name(decl.name, decl.name_span, diagnostics)
+        for variant in decl.variants:
+            _check_name(variant.name, variant.span, diagnostics)
+    for func in module.funcs:
+        _check_name(func.name, func.name_span, diagnostics)
+        for param in func.params:
+            _check_name(param.name, param.span, diagnostics)
+            _check_type(param.type, diagnostics)
+        _check_type(func.ret, diagnostics)
+    for decl in module.notations:
+        _check_name(decl.target, decl.target_span, diagnostics)
+    for spec in module.specs:
+        _check_name(spec.name, spec.name_span, diagnostics)
+        for param in spec.params:
+            _check_name(param.name, param.span, diagnostics)
+            _check_type(param.type, diagnostics)
+        _check_expr(spec.body, source, diagnostics)
+    return diagnostics
 
 
-def _text_char(char: str) -> str:
-    escaped = LATEX_SPECIAL.get(char)
-    if escaped is not None:
-        return escaped
-    code = ord(char)
-    if 0x20 <= code <= 0x7E:
-        return char
-    return rf"\texttt{{u{code:x}}}"
+def _check_type(type_ref: TypeRef, diagnostics: list[Diagnostic]) -> None:
+    if type_ref.module:
+        column = type_ref.span.column - len(type_ref.module) - 1
+        module_span = Span(type_ref.span.path, type_ref.span.line, column)
+        _check_name(type_ref.module, module_span, diagnostics)
+    _check_name(type_ref.name, type_ref.span, diagnostics)
+
+
+def _check_name(name: str, span: Span, diagnostics: list[Diagnostic]) -> None:
+    for index, char in enumerate(name):
+        if math_name_char(char):
+            continue
+        diagnostics.append(
+            Diagnostic(
+                span.path,
+                span.line,
+                span.column + index,
+                f"cannot render U+{ord(char):04X}",
+            )
+        )
+        return
+
+
+def _check_expr(expr: Expr, source: str, diagnostics: list[Diagnostic]) -> None:
+    if isinstance(expr, (IntLit, BoolLit)):
+        return
+    if isinstance(expr, StringLit):
+        _check_string(expr, source, diagnostics)
+        return
+    if isinstance(expr, Name):
+        _check_name(expr.name, expr.span, diagnostics)
+        return
+    if isinstance(expr, Unary):
+        _check_expr(expr.expr, source, diagnostics)
+        return
+    if isinstance(expr, Binary):
+        _check_expr(expr.left, source, diagnostics)
+        _check_expr(expr.right, source, diagnostics)
+        return
+    if isinstance(expr, Call):
+        callee = expr.callee
+        if isinstance(callee, Name):
+            _check_name(callee.name, callee.span, diagnostics)
+        elif isinstance(callee, Select):
+            _check_name(callee.module, expr.span, diagnostics)
+            _check_name(callee.name, callee.span, diagnostics)
+        else:
+            raise AssertionError(type(callee))
+        for arg in expr.args:
+            _check_expr(arg, source, diagnostics)
+        return
+    if isinstance(expr, FieldAccess):
+        _check_expr(expr.target, source, diagnostics)
+        _check_name(expr.field, expr.span, diagnostics)
+        return
+    if isinstance(expr, StructLit):
+        if expr.module:
+            _check_name(expr.module, expr.span, diagnostics)
+        _check_name(expr.name, expr.span, diagnostics)
+        for field, value, span in expr.fields:
+            _check_name(field, span, diagnostics)
+            _check_expr(value, source, diagnostics)
+        return
+    if isinstance(expr, SliceLit):
+        for elem in expr.elements:
+            _check_expr(elem, source, diagnostics)
+        return
+    if isinstance(expr, Index):
+        _check_expr(expr.target, source, diagnostics)
+        _check_expr(expr.index, source, diagnostics)
+        return
+    if isinstance(expr, NotationAtom):
+        return
+    if isinstance(expr, NotationPrefix):
+        _check_expr(expr.expr, source, diagnostics)
+        return
+    if isinstance(expr, NotationInfix):
+        _check_expr(expr.left, source, diagnostics)
+        _check_expr(expr.right, source, diagnostics)
+        return
+    raise AssertionError(type(expr))
+
+
+def _check_string(expr: StringLit, source: str, diagnostics: list[Diagnostic]) -> None:
+    columns = _string_columns(source, expr)
+    for index, char in enumerate(expr.value):
+        if char in LATEX_SPECIAL or text_char(char):
+            continue
+        column = columns[index] if index < len(columns) else expr.span.column
+        diagnostics.append(
+            Diagnostic(
+                expr.span.path,
+                expr.span.line,
+                column,
+                f"cannot render U+{ord(char):04X}",
+            )
+        )
+        return
+
+
+def _string_columns(source: str, expr: StringLit) -> list[int]:
+    lines = source.splitlines()
+    if expr.span.line < 1 or expr.span.line > len(lines):
+        return []
+    line = lines[expr.span.line - 1]
+    index = expr.span.column
+    columns: list[int] = []
+    while index < len(line):
+        char = line[index]
+        if char == '"':
+            break
+        columns.append(index + 1)
+        if char == "\\" and index + 1 < len(line) and line[index + 1] in ESCAPES:
+            index += 2
+            continue
+        index += 1
+    return columns

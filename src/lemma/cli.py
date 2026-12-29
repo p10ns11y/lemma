@@ -20,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
     tokens.add_argument("file", help="source or interface file")
     latex = sub.add_parser("latex", help="print an interface file as LaTeX")
     latex.add_argument("file", help="interface file (.lmi)")
+    latex.add_argument(
+        "--json",
+        action="store_true",
+        help="print the formulas as a JSON list",
+    )
     fmt = sub.add_parser("fmt", help="rewrite a file to canonical Unicode")
     fmt.add_argument("file", help="source or interface file")
     args = parser.parse_args(argv)
@@ -28,7 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "tokens":
         return dump_tokens(args.file)
     if args.command == "latex":
-        return emit_latex(args.file)
+        return emit_latex(args.file, as_json=args.json)
     if args.command == "fmt":
         return emit_fmt(args.file)
     return 1

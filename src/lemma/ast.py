@@ -57,6 +57,7 @@ class StructDecl:
     name: str
     fields: list[Field]
     span: Span
+    name_span: Span
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,7 @@ class EnumDecl:
     name: str
     variants: list[EnumVariant]
     span: Span
+    name_span: Span
 
 
 @dataclass
@@ -79,6 +81,7 @@ class SpecDecl:
     params: list[Param]
     body: Expr
     span: Span
+    name_span: Span
     quantifier: str = ""  # "", "forall", or "exists"
 
 
@@ -278,6 +281,7 @@ class Func:
     ret: TypeRef
     body: list[Stmt] | None
     span: Span
+    name_span: Span
 
 
 @dataclass

@@ -18,7 +18,7 @@ jobs:
           cc --version
       - name: Install KaTeX
         working-directory: tests
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Run tests
         run: python3 tests/test_lemma.py
 

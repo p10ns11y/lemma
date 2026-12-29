@@ -157,7 +157,7 @@ class Parser:
         if not fields:
             self._fail(self._peek(), f"struct {name.value} needs at least one field")
         self._expect("dedent")
-        return StructDecl(name.value, fields, self._span(struct_tok))
+        return StructDecl(name.value, fields, self._span(struct_tok), self._span(name))
 
     def _parse_enum(self) -> EnumDecl:
         enum_tok = self._expect("enum")
@@ -172,7 +172,7 @@ class Parser:
         if not variants:
             self._fail(self._peek(), f"enum {name.value} needs at least one variant")
         self._expect("dedent")
-        return EnumDecl(name.value, variants, self._span(enum_tok))
+        return EnumDecl(name.value, variants, self._span(enum_tok), self._span(name))
 
     def _parse_spec(self) -> SpecDecl:
         kind_tok = self._bump()
@@ -201,6 +201,7 @@ class Parser:
             params,
             body,
             self._span(kind_tok),
+            self._span(name),
             quantifier,
         )
 
@@ -230,7 +231,7 @@ class Parser:
             self._expect("dedent")
         elif not self.interface:
             self._fail(self._peek(), f"function {name.value} needs a body")
-        return Func(name.value, params, ret, body, self._span(fn_tok))
+        return Func(name.value, params, ret, body, self._span(fn_tok), self._span(name))
 
     def _parse_params(self) -> list[Param]:
         params: list[Param] = []

@@ -71,7 +71,7 @@ notation "⊕" => add
 notation "⋆" => succ
 ```
 
-The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The symbol must not contain a LaTeX special character: `$`, `^`, `_`, `{`, `}`, `\`, `%`, `&`, `#`, or `~`. A symbol may contain more than one character, so `"⊕⋆"` is one operator. The right side is a function name in the same interface.
+The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The symbol must be one entry in the LaTeX allowlist below. Any other symbol, including `↯`, `😀`, `$`, and the merged symbol `⊕⋆`, is a located `verify` error. The right side is a function name in the same interface.
 
 The target's parameter count chooses the form:
 
@@ -81,13 +81,36 @@ The target's parameter count chooses the form:
 
 An infix notation is left-associative and binds at the same level as `*`, `/`, and `%`. A prefix notation binds like unary `-`. An atom is the symbol alone, so `◇ ⊕ 1` is the infix `⊕` applied to the atom `◇` and `1`.
 
-`verify` checks each notation. The target must resolve to a function in that interface. The parameter count must be 0, 1, or 2. A use of the symbol must match that form. A LaTeX special character in the symbol is a located error. Each of those failures is a located error.
+`verify` checks each notation. The target must resolve to a function in that interface. The parameter count must be 0, 1, or 2. A use of the symbol must match that form. A symbol outside the LaTeX allowlist is a located error. Each of those failures is a located error.
+
+The LaTeX allowlist is the only notation table. Each symbol has one command, and each command reads back as that one symbol:
+
+| Symbol | Command |
+| --- | --- |
+| `⊕` | `\oplus` |
+| `⋆` | `\star` |
+| `◇` | `\diamond` |
+| `⊗` | `\otimes` |
+| `⊙` | `\odot` |
+| `⊖` | `\ominus` |
+| `⊘` | `\oslash` |
+| `∘` | `\circ` |
+| `•` | `\bullet` |
+| `⊎` | `\uplus` |
+| `⊓` | `\sqcap` |
+| `⊔` | `\sqcup` |
+| `△` | `\triangle` |
+| `†` | `\dagger` |
+| `‡` | `\ddagger` |
+| `⊛` | `\circledast` |
 
 The parser uses the declared arity to choose atom, prefix, or infix. `◇ ⊕ 1` is the infix `⊕` applied to the atom `◇` and `1`. `⋆ 1 ⊕ 1` is the infix `⊕` applied to the prefix `⋆ 1` and `1`.
 
 ## LaTeX output
 
 `./lemma latex <file.lmi>` parses the interface, runs `verify`, and prints the same tree as KaTeX-ready text. That text is the subset the later `.tex` importer will read. Unicode, ASCII, and escape spellings of one formula print the same text.
+
+`./lemma latex --json <file.lmi>` prints the same formulas as a JSON list of strings, one formula for each printed block, without the surrounding `$` delimiters.
 
 One rule per node:
 
@@ -102,7 +125,7 @@ One rule per node:
 - `Nat`: `\mathbb{N}`
 - `i32`, `bool`, `string`: `\mathtt{i32}`, `\mathtt{bool}`, `\mathtt{string}`
 - slice `[]T`: `[T]`
-- identifiers: `\mathit{sum\_manhattan}`, escaping `_`, `{`, `}`, `\`, `$`, `%`, `&`, `#`, `^`, and `~`. Other identifier characters use the hex spelling below
+- identifiers: `\mathit{sum\_manhattan}`, escaping `_`, `{`, `}`, `\`, `$`, `%`, `&`, `#`, `^`, and `~`
 - calls: `\mathit{name}(args)`
 - `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`: `\land`, `\lor`, `\neg`, `\Rightarrow`, `\iff`, `\le`, `\ge`, `\ne`
 - `==`: `=`
@@ -111,12 +134,13 @@ One rule per node:
 - notation infix: `\mathbin{\oplus}` for `⊕`
 - notation prefix: `\mathop{\star}` for `⋆`
 - notation atom: `\mathord{\diamond}` for `◇`
-- other notation characters: `\mathrm{u}` followed by the code point in lowercase hex, with no leading zeros. `↯` is U+21AF, so it prints as `\mathbin{\mathrm{u21af}}`. A combined symbol prints each character in order, so `⊕⋆` prints as `\mathbin{\oplus\star}`
-- identifiers and module names: ASCII letters and digits stay as written, `_` prints as `\_`, and every other character prints as `\mathrm{u}` plus that same hex. `漢字` prints as `\mathit{\mathrm{u6f22}\mathrm{u5b57}}`
+- other allowlisted symbols: the same arity tag around that symbol's command, so `⊗` prints as `\mathbin{\otimes}`
 - `\label{...}`: the node name, with `$`, `^`, `~`, and the other LaTeX special characters escaped; `_` stays as written
-- string literals: `\text{...}` with the same special-character escapes as identifiers, including `\^{}` and `\textasciitilde{}`. A character outside printable ASCII prints as `\texttt{u}` plus the lowercase hex code point. `😀` prints as `\text{\texttt{u1f600}}`
+- string literals: `\text{...}` with the same special-character escapes as identifiers, including `\^{}` and `\textasciitilde{}`
 
-KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer writes `\star` and `\diamond` inside the arity tag. `⊕` is accepted as Unicode, and the printer still writes `\oplus` so each of those three symbols has one command spelling. The hex forms are the one spelling for every other notation character, identifier character, and string character that strict KaTeX 0.19.4 cannot render as written. Each spelling reverses to the source character.
+KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer writes `\star` and `\diamond` inside the arity tag. `⊕` is accepted as Unicode, and the printer still writes `\oplus` so each allowlisted symbol has one command spelling.
+
+A program may use a non-ASCII name such as `漢字`. `lemma latex` prints a name only when every character renders in KaTeX 0.19.4 strict mode inside both `\mathit` and `\mathtt`. `α` and `ℕ` are in that set. `漢字` and `é` are not. A name KaTeX cannot render is a located error that names the character as `U+XXXX`, with the line and column of that character. A string prints through `\text{...}` only when every character renders there after the special-character escapes. `漢字` and `é` can appear in a string. `α`, `😀`, and a combining mark cannot. Those characters are the same kind of located error.
 
 `./lemma latex examples/math.lmi` prints:
 
@@ -188,12 +212,13 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 ./calc
 
 ./lemma latex examples/math.lmi
+./lemma latex --json examples/math.lmi
 ./lemma fmt path/to/file.lmi
 ```
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
 
-Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer splits math on `$` delimiters that are not escaped. Install KaTeX with `npm ci` in `tests/`.
+Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex --json` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer reads the JSON list and renders each formula separately. Install KaTeX with `npm ci --ignore-scripts` in `tests/`.
 
 ## Token dump
 

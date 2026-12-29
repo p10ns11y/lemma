@@ -1,0 +1,6 @@
+module han_name
+
+fn main() -> i32
+    let 漢字: i32 = 3
+    print(漢字)
+    return 0
