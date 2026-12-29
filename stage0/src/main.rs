@@ -58,7 +58,11 @@ fn dump_tokens(path: &str) -> i32 {
 }
 
 fn normalize(path: &str) -> String {
-    let replaced = path.replace('\\', "/");
+    let replaced = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
     let absolute = replaced.starts_with('/');
     let preserve_double_root = replaced.starts_with("//") && !replaced.starts_with("///");
     let mut parts: Vec<&str> = Vec::new();

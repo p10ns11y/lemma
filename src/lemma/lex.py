@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from lemma.ast import Diagnostic, LocatedError
-from lemma.escape import INPUT_ESCAPES, match_input_escape, unknown_escape_spelling
+from lemma.escape import INPUT_ESCAPES, format_escape_spelling
 from lemma.printable import is_printable_char
 
 KEYWORDS = {
@@ -24,8 +24,6 @@ KEYWORDS = {
     "axiom",
     "invariant",
     "forall",
-    "exists",
-    "Nat",
 }
 
 THREE_CHAR = {"<=>"}
@@ -43,8 +41,6 @@ UNICODE_OPS = {
     "⇔": "<=>",
     "≔": ":=",
     "∀": "forall",
-    "∃": "exists",
-    "ℕ": "Nat",
 }
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
 ASCII_DIGITS = set("0123456789")
@@ -175,9 +171,9 @@ def _tokenize_line(
             tokens.append(Tok(UNICODE_OPS[char], char, line_no, column))
             index += 1
             continue
-        if char.isalpha() or char == "_":
+        if is_ident_start(char):
             end = index + 1
-            while end < length and (code[end].isalnum() or code[end] == "_"):
+            while end < length and is_ident_continue(code[end]):
                 end += 1
             text = code[index:end]
             kind = text if text in KEYWORDS else "ident"
@@ -208,6 +204,23 @@ def _tokenize_line(
         )
 
 
+def is_ident_start(char: str) -> bool:
+    return char == "_" or char == "∃" or char.isalpha()
+
+
+def is_ident_continue(char: str) -> bool:
+    return char == "_" or char == "∃" or char.isalnum()
+
+
+def _escape_name(text: str) -> str:
+    if not text or not is_ident_start(text[0]):
+        return ""
+    end = 1
+    while end < len(text) and is_ident_continue(text[end]):
+        end += 1
+    return text[:end]
+
+
 def _scan_input_escape(
     code: str,
     index: int,
@@ -217,19 +230,20 @@ def _scan_input_escape(
     tokens: list[Tok],
 ) -> int:
     rest = code[index + 1 :]
-    name = match_input_escape(rest)
-    if name is None:
-        spelling = unknown_escape_spelling(rest)
+    name = _escape_name(rest)
+    kind = INPUT_ESCAPES.get(name) if name else None
+    if kind is None:
+        spelling = name if name else rest[:1]
         raise LocatedError(
             Diagnostic(
                 path,
                 line_no,
                 column,
-                f"unknown escape '\\{spelling}'",
+                f"unknown escape '\\{format_escape_spelling(spelling)}'",
             )
         )
     lexeme = "\\" + name
-    tokens.append(Tok(INPUT_ESCAPES[name], lexeme, line_no, column))
+    tokens.append(Tok(kind, lexeme, line_no, column))
     return index + 1 + len(name)
 
 

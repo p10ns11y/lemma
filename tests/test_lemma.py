@@ -55,7 +55,6 @@ def _content_tokens(source: str) -> list[tuple[str, str]]:
 def test_lexer_escapes() -> None:
     pairs = [
         ("\\forall", "∀", "forall", "forall"),
-        ("\\exists", "∃", "exists", "exists"),
         ("\\land", "∧", "&&", "&&"),
         ("\\lor", "∨", "||", "||"),
         ("\\neg", "¬", "!", "!"),
@@ -67,8 +66,6 @@ def test_lexer_escapes() -> None:
         ("\\ne", "≠", "!=", "!="),
         ("\\to", "→", "->", "->"),
         ("\\coloneqq", "≔", ":=", ":="),
-        ("\\Nat", "ℕ", "Nat", "Nat"),
-        ("\\mathbb{N}", "ℕ", "Nat", "Nat"),
     ]
     for escape, unicode, ascii_src, kind in pairs:
         escape_tokens = _content_tokens(escape)
@@ -78,6 +75,8 @@ def test_lexer_escapes() -> None:
         expect(unicode_tokens == [(kind, unicode)], str(unicode_tokens))
         expect(ascii_tokens == [(kind, ascii_src)], str(ascii_tokens))
     expect(set(INPUT_ESCAPES) == {escape[1:] for escape, _, _, _ in pairs}, str(INPUT_ESCAPES))
+    for name in ("exists", "Nat", "∃", "ℕ"):
+        expect(_content_tokens(name) == [("ident", name)], name)
     try:
         lex("\\nope", "bad.lm")
     except LocatedError as err:
@@ -89,6 +88,34 @@ def test_lexer_escapes() -> None:
         )
     else:
         raise Fail("unknown escape lexed")
+    for source, spelling in (
+        ("\\forall2", "\\forall2"),
+        ("\\forall_x", "\\forall_x"),
+        ("\\forallé", "\\forallé"),
+        ("\\exists", "\\exists"),
+        ("\\Nat", "\\Nat"),
+        ("\\mathbb{N}", "\\mathbb"),
+    ):
+        try:
+            lex(source, "bad.lm")
+        except LocatedError as err:
+            expect(err.diagnostic.line == 1, str(err.diagnostic.line))
+            expect(err.diagnostic.column == 1, str(err.diagnostic.column))
+            expect(
+                err.diagnostic.message == f"unknown escape '{spelling}'",
+                err.diagnostic.message,
+            )
+        else:
+            raise Fail(f"{source} lexed")
+    try:
+        lex("\\\u200b", "bad.lm")
+    except LocatedError as err:
+        expect(
+            err.diagnostic.message == "unknown escape '\\U+200B'",
+            err.diagnostic.message,
+        )
+    else:
+        raise Fail("invisible escape lexed")
 
 
 def test_verify_seam() -> None:

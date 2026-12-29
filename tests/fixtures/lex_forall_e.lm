@@ -1,0 +1,4 @@
+module lex_forall_e
+
+fn main() -> i32
+    return \forallé

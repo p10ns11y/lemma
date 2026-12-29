@@ -17,8 +17,6 @@ pub enum TokenKind {
     Axiom,
     Invariant,
     Forall,
-    Exists,
-    Nat,
     Ident,
     Int,
     String,
@@ -74,8 +72,6 @@ impl TokenKind {
             TokenKind::Axiom => "axiom",
             TokenKind::Invariant => "invariant",
             TokenKind::Forall => "forall",
-            TokenKind::Exists => "exists",
-            TokenKind::Nat => "Nat",
             TokenKind::Ident => "ident",
             TokenKind::Int => "int",
             TokenKind::String => "string",
@@ -131,8 +127,6 @@ impl TokenKind {
             "axiom" => Some(TokenKind::Axiom),
             "invariant" => Some(TokenKind::Invariant),
             "forall" => Some(TokenKind::Forall),
-            "exists" => Some(TokenKind::Exists),
-            "Nat" => Some(TokenKind::Nat),
             _ => None,
         }
     }

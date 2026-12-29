@@ -55,7 +55,7 @@ for path in examples/*.lm examples/*.lmi tests/fixtures/*; do
 done
 
 # Missing files whose spelling needs path normalisation.
-for path in a//b/missing.lm missing/ a/./missing.lm; do
+for path in a//b/missing.lm missing/ a/./missing.lm 'a\b\missing.lm'; do
     compare_one "$path"
 done
 
