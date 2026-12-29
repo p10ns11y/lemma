@@ -229,6 +229,8 @@ A package can also be annotated with the `Always_Terminates` aspect. It does not
 
 ## 5.2.11. Subprogram Variant
 
+Specific to SPARK
+
 To ensure termination of recursive subprograms, it is possible to annotate them using the aspect `Subprogram_Variant`. This aspect provides a value which should progress in some sense between the beginning of the subprogram and each recursive call. The value is associated to a direction, which can be either `Increases` or `Decreases` for numeric variants, or `Structural` for structural variants.
 
 Numeric variants can take a discrete value or, in the case of the direction `Decreases`, a big natural (see `Ada.Numerics.Big_Integers`). On every recursive call, a check is generated to ensure that the value progresses (decreases or increases) with respect to its value at the beginning of the subprogram. Since a discrete value is necessarily bounded by its Ada type, and a big natural is always greater than 0, it is enough to ensure that there will be no infinite chain of recursive calls.

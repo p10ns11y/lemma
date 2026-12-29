@@ -4,7 +4,7 @@ Excerpted from the Dafny reference manual sources in the `dafny-lang/dafny` repo
 
 - Decreases clause: https://github.com/dafny-lang/dafny/blob/master/docs/DafnyRef/Specifications.md
 - Loop termination: https://github.com/dafny-lang/dafny/blob/master/docs/DafnyRef/Statements.md
-- License: MIT, https://github.com/dafny-lang/dafny/blob/master/LICENSE.txt
+- License: MIT, https://github.com/dafny-lang/dafny/blob/master/docs/LICENSE
 
 These two sections are the termination and decreases material that informs Lemma issue 13.
 
