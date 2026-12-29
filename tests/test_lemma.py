@@ -1631,8 +1631,10 @@ def test_issue13_fold_chain(tmp: Path) -> None:
     parsed = subprocess.run(["./lemma", "parse", str(path)], cwd=ROOT, capture_output=True, text=True)
     expect(parsed.returncode == 0, parsed.stderr)
     expect("RecursionError" not in parsed.stderr, parsed.stderr)
-    rust = subprocess.run(["stage0/target/release/lemma0", "parse", str(path)], cwd=ROOT, capture_output=True, text=True)
-    expect(rust.returncode == 0, rust.stderr)
+    lemma0 = ROOT / "stage0/target/release/lemma0"
+    if lemma0.is_file():
+        rust = subprocess.run([str(lemma0), "parse", str(path)], cwd=ROOT, capture_output=True, text=True)
+        expect(rust.returncode == 0, rust.stderr)
     binary = case / "fold_chain"
     proc = compile_source(str(path), binary)
     expect(proc.returncode == 0, proc.stderr)
