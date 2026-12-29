@@ -517,6 +517,13 @@ def test_katex_examples() -> None:
         text=True,
     )
     expect(dollar.returncode == 0, dollar.stderr or dollar.stdout)
+    table = subprocess.run(
+        [node, str(ROOT / "tests/check_latex_chars.mjs")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(table.returncode == 0, table.stderr or table.stdout)
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for path in paths:
         proc = subprocess.run(

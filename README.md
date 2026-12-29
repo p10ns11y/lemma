@@ -142,6 +142,13 @@ KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer 
 
 A program may use a non-ASCII name such as `漢字`. `lemma latex` prints a name only when every character renders in KaTeX 0.19.4 strict mode inside both `\mathit` and `\mathtt`. `α` and `ℕ` are in that set. `漢字` and `é` are not. A name KaTeX cannot render is a located error that names the character as `U+XXXX`, with the line and column of that character. A string prints through `\text{...}` only when every character renders there after the special-character escapes. `漢字` and `é` can appear in a string. `α`, `😀`, and a combining mark cannot. Those characters are the same kind of located error.
 
+`lemma latex` reads the checked-in table in `src/lemma/latex_chars.py` and does not call Node. Regenerate that table from the pinned KaTeX with:
+
+```
+npm ci --ignore-scripts --prefix tests
+node tests/gen_latex_chars.mjs
+```
+
 `./lemma latex examples/math.lmi` prints:
 
 ```
@@ -218,7 +225,7 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
 
-Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex --json` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer reads the JSON list and renders each formula separately. Install KaTeX with `npm ci --ignore-scripts` in `tests/`.
+Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex --json` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer reads the JSON list and renders each formula separately. Install KaTeX with `npm ci --ignore-scripts` in `tests/`. CI regenerates `src/lemma/latex_chars.py` with `node tests/gen_latex_chars.mjs` and fails if the file changes, then renders every table entry with the same strict KaTeX settings.
 
 ## Token dump
 
