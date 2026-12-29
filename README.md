@@ -241,19 +241,88 @@ A lexer error writes one line to stderr and exits with status 1:
 
 `tests/diff_tokens.sh` checks that the two commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, and for missing files addressed as `a//b/missing.lm`, `missing/`, `a/./missing.lm`, and `a\b\missing.lm`.
 
+## Tree dump
+
+`./lemma parse <file>` and `stage0/target/release/lemma0 parse <file>` write a stable tree dump to stdout. A `.lmi` file is parsed as an interface. Any other suffix is parsed as a source file. The two commands write byte-identical stdout and stderr.
+
+The dump is indented with two spaces per level. The first line is `module <name>`. After that the dump lists, in this order:
+
+- `use <name>` for each import
+- `struct <name>` with `field <name> <type>` children
+- `enum <name>` with `variant <name>` children
+- `fn <name>` with `param <name> <type>` children, then `ret <type>`, then `body` and the statements when the function has a body
+- `notation <symbol> <target>`
+- `axiom <name>` or `invariant <name>`, then `quantifier forall` or `quantifier exists` when the spec has one, then `param` children, then `body` and the formula
+
+A type is written as `i32`, `[]T`, `Mod.T`, `[]Mod.T`, or `Nat`.
+
+Statements:
+
+- `let <name>` with optional `type <type>` and `init` plus the initialiser
+- `assign <name>` with the expression
+- `return` with the expression
+- `if` with `cond`, `then`, and optional `else`
+- `while` with `cond` and `body`
+- `expr` with the expression
+
+Expressions:
+
+- `int <n>`, with leading zeros removed
+- `bool true` or `bool false`
+- `string "..."` using the token-dump escapes, and `\"` for a quote
+- `name <ident>`
+- `unary <op>` with the operand, where `<op>` is `!` or `-`
+- `binary <op>` with `left` and `right`, where `<op>` is the canonical ASCII operator
+- `call <name>` or `call <module>.<name>` with `arg` children
+- `field <name>` with the target as a child
+- `structlit <name>` or `structlit <module>.<name>` with `field <name>` children
+- `slicelit` with `elem` children
+- `index` with `target` and `index` children
+- `notation-atom <symbol>`
+- `notation-prefix <symbol>` with the operand
+- `notation-infix <symbol>` with `left` and `right`
+
+The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix.
+
+A lexer, parse, or notation error writes one line to stderr and exits with status 1:
+
+```
+<path>:<line>:<column>: error: <message>
+```
+
+For an interface file, after a successful parse, notation declarations are checked. An unsupported symbol reports `notation symbol <symbol> is not in the LaTeX allowlist` at the `notation` keyword. A target whose parameter count is not 0, 1, or 2 reports `notation <symbol> needs a target with 0, 1, or 2 parameters, found <n>` at the target name. Those messages, lines, and columns match `verify`.
+
+`./lemma parse examples/hello.lm` prints:
+
+```
+module hello
+  fn main
+    ret i32
+    body
+      expr
+        call print
+          arg
+            string "hello"
+      return
+        int 0
+```
+
+`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, and parse-error fixtures, and for the same missing-file paths as the token differential.
+
 ## Stage-0 status
 
-The Rust Stage-0 seed in `stage0/` is a lexer only. `lemma0 tokens` matches the Python prototype. The parser is next.
+The Rust Stage-0 seed in `stage0/` has lexer and parser parity with the Python prototype. `lemma0 tokens` matches `lemma tokens`. `lemma0 parse` matches `lemma parse`. Checking and C emission are next.
 
 ```
 cd stage0
 cargo build --release
 ./target/release/lemma0 tokens ../examples/hello.lm
+./target/release/lemma0 parse ../examples/hello.lm
 ```
 
 ## Implementation
 
-The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer; see Stage-0 status above.
+The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer and parser; see Stage-0 status above.
 
 Parsing, checking, and lowering are separate. `src/lemma/check.py` defines `verify`. `verify` takes the parsed program and returns a list of errors. It typechecks the program, checks that each name is initialised before use, and checks that every `.lm` definition matches its `.lmi` signature. If `verify` returns any error, the build stops before it emits C and before it writes a binary. Each error names the file and the line. A later proof pass can sit beside `verify` and follow the same rule.
 

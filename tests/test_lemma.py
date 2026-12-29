@@ -260,6 +260,40 @@ def test_notation_adjacent_symbols() -> None:
     expect(left.right.__class__.__name__ == "NotationAtom", type(left.right).__name__)
 
 
+def test_parse_dump_hello() -> None:
+    proc = subprocess.run(
+        ["./lemma", "parse", "examples/hello.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(proc.stdout.startswith("module hello\n"), proc.stdout)
+    expect('string "hello"' in proc.stdout, proc.stdout)
+
+
+def test_parse_notation_diagnostics() -> None:
+    cases = [
+        (
+            "tests/fixtures/notation_unknown.lmi",
+            "5:1: error: notation symbol ↯ is not in the LaTeX allowlist",
+        ),
+        (
+            "tests/fixtures/notation_arity.lmi",
+            "5:17: error: notation ⊕ needs a target with 0, 1, or 2 parameters, found 3",
+        ),
+    ]
+    for path, text in cases:
+        proc = subprocess.run(
+            ["./lemma", "parse", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout)
+        expect(text in proc.stderr, proc.stderr)
+
+
 def test_notation_errors() -> None:
     cases = [
         (
@@ -756,6 +790,8 @@ def main() -> int:
             lambda: test_notation_atom_before_infix(tmp),
             lambda: test_notation_prefix_before_infix(),
             lambda: test_notation_adjacent_symbols(),
+            lambda: test_parse_dump_hello(),
+            lambda: test_parse_notation_diagnostics(),
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),
             lambda: test_katex_examples(),

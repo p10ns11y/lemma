@@ -7,6 +7,7 @@ import argparse
 from lemma.build import build_program
 from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
+from lemma.parse_dump import dump_parse
 from lemma.tokens import dump_tokens
 
 
@@ -18,6 +19,8 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("-o", "--output", required=True, help="output binary")
     tokens = sub.add_parser("tokens", help="dump tokens for a source file")
     tokens.add_argument("file", help="source or interface file")
+    parse_cmd = sub.add_parser("parse", help="dump the parse tree for a source file")
+    parse_cmd.add_argument("file", help="source or interface file")
     latex = sub.add_parser("latex", help="print an interface file as LaTeX")
     latex.add_argument("file", help="interface file (.lmi)")
     latex.add_argument(
@@ -32,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
         return build_program(args.file, args.output)
     if args.command == "tokens":
         return dump_tokens(args.file)
+    if args.command == "parse":
+        return dump_parse(args.file)
     if args.command == "latex":
         return emit_latex(args.file, as_json=args.json)
     if args.command == "fmt":

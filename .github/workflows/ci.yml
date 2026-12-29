@@ -44,3 +44,5 @@ jobs:
         run: cargo clippy -- -D warnings
       - name: Differential token dumps
         run: tests/diff_tokens.sh
+      - name: Differential tree dumps
+        run: tests/diff_parse.sh
