@@ -196,7 +196,8 @@ def _read_blocks(cursor: Cursor) -> list[tuple[str, str | None, str, Span, Span]
             blocks.append(_read_environment(cursor))
             continue
         if cursor.peek() == "$" or cursor.startswith("\\["):
-            cursor.fail("math outside an environment is not a declaration")
+            _read_math(cursor)
+            continue
         if cursor.peek() == "\\":
             span = cursor.span()
             name = _read_command_name(cursor)
@@ -277,12 +278,51 @@ def _read_math(cursor: Cursor) -> tuple[str, Span]:
             body = cursor.text[start : cursor.index]
             cursor.advance(2)
             return body, body_span
+        if cursor.startswith("\\text") and _command_ends(cursor, "text"):
+            _skip_text_group(cursor)
+            continue
         if cursor.peek() == "\\" and cursor.index + 1 < len(cursor.text):
             cursor.advance(2)
             continue
         cursor.advance()
     cursor.fail("unbalanced math delimiter", span)
     raise AssertionError("unreachable")
+
+
+def _command_ends(cursor: Cursor, name: str) -> bool:
+    end = cursor.index + 1 + len(name)
+    return end == len(cursor.text) or not cursor.text[end].isalpha()
+
+
+def _skip_text_group(cursor: Cursor) -> None:
+    cursor.advance(len("\\text"))
+    while cursor.peek() and cursor.peek() in " \t\r\n":
+        cursor.advance()
+    if cursor.peek() != "{":
+        return
+    cursor.advance()
+    while cursor.peek() and cursor.peek() != "}":
+        if cursor.peek() == "\\":
+            _skip_text_escape(cursor)
+            continue
+        cursor.advance()
+    if cursor.peek() == "}":
+        cursor.advance()
+
+
+def _skip_text_escape(cursor: Cursor) -> None:
+    cursor.advance()
+    if cursor.startswith("textbackslash{}"):
+        cursor.advance(len("textbackslash{}"))
+        return
+    if cursor.startswith("textasciitilde{}"):
+        cursor.advance(len("textasciitilde{}"))
+        return
+    if cursor.startswith("^{}"):
+        cursor.advance(3)
+        return
+    if cursor.peek():
+        cursor.advance()
 
 
 def _escaped(cursor: Cursor) -> bool:
@@ -297,6 +337,8 @@ def _escaped(cursor: Cursor) -> bool:
 def _read_label(cursor: Cursor) -> str:
     chars: list[str] = []
     while cursor.peek() and cursor.peek() != "}":
+        if cursor.peek() == "\n":
+            cursor.fail("unterminated \\label")
         if cursor.peek() == "\\":
             chars.append(_read_label_escape(cursor))
             continue
@@ -942,20 +984,36 @@ class FormulaParser:
 
     def read_type(self) -> TypeRef:
         self.skip()
-        if self.peek() == "[":
-            self.cursor.advance()
-            self.skip()
-            if self.peek() == "[":
-                self.fail("expected ']', found '['")
+        opens: list[Span] = []
+        entered = 0
+        try:
+            while self.peek() == "[":
+                span = self.span()
+                self.enter_nest(span)
+                entered += 1
+                opens.append(span)
+                self.cursor.advance()
+                self.skip()
             inner = self._read_base_type()
-            self.skip()
-            if self.peek() != "]":
-                self.fail("unbalanced delimiter")
-            self.cursor.advance()
+            for _span in opens:
+                self.skip()
+                if self.peek() != "]":
+                    self.fail("unbalanced delimiter")
+                self.cursor.advance()
+                self.leave_nest()
+                entered -= 1
+                self.skip()
+        finally:
+            while entered:
+                self.leave_nest()
+                entered -= 1
+        if len(opens) > 1:
+            self.fail("expected ']', found '['", opens[1])
+        if len(opens) == 1:
             return TypeRef(
                 inner.name, inner.span, is_slice=True, module=inner.module
             )
-        return self._read_base_type()
+        return inner
 
     def _read_base_type(self) -> TypeRef:
         self.skip()

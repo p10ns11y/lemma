@@ -931,6 +931,85 @@ def test_tex_roundtrip(tmp: Path) -> None:
         text=True,
     )
     expect(loaded.returncode == 0, loaded.stderr)
+    prose = parse_tex(
+        (ROOT / "tests/tex/prose_math.tex").read_text(encoding="utf-8"),
+        "tests/tex/prose_math.tex",
+    )
+    expect([spec.name for spec in prose.specs] == ["kept"], str(prose.specs))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/prose_math.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    spaced = parse_tex(
+        (ROOT / "tests/tex/spaced_call.tex").read_text(encoding="utf-8"),
+        "tests/tex/spaced_call.tex",
+    )
+    native_spaced = parse(
+        "module spaced_call\n\nfn f(n: i32) -> i32\n\n"
+        "axiom same: forall n: i32. f(n) == f(n)\n",
+        "spaced_call.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(spaced, native_spaced), str(span_free(spaced)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/spaced_call.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    display_backslash = parse_tex(
+        (ROOT / "tests/tex/display_text_backslash.tex").read_text(encoding="utf-8"),
+        "tests/tex/display_text_backslash.tex",
+    )
+    native_backslash = parse(
+        'module display_text_backslash\n\nfn tag(s: string) -> bool\n\n'
+        'axiom raw: tag("end \\\\] here")\n',
+        "display_text_backslash.lmi",
+        interface=True,
+    )
+    expect(
+        equal_span_free(display_backslash, native_backslash),
+        str(span_free(display_backslash)),
+    )
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/display_text_backslash.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    for relative in (
+        "tests/tex/comment_outside.tex",
+        "tests/tex/comment_math.tex",
+        "tests/tex/comment_decl.tex",
+        "tests/tex/percent_literal.tex",
+    ):
+        loaded = subprocess.run(
+            ["./lemma", "load", relative],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(loaded.returncode == 0, f"{relative}\n{loaded.stderr}")
+    commented_math = parse_tex(
+        (ROOT / "tests/tex/comment_math.tex").read_text(encoding="utf-8"),
+        "tests/tex/comment_math.tex",
+    )
+    native_one = parse(
+        "module comment_math\n\naxiom kept: 1 == 1\n",
+        "comment_math.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(commented_math, native_one), str(span_free(commented_math)))
+    hidden = parse_tex(
+        (ROOT / "tests/tex/comment_decl.tex").read_text(encoding="utf-8"),
+        "tests/tex/comment_decl.tex",
+    )
+    expect([spec.name for spec in hidden.specs] == ["kept"], str(hidden.specs))
 
 
 def test_tex_errors() -> None:
@@ -944,6 +1023,17 @@ def test_tex_errors() -> None:
         ("tests/tex/nested_slice.tex", "expected ']', found '['"),
         ("tests/tex/bad_label.tex", "invalid name a{b"),
         ("tests/tex/unicode_digit.tex", "unexpected character '²'"),
+        ("tests/tex/digit_super.tex", "unexpected character '²'"),
+        ("tests/tex/digit_arabic.tex", "unexpected character '١'"),
+        ("tests/tex/empty_label.tex", "invalid name"),
+        ("tests/tex/label_brace.tex", "invalid name a{b"),
+        ("tests/tex/label_dollar.tex", "invalid name a$b"),
+        ("tests/tex/label_percent.tex", "unterminated \\label"),
+        ("tests/tex/comment_text.tex", "unbalanced math delimiter"),
+        ("tests/tex/display_text_bracket.tex", "unsupported macro \\]"),
+        ("tests/tex/slice_depth_255.tex", "expected ']', found '['"),
+        ("tests/tex/slice_depth_256.tex", "expected ']', found '['"),
+        ("tests/tex/slice_depth_257.tex", "program is nested too deeply"),
     ]
     for path, text in cases:
         proc = subprocess.run(
@@ -1085,7 +1175,7 @@ def test_tex_chain_10k(tmp: Path) -> None:
     )
     elapsed = time.perf_counter() - started
     expect(timed.returncode == 0, timed.stderr)
-    expect(elapsed < 5, f"10k importer chain took {elapsed:.3f}s")
+    expect(elapsed < 1, f"10k importer chain took {elapsed:.3f}s")
 
 
 def test_tex_review_cases(tmp: Path) -> None:
@@ -1152,7 +1242,7 @@ def test_tex_review_cases(tmp: Path) -> None:
     )
     expect(nested.returncode == 1, nested.stdout)
     expect("RecursionError" not in nested.stderr, nested.stderr)
-    expect("expected ']', found '['" in nested.stderr, nested.stderr)
+    expect("program is nested too deeply" in nested.stderr, nested.stderr)
     expect(re.search(r":\d+:\d+: error:", nested.stderr) is not None, nested.stderr)
 
 
