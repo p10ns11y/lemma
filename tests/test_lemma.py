@@ -22,6 +22,7 @@ from lemma.symbols import SYMBOL_LATEX
 from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
+from lemma.teximport import parse_tex
 from lemma.tree import module_key
 
 
@@ -558,6 +559,90 @@ def _render_text(node: str, script: Path, text: str) -> None:
     expect(rendered.returncode == 0, rendered.stderr or rendered.stdout)
 
 
+def _accepted_latex(path: Path) -> str | None:
+    proc = subprocess.run(
+        ["./lemma", "latex", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+def test_tex_roundtrip(tmp: Path) -> None:
+    accepted = 0
+    paths = sorted((ROOT / "examples").glob("*.lmi")) + sorted(
+        (ROOT / "tests/fixtures").glob("*.lmi")
+    )
+    for path in paths:
+        source_path = path
+        text = path.read_text(encoding="utf-8")
+        if path.name.startswith("roundtrip_"):
+            source_path = tmp / "roundtrip.lmi"
+            text = text.replace(f"module {path.stem}", "module roundtrip")
+            source_path.write_text(text, encoding="utf-8")
+        latex = _accepted_latex(source_path)
+        if latex is None:
+            continue
+        tex_path = tmp / f"{source_path.stem}.tex"
+        tex_path.write_text(latex, encoding="utf-8")
+        loaded = subprocess.run(
+            ["./lemma", "load", str(tex_path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(loaded.returncode == 0, loaded.stderr)
+        imported = parse_tex(latex, str(tex_path))
+        original = parse(text, str(source_path), interface=True)
+        expect(
+            module_key(imported) == module_key(original),
+            f"{path} round trip changed the tree",
+        )
+        accepted += 1
+    expect(accepted > 0, "no interface accepted by lemma latex")
+    forms = (ROOT / "tests/tex/forms.tex").read_text(encoding="utf-8")
+    imported = parse_tex(forms, "tests/tex/forms.tex")
+    native = parse(
+        "module forms\n\nfn f(x: i32) -> i32\n\n"
+        "invariant pos: ∀ x: i32. (f(x) ≥ 0) ⇒ true ∨ false\n",
+        "forms.lmi",
+        interface=True,
+    )
+    expect(module_key(imported) == module_key(native), str(module_key(imported)))
+    expect(verify_interface(imported) == [], str(verify_interface(imported)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/forms.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+
+
+def test_tex_errors() -> None:
+    cases = [
+        ("tests/tex/unsupported.tex", "unsupported macro \\operatorname"),
+        ("tests/tex/def.tex", "unsupported macro \\def"),
+        ("tests/tex/newcommand.tex", "unsupported macro \\newcommand"),
+        ("tests/tex/unbalanced.tex", "unbalanced delimiter"),
+        ("tests/tex/unknown_env.tex", "unknown environment proof"),
+        ("tests/tex/juxtaposition.tex", "ambiguous juxtaposition"),
+    ]
+    for path, text in cases:
+        proc = subprocess.run(
+            ["./lemma", "load", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout)
+        expect(text in proc.stderr, proc.stderr)
+        expect(re.search(rf"{re.escape(path)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+
+
 def test_verify_seam() -> None:
     hello = load_program("examples/hello.lm")
     expect(hello.program is not None, str(hello.diagnostics))
@@ -759,6 +844,8 @@ def main() -> int:
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),
             lambda: test_katex_examples(),
+            lambda: test_tex_roundtrip(tmp),
+            lambda: test_tex_errors(),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),

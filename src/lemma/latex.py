@@ -177,10 +177,10 @@ def _enum_formula(decl: EnumDecl) -> str:
 
 
 def _func_formula(func: Func) -> str:
-    params = r" \times ".join(_type_latex(param.type) for param in func.params)
-    if not params:
-        params = r"()"
-    return rf"{_latex_ident(func.name)} : {params} \to {_type_latex(func.ret)}"
+    params = r",\;".join(
+        rf"{_latex_ident(param.name)}: {_type_latex(param.type)}" for param in func.params
+    )
+    return rf"{_latex_ident(func.name)}({params}) \to {_type_latex(func.ret)}"
 
 
 def _notation_formula(decl: NotationDecl, arity: int) -> str:

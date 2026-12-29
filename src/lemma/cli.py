@@ -7,6 +7,7 @@ import argparse
 from lemma.build import build_program
 from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
+from lemma.teximport import emit_load
 from lemma.tokens import dump_tokens
 
 
@@ -25,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="print the formulas as a JSON list",
     )
+    load = sub.add_parser("load", help="import a .tex file as an interface")
+    load.add_argument("file", help="LaTeX file (.tex)")
     fmt = sub.add_parser("fmt", help="rewrite a file to canonical Unicode")
     fmt.add_argument("file", help="source or interface file")
     args = parser.parse_args(argv)
@@ -34,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
         return dump_tokens(args.file)
     if args.command == "latex":
         return emit_latex(args.file, as_json=args.json)
+    if args.command == "load":
+        return emit_load(args.file)
     if args.command == "fmt":
         return emit_fmt(args.file)
     return 1

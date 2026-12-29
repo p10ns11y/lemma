@@ -108,7 +108,7 @@ The parser uses the declared arity to choose atom, prefix, or infix. `◇ ⊕ 1`
 
 ## LaTeX output
 
-`./lemma latex <file.lmi>` parses the interface, runs `verify`, and prints the same tree as KaTeX-ready text. That text is the subset the later `.tex` importer will read. Unicode, ASCII, and escape spellings of one formula print the same text.
+`./lemma latex <file.lmi>` parses the interface, runs `verify`, and prints the same tree as KaTeX-ready text. That text is the subset `lemma load` reads. Unicode, ASCII, and escape spellings of one formula print the same text.
 
 `./lemma latex --json <file.lmi>` prints the same formulas as a JSON list of strings, one formula for each printed block, without the surrounding `$` delimiters.
 
@@ -117,7 +117,7 @@ One rule per node:
 - module `M`: `\begin{definition}` `\label{module}` `$\mathrm{module}\;\mathtt{M}$`
 - `struct S` with fields: `\begin{definition}` `\label{S}` with `\mathrm{struct}`
 - `enum E` with variants: `\begin{definition}` `\label{E}` with `\mathrm{enum}`
-- `fn f(a: T, b: U) -> R`: `\begin{definition}` `\label{f}` `$\mathit{f} : T \times U \to R$`
+- `fn f(a: T, b: U) -> R`: `\begin{definition}` `\label{f}` `$\mathit{f}(\mathit{a}: T,\;\mathit{b}: U) \to R$`
 - `notation "⊕" => add`: `\begin{definition}` `\label{notation:⊕}` `$\mathbin{\oplus} \mapsto \mathit{add}$`
 - `axiom`: `\begin{axiom}` with `\label` and the formula in `$...$`
 - `invariant`: `\begin{lemma}` with `\label` and the formula in `$...$`
@@ -158,15 +158,15 @@ $\mathrm{module}\;\mathtt{math}$
 \end{definition}
 \begin{definition}
 \label{add}
-$\mathit{add} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{i32}$
+$\mathit{add}(\mathit{a}: \mathtt{i32},\;\mathit{b}: \mathtt{i32}) \to \mathtt{i32}$
 \end{definition}
 \begin{definition}
 \label{sub}
-$\mathit{sub} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{i32}$
+$\mathit{sub}(\mathit{a}: \mathtt{i32},\;\mathit{b}: \mathtt{i32}) \to \mathtt{i32}$
 \end{definition}
 \begin{definition}
 \label{both_positive}
-$\mathit{both\_positive} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{bool}$
+$\mathit{both\_positive}(\mathit{a}: \mathtt{i32},\;\mathit{b}: \mathtt{i32}) \to \mathtt{bool}$
 \end{definition}
 ```
 
@@ -187,15 +187,15 @@ $\mathrm{enum}\;\mathit{Quadrant}\;(\mathit{Origin},\;\mathit{First},\;\mathit{O
 \end{definition}
 \begin{definition}
 \label{manhattan}
-$\mathit{manhattan} : \mathit{Point} \to \mathtt{i32}$
+$\mathit{manhattan}(\mathit{p}: \mathit{Point}) \to \mathtt{i32}$
 \end{definition}
 \begin{definition}
 \label{classify}
-$\mathit{classify} : \mathit{Point} \to \mathit{Quadrant}$
+$\mathit{classify}(\mathit{p}: \mathit{Point}) \to \mathit{Quadrant}$
 \end{definition}
 \begin{definition}
 \label{sum_manhattan}
-$\mathit{sum\_manhattan} : [\mathit{Point}] \to \mathtt{i32}$
+$\mathit{sum\_manhattan}(\mathit{pts}: [\mathit{Point}]) \to \mathtt{i32}$
 \end{definition}
 \begin{axiom}
 \label{manhattan_nonneg}
@@ -205,6 +205,80 @@ $\forall \mathit{p} : \mathit{Point}.\; \mathit{manhattan}(\mathit{p}) \ge 0$
 \label{first_quadrant}
 $\forall \mathit{p} : \mathit{Point}.\; \mathit{classify}(\mathit{p}) = \mathit{Quadrant}.\mathit{First} \iff \mathit{p}.\mathit{x} > 0 \land \mathit{p}.\mathit{y} > 0$
 \end{lemma}
+```
+
+## LaTeX input
+
+`./lemma load <file.tex>` reads a `.tex` file and builds the same interface tree as a native `.lmi` file. Unicode stays the stored form. A `.tex` file is an input format only. On success the command writes nothing and exits with status 0. On failure it writes a located error and exits with status 1.
+
+The importer reads `$...$`, `\[...\]`, and these environments, each with an optional `\label{...}`:
+
+- `\begin{definition}...\end{definition}` becomes a module, `struct`, `enum`, `fn`, or `notation` declaration
+- `\begin{axiom}...\end{axiom}` becomes an `axiom`
+- `\begin{lemma}...\end{lemma}` and `\begin{theorem}...\end{theorem}` become the same proof obligation, an `invariant`
+
+An `axiom`, `lemma`, or `theorem` needs a `\label`. A definition label, when present, must match the declaration name, or `notation:` plus the symbol. Text outside math and these environments is ignored when it contains no command. A `$...$` or `\[...\]` formula outside an environment is a located error, because it is not a declaration. A definition that is not one of the forms above is a located error.
+
+The accepted subset is one grammar. It is exactly what `lemma latex` prints, plus the input escapes from the table above, plus the spacing and sizing commands listed in the grammar:
+
+```
+file        ::= item*
+item        ::= environment | ignored
+ignored     ::= any text that contains no command, "$", or "\["
+environment ::= "\begin{" env "}" label? math "\end{" env "}"
+env         ::= "definition" | "axiom" | "lemma" | "theorem"
+label       ::= "\label{" label-text "}"
+math        ::= "$" formula "$" | "\[" formula "\]"
+formula     ::= module | struct | enum | func | notation | spec
+module      ::= "\mathrm{module}" spacing "\mathtt{" name "}"
+struct      ::= "\mathrm{struct}" spacing "\mathit{" name "}" spacing "(" fields ")"
+enum        ::= "\mathrm{enum}" spacing "\mathit{" name "}" spacing "(" variants ")"
+func        ::= "\mathit{" name "}" "(" params? ")" spacing "\to" type
+notation    ::= arity-symbol spacing "\mapsto" spacing "\mathit{" name "}"
+spec        ::= quant? expr
+quant       ::= ("\forall" | "\exists") spacing params-q "." spacing
+params-q    ::= q-param ("," spacing q-param)*
+q-param     ::= "\mathit{" name "}" spacing ":" type
+params      ::= param ("," spacing param)*
+param       ::= "\mathit{" name "}" spacing ":" type
+fields      ::= field ("," spacing field)*
+field       ::= "\mathit{" name "}" spacing ":" type
+variants    ::= "\mathit{" name "}" ("," spacing "\mathit{" name "}")*
+type        ::= "\mathtt{i32}" | "\mathtt{bool}" | "\mathtt{string}"
+              | "\mathbb{N}" | "\Nat" | "\mathit{" name "}"
+              | "\mathit{" name "}." "\mathit{" name "}"
+              | "[" type "]"
+expr        ::= iff
+iff         ::= implies ("\iff" implies)*
+implies     ::= or (("\Rightarrow" | "\implies") or)*
+or          ::= and ("\lor" and)*
+and         ::= cmp ("\land" cmp)*
+cmp         ::= add (("=" | "\ne" | "<" | ">" | "\le" | "\ge") add)*
+add         ::= mul (("+" | "-") mul)*
+mul         ::= unary (("\cdot" | "/" | "\bmod" | infix) unary)*
+unary       ::= ("\neg" | "-") unary | prefix | postfix
+prefix      ::= "\mathop{" symbol "}" spacing unary
+postfix     ::= primary ("." "\mathit{" name "}" | "(" args? ")" | "\{" lit-fields "\}" | "[" expr "]")*
+primary     ::= digits | "\mathrm{true}" | "\mathrm{false}" | "\mathit{" name "}"
+              | "\text{" text "}" | "(" expr ")" | "\left(" expr "\right)"
+              | "[" elements? "]" | "\mathord{" symbol "}"
+args        ::= expr ("," spacing expr)*
+elements    ::= expr ("," spacing expr)*
+lit-fields  ::= lit-field ("," spacing lit-field)*
+lit-field   ::= "\mathit{" name "}" spacing ":" expr
+arity-symbol ::= ("\mathbin" | "\mathop" | "\mathord") "{" symbol "}"
+symbol      ::= one command from the notation table
+name        ::= identifier characters, with the printer escapes for
+                "\", "{", "}", "$", "%", "&", "#", "_", "^", and "~"
+spacing     ::= (" " | tab | newline | "~" | "\," | "\;" | "\quad")*
+```
+
+`\,`, `\;`, `\quad`, and `~` are dropped as whitespace. `\left(` and `\right)` parse as plain parentheses. `\implies` is the same operator as `\Rightarrow`. `\Nat` is the same type as `\mathbb{N}`. Juxtaposition such as `f x`, `2x`, or `ab` is a located error. The importer does not treat it as application or multiplication.
+
+Anything else is a located error at `file:line:col` in the `.tex` source. That includes an unsupported macro, `\def`, `\newcommand`, an unbalanced delimiter, an unknown environment, and ambiguous juxtaposition. The importer never drops a command, a delimiter, or a formula silently.
+
+```
+./lemma load path/to/file.tex
 ```
 
 ## Build and run
@@ -220,6 +294,7 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 ./lemma latex examples/math.lmi
 ./lemma latex --json examples/math.lmi
+./lemma load path/to/file.tex
 ./lemma fmt path/to/file.lmi
 ```
 
