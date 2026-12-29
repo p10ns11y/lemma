@@ -1,0 +1,6 @@
+module parse_escape_no_reason
+escapes
+
+fn main() -> i32
+    escape
+        return 1

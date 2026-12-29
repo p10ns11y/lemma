@@ -320,6 +320,12 @@ def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
         ("tests/fixtures/parse_struct_depth_255.lmi", 0),
         ("tests/fixtures/parse_struct_depth_256.lmi", 0),
         ("tests/fixtures/parse_struct_depth_257.lmi", 1),
+        ("tests/fixtures/parse_fold_depth_255.lmi", 0),
+        ("tests/fixtures/parse_fold_depth_256.lmi", 0),
+        ("tests/fixtures/parse_fold_depth_257.lmi", 1),
+        ("tests/fixtures/parse_first_depth_255.lm", 0),
+        ("tests/fixtures/parse_first_depth_256.lm", 0),
+        ("tests/fixtures/parse_first_depth_257.lm", 1),
     ):
         proc = subprocess.run(
             ["./lemma", "parse", name],
@@ -818,6 +824,7 @@ TEX_ROUNDTRIP_EXCLUSIONS = (
     "tests/fixtures/notation_special.lmi",
     "tests/fixtures/notation_unknown.lmi",
     "tests/fixtures/parse_depth_257.lmi",
+    "tests/fixtures/parse_fold_depth_257.lmi",
     "tests/fixtures/parse_infix.lmi",
     "tests/fixtures/parse_ops.lmi",
     "tests/fixtures/parse_struct_depth_255.lmi",
@@ -1483,129 +1490,184 @@ def test_other_checks_refuse(tmp: Path) -> None:
     expect(not problems, "\n\n".join(problems))
 
 
-def test_issue13_forms(tmp: Path) -> None:
-    def write_case(name: str, source: str, iface: str | None = None) -> Path:
-        case_dir = tmp / name
-        case_dir.mkdir(parents=True, exist_ok=True)
-        lm = case_dir / f"{name}.lm"
-        lm.write_text(source, encoding="utf-8")
-        if iface is not None:
-            (case_dir / f"{name}.lmi").write_text(iface, encoding="utf-8")
-        return lm
+def _write_case(tmp: Path, name: str, source: str, iface: str | None = None) -> Path:
+    case_dir = tmp / name
+    case_dir.mkdir(parents=True, exist_ok=True)
+    lm = case_dir / f"{name}.lm"
+    lm.write_text(source, encoding="utf-8")
+    if iface is not None:
+        (case_dir / f"{name}.lmi").write_text(iface, encoding="utf-8")
+    return lm
 
-    fold = write_case(
+
+def _reject(tmp: Path, name: str, source: str, message: str) -> None:
+    path = _write_case(tmp, name, source)
+    proc = compile_source(str(path), tmp / f"{name}_bin")
+    expect(proc.returncode == 1, f"{name} compiled")
+    expect(message in proc.stderr, proc.stderr)
+    expect(re.search(rf"{re.escape(path.name)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+
+
+def _trap(tmp: Path, name: str, source: str, message: str) -> None:
+    path = _write_case(tmp, name, source)
+    binary = tmp / f"{name}_bin"
+    proc = compile_source(str(path), binary)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(binary)
+    expect(ran.returncode != 0, f"{name} did not trap")
+    expect(message in ran.stderr, ran.stderr)
+
+
+def test_issue13_happy(tmp: Path) -> None:
+    fold = _write_case(
+        tmp,
         "fold",
-        "module fold\n\nfn main() -> i32\n    let s: i32 = ∑ i ∈ 0..4, i\n    let p: i32 = prod i in 1..4, i\n    let a: bool = forall i ∈ 0..3, i ≥ 0\n    let e: bool = exists i ∈ 0..3, i == 2\n    let hi: i32 = max i ∈ 1..4, i\n    let lo: i32 = min i ∈ 1..4, i\n    let found: ?i32 = first i ∈ 0..4, i == 2\n    print(s)\n    print(p)\n    print(a)\n    print(e)\n    print(hi)\n    print(lo)\n    print(is_some(found))\n    print(get(found))\n    return 0\n",
+        "module fold\n\nfn main() -> i32\n    let s: i32 = ∑ i ∈ 0..4, i\n    let p: i32 = prod i in 1..4, i\n    let a: bool = forall i ∈ 0..3, i ≥ 0\n    let e: bool = exists i ∈ 0..3, i == 2\n    let hi: i32 = max i ∈ 1..4, i\n    let lo: i32 = min i ∈ 1..4, i\n    let found: ?i32 = first i ∈ 0..4, i == 2\n    let xs: []i32 = [1, 2, 3]\n    print(s)\n    print(p)\n    print(a)\n    print(e)\n    print(hi)\n    print(lo)\n    print(is_some(found))\n    print(get(found))\n    print(∑ x ∈ xs, x)\n    return 0\n",
     )
     out = tmp / "fold_bin"
     proc = compile_source(str(fold), out)
     expect(proc.returncode == 0, proc.stderr)
     ran = run_binary(out)
-    expect(ran.stdout == "6\n6\ntrue\ntrue\n3\n1\ntrue\n2\n", repr(ran.stdout))
-
-    overflow = write_case(
-        "sum_overflow",
-        "module sum_overflow\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n",
-    )
-    overflow_bin = tmp / "sum_overflow_bin"
-    proc = compile_source(str(overflow), overflow_bin)
-    expect(proc.returncode == 0, proc.stderr)
-    ran = run_binary(overflow_bin)
-    expect(ran.returncode != 0, "sum overflow did not trap")
-    expect("integer overflow" in ran.stderr, ran.stderr)
-
-    rec = write_case(
+    expect(ran.stdout == "6\n6\ntrue\ntrue\n3\n1\ntrue\n2\n6\n", repr(ran.stdout))
+    rec = _write_case(
+        tmp,
         "rec",
         "module rec\n\nfn count(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    print(count(3))\n    return 0\n",
     )
     rec_bin = tmp / "rec_bin"
     proc = compile_source(str(rec), rec_bin)
     expect(proc.returncode == 0, proc.stderr)
-    ran = run_binary(rec_bin)
-    expect(ran.stdout == "3\n", repr(ran.stdout))
-
-    missing = write_case(
-        "missing_dec",
-        "module missing_dec\n\nfn count(n: i32) -> i32\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    return count(1)\n",
-    )
-    proc = compile_source(str(missing), tmp / "missing_dec_bin")
-    expect(proc.returncode == 1, "recursive function without decreases compiled")
-    expect("needs a decreases measure" in proc.stderr, proc.stderr)
-
-    nested = write_case(
-        "nested_forever",
-        "module nested_forever\n\nfn main() -> i32\n    forever\n        forever\n            return 0\n    return 0\n",
-    )
-    proc = compile_source(str(nested), tmp / "nested_forever_bin")
-    expect(proc.returncode == 1, "nested forever compiled")
-    expect("forever cannot be nested" in proc.stderr, proc.stderr)
-
-    helper = write_case(
-        "helper_forever",
-        "module helper_forever\n\nfn spin() -> i32\n    forever\n        return 0\n\nfn main() -> i32\n    return spin()\n",
-    )
-    proc = compile_source(str(helper), tmp / "helper_forever_bin")
-    expect(proc.returncode == 1, "forever outside main compiled")
-    expect("forever is only allowed in the program entry point" in proc.stderr, proc.stderr)
-
-    denied = write_case(
-        "escape_denied",
-        "module escape_denied\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n    return 0\n",
-    )
-    proc = compile_source(str(denied), tmp / "escape_denied_bin")
-    expect(proc.returncode == 1, "escape compiled without opt-in")
-    expect("escape is rejected unless the module declares escapes" in proc.stderr, proc.stderr)
-
-    allowed = write_case(
+    expect(run_binary(rec_bin).stdout == "3\n", "measured recursion")
+    allowed = _write_case(
+        tmp,
         "escape_ok",
         "module escape_ok\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n",
     )
     allowed_bin = tmp / "escape_ok_bin"
     proc = compile_source(str(allowed), allowed_bin)
     expect(proc.returncode == 0, proc.stderr)
-    ran = run_binary(allowed_bin)
-    expect(ran.returncode == 1, repr(ran.returncode))
-    listed = subprocess.run(
-        ["./lemma", "escapes", str(allowed)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    expect(listed.returncode == 0, listed.stderr)
-    expect("escape raw" in listed.stdout, listed.stdout)
-    latex = subprocess.run(
-        ["./lemma", "latex", str(allowed)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    expect(latex.returncode == 0, latex.stderr)
-    expect(r"\mathrm{escape}" in latex.stdout, latex.stdout)
-
-    spec = tmp / "foldspec.lmi"
-    spec.write_text(
-        "module foldspec\n\naxiom total: (∑ i ∈ 0..4, i) == 6\n",
-        encoding="utf-8",
-    )
-    module = parse(spec.read_text(encoding="utf-8"), "foldspec.lmi", interface=True)
-    expect(verify_interface(module) == [], str(verify_interface(module)))
-    printed = print_module(module)
-    expect(r"\sum" in printed, printed)
-    tex = tmp / "foldspec.tex"
-    tex.write_text(printed, encoding="utf-8")
-    loaded = subprocess.run(
-        ["./lemma", "load", str(tex)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
-    expect(loaded.returncode == 0, loaded.stderr)
-    formatted = format_source("return sum i in 0..2, i\n")
-    expect("∑" in formatted and "∈" in formatted, formatted)
-
-    geom = tmp / "geom_bin"
-    proc = compile_source("examples/shapes.lm", geom)
+    expect(run_binary(allowed_bin).returncode == 1, "escape body")
+    listed = subprocess.run(["./lemma", "escapes", str(allowed)], cwd=ROOT, capture_output=True, text=True)
+    expect(listed.returncode == 0 and "escape raw" in listed.stdout, listed.stdout)
+    latex = subprocess.run(["./lemma", "latex", str(allowed)], cwd=ROOT, capture_output=True, text=True)
+    expect(latex.returncode == 0 and r"\mathrm{escape}" in latex.stdout, latex.stdout)
+    forever = _write_case(tmp, "forever_ok", "module forever_ok\n\nfn main() -> i32\n    forever\n        return 0\n")
+    forever_bin = tmp / "forever_bin"
+    proc = compile_source(str(forever), forever_bin)
     expect(proc.returncode == 0, proc.stderr)
+    expect(run_binary(forever_bin).returncode == 0, "forever happy path")
+
+
+def test_issue13_rejects(tmp: Path) -> None:
+    _reject(tmp, "while_bad", "module while_bad\n\nfn main() -> i32\n    while true\n        return 0\n    return 0\n", "while is not allowed; see docs/WHILE.md")
+    _reject(tmp, "nested_forever", "module nested_forever\n\nfn main() -> i32\n    forever\n        forever\n            return 0\n    return 0\n", "forever cannot be nested")
+    _reject(tmp, "helper_forever", "module helper_forever\n\nfn spin() -> i32\n    forever\n        return 0\n\nfn main() -> i32\n    return spin()\n", "forever is only allowed in the program entry point")
+    _reject(tmp, "escape_denied", "module escape_denied\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n", "escape is rejected unless the module declares escapes")
+    path = _write_case(tmp, "escape_noreason", "module escape_noreason\nescapes\n\nfn main() -> i32\n    escape\n        return 1\n")
+    proc = compile_source(str(path), tmp / "escape_noreason_bin")
+    expect(proc.returncode == 1, "escape without a reason compiled")
+    expect("escape needs a reason string" in proc.stderr, proc.stderr)
+    expect("escape_noreason.lm:" in proc.stderr, proc.stderr)
+    _reject(tmp, "escape_forever", "module escape_forever\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        forever\n            return 0\n    return 0\n", "escape cannot wrap forever")
+    _reject(tmp, "escape_first", "module escape_first\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        let found: ?i32 = first i ∈ 0..1, true\n        return 0\n", "escape cannot wrap first")
+    _reject(tmp, "missing_dec", "module missing_dec\n\nfn count(n: i32) -> i32\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    return count(1)\n", "needs a decreases measure")
+    lib = tmp / "lib_forever"
+    lib.mkdir()
+    (lib / "lib.lm").write_text("module lib\n\nfn spin() -> i32\n    forever\n        return 0\n", encoding="utf-8")
+    (lib / "lib.lmi").write_text("module lib\n\nfn spin() -> i32\n", encoding="utf-8")
+    entry = lib / "entry.lm"
+    entry.write_text("module entry\n\nuse lib\n\nfn main() -> i32\n    return lib.spin()\n", encoding="utf-8")
+    proc = compile_source(str(entry), tmp / "lib_forever_bin")
+    expect(proc.returncode == 1, "library forever compiled")
+    expect("forever is only allowed in the program entry point" in proc.stderr, proc.stderr)
+    expect("lib.lm:" in proc.stderr, proc.stderr)
+
+
+def test_issue13_traps(tmp: Path) -> None:
+    _trap(tmp, "sum_overflow", "module sum_overflow\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n", "integer overflow")
+    _trap(tmp, "prod_overflow", "module prod_overflow\n\nfn main() -> i32\n    return ∏ i ∈ 0..3, 2000000000\n", "integer overflow")
+    _trap(tmp, "get_none", "module get_none\n\nfn main() -> i32\n    let x: ?i32 = none\n    return get(x)\n", "get of none")
+    _trap(tmp, "neg_measure", "module neg_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    return 0\n\nfn main() -> i32\n    return count(0 - 1)\n", "decreases measure is negative")
+    _trap(tmp, "flat_measure", "module flat_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return count(n)\n\nfn main() -> i32\n    return count(1)\n", "decreases measure did not fall")
+
+
+def test_issue13_roundtrip(tmp: Path) -> None:
+    cases = (
+        ("sum", "(∑ i ∈ 0..2, i) == 1", "(sum i in 0..2, i) == 1", "(\\sum i \\in 0..2, i) == 1", "\\sum"),
+        ("prod", "(∏ i ∈ 1..3, i) == 2", "(prod i in 1..3, i) == 2", "(\\prod i \\in 1..3, i) == 2", "\\prod"),
+        ("forall", "∀ i ∈ 0..2, i ≥ 0", "forall i in 0..2, i ≥ 0", "\\forall i \\in 0..2, i ≥ 0", "\\forall"),
+        ("exists", "∃ i ∈ 0..2, i == 1", "exists i in 0..2, i == 1", "\\exists i \\in 0..2, i == 1", "\\exists"),
+        ("max", "(max i ∈ 1..3, i) == 2", "(max i in 1..3, i) == 2", "(\\max i \\in 1..3, i) == 2", "\\max"),
+        ("min", "(min i ∈ 1..3, i) == 1", "(min i in 1..3, i) == 1", "(\\min i \\in 1..3, i) == 1", "\\min"),
+        ("first", "is_some(first i ∈ 0..2, i == 1)", "is_some(first i in 0..2, i == 1)", "is_some(first i \\in 0..2, i == 1)", "\\mathrm{first}"),
+    )
+    for name, uni, ascii_src, latex_src, printed in cases:
+        for label, body in (("uni", uni), ("ascii", ascii_src), ("tex", latex_src)):
+            path = tmp / f"{name}_{label}.lmi"
+            path.write_text(f"module {name}_{label}\n\naxiom a: {body}\n", encoding="utf-8")
+            formatted = subprocess.run(["./lemma", "fmt", str(path)], cwd=ROOT, capture_output=True, text=True)
+            expect(formatted.returncode == 0, formatted.stderr)
+            text = path.read_text(encoding="utf-8")
+            module = parse(text, str(path), interface=True)
+            expect(verify_interface(module) == [], f"{name} {label}: {verify_interface(module)}")
+            latex = subprocess.run(["./lemma", "latex", str(path)], cwd=ROOT, capture_output=True, text=True)
+            expect(latex.returncode == 0, latex.stderr)
+            expect(printed in latex.stdout, latex.stdout)
+            tex = tmp / f"{name}_{label}.tex"
+            tex.write_text(latex.stdout, encoding="utf-8")
+            loaded = subprocess.run(["./lemma", "load", str(tex)], cwd=ROOT, capture_output=True, text=True)
+            expect(loaded.returncode == 0, loaded.stderr)
+            imported = parse_tex(tex.read_text(encoding="utf-8"), str(tex))
+            original = parse(text, str(path), interface=True)
+            expect(equal_span_free(imported, original), f"{name} {label} round trip")
+
+
+def test_issue13_fold_chain(tmp: Path) -> None:
+    case = tmp / "fold_chain"
+    case.mkdir()
+    source = "module fold_chain\n\nfn main() -> i32\n    print(∑ i ∈ 0..1, " + " + ".join(["1"] * 10000) + ")\n    return 0\n"
+    path = case / "fold_chain.lm"
+    path.write_text(source, encoding="utf-8")
+    parsed = subprocess.run(["./lemma", "parse", str(path)], cwd=ROOT, capture_output=True, text=True)
+    expect(parsed.returncode == 0, parsed.stderr)
+    expect("RecursionError" not in parsed.stderr, parsed.stderr)
+    rust = subprocess.run(["stage0/target/release/lemma0", "parse", str(path)], cwd=ROOT, capture_output=True, text=True)
+    expect(rust.returncode == 0, rust.stderr)
+    binary = case / "fold_chain"
+    proc = compile_source(str(path), binary)
+    expect(proc.returncode == 0, proc.stderr)
+    expect("RecursionError" not in proc.stderr, proc.stderr)
+    ran = run_binary(binary)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "10000\n", repr(ran.stdout))
+
+
+def test_issue13_option_not_nested(tmp: Path) -> None:
+    proc = subprocess.run(["./lemma", "parse", "tests/fixtures/parse_option_nested.lm"], cwd=ROOT, capture_output=True, text=True)
+    expect(proc.returncode == 1, "nested option parsed")
+    expect("expected a name, found '?'" in proc.stderr, proc.stderr)
+    expect("parse_option_nested.lm:" in proc.stderr, proc.stderr)
+
+
+def test_issue13_parse_errors(tmp: Path) -> None:
+    cases = (
+        ("tests/fixtures/parse_fold_no_in.lm", "expected 'in', found integer 0"),
+        ("tests/fixtures/parse_fold_no_comma.lm", "expected ',', found name i"),
+        ("tests/fixtures/parse_first_no_in.lm", "expected 'in', found integer 0"),
+        ("tests/fixtures/parse_first_no_comma.lm", "expected ',', found 'true'"),
+        ("tests/fixtures/parse_escape_no_reason.lm", "escape needs a reason string"),
+        ("tests/fixtures/parse_forever_no_body.lm", "expected an indented block, found 'return'"),
+        ("tests/fixtures/parse_option_nested.lm", "expected a name, found '?'"),
+        ("tests/fixtures/parse_option_slice.lm", "option of a slice is not allowed"),
+        ("tests/fixtures/parse_decreases_missing.lm", "expected an expression, found newline"),
+        ("tests/fixtures/parse_fold_depth_257.lmi", "program is nested too deeply"),
+        ("tests/fixtures/parse_first_depth_257.lm", "program is nested too deeply"),
+    )
+    for path, message in cases:
+        proc = subprocess.run(["./lemma", "parse", path], cwd=ROOT, capture_output=True, text=True)
+        expect(proc.returncode == 1, f"{path} parsed")
+        expect(message in proc.stderr, proc.stderr)
+        expect(re.search(rf"{re.escape(Path(path).name)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
 
 
 def main() -> int:
@@ -1643,7 +1705,13 @@ def main() -> int:
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
             lambda: test_phase1_checks_and_bounds(tmp),
-            lambda: test_issue13_forms(tmp),
+            lambda: test_issue13_happy(tmp),
+            lambda: test_issue13_rejects(tmp),
+            lambda: test_issue13_traps(tmp),
+            lambda: test_issue13_roundtrip(tmp),
+            lambda: test_issue13_fold_chain(tmp),
+            lambda: test_issue13_option_not_nested(tmp),
+            lambda: test_issue13_parse_errors(tmp),
         ]
         for test in tests:
             try:

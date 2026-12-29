@@ -1,0 +1,5 @@
+module parse_option_slice
+
+fn main() -> i32
+    let x: ?[]i32 = none
+    return 0

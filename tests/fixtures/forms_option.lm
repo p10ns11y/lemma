@@ -1,0 +1,10 @@
+module forms_option
+
+fn main() -> i32
+    let a: ?i32 = none
+    let b: ?i32 = some(1)
+    let found: ?i32 = first i ∈ 0..3, i == 2
+    print(is_some(a))
+    print(get(b))
+    print(get(found))
+    return 0

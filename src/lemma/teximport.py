@@ -894,6 +894,7 @@ class FormulaParser:
         if self.peek_command() in {"sum", "prod", "forall", "exists", "max", "min"}:
             return self._parse_fold()
         if self.startswith_command("mathrm"):
+            span = self.span()
             saved = (self.cursor.index, self.cursor.line, self.cursor.column)
             value = self.read_mathrm()
             if value == "first":

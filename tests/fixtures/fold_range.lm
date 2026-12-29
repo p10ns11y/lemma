@@ -1,0 +1,4 @@
+module fold_range
+
+fn main() -> i32
+    return ∏ i ∈ 1..4, i
