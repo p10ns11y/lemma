@@ -44,6 +44,20 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
 
+## Freestanding build
+
+A freestanding build targets x86_64 Linux only. It emits C with no libc includes, compiles with `-ffreestanding -nostdlib -static`, and links a tiny `_start`. `_start` calls the Lemma entry `main`, whose `.lmi` contract the checker has proved, then exits with that `i32` result through a raw `exit` syscall. The process exit code is the program result. There is no `printf` and no libc.
+
+The entry module needs a `.lmi` file that declares `main` and at least one closed contract. The checker must pass, and the contract must hold, before any C is emitted or compiled. `print` is refused in this mode.
+
+```
+./lemma build --freestanding examples/boot.lm -o boot
+./boot
+echo $?
+```
+
+`examples/boot.lm` returns `42`. `./lemma build --freestanding tests/fixtures/boot_mismatch.lm -o boot_mismatch` stops at check time, exits non-zero, and writes no binary.
+
 Run the tests with `python3 tests/test_lemma.py`.
 
 ## Implementation

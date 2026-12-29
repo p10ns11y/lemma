@@ -3,33 +3,52 @@
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from lemma.ast import format_diagnostic
+from lemma.ast import Diagnostic, format_diagnostic
 from lemma.check import verify
 from lemma.emit import emit_c
 from lemma.load import load_program
+from lemma.prove import check_freestanding
 
 
-def build_program(entry: str, output: str) -> int:
+def build_program(entry: str, output: str, freestanding: bool = False) -> int:
     loaded = load_program(entry)
     diagnostics = list(loaded.diagnostics)
     if loaded.program is not None and not diagnostics:
         diagnostics.extend(verify(loaded.program))
+        if freestanding and not diagnostics:
+            diagnostics.extend(_freestanding_host())
+        if freestanding and not diagnostics:
+            diagnostics.extend(check_freestanding(loaded.program))
     if diagnostics:
         for diagnostic in diagnostics:
             print(format_diagnostic(diagnostic, loaded.sources), file=sys.stderr)
         return 1
     if loaded.program is None:
         return 1
-    return compile_c(emit_c(loaded.program), Path(output))
+    return compile_c(emit_c(loaded.program, freestanding=freestanding), Path(output), freestanding)
 
 
-def compile_c(source: str, output: Path) -> int:
+def _freestanding_host() -> list[Diagnostic]:
+    if platform.system() == "Linux" and platform.machine() in {"x86_64", "amd64"}:
+        return []
+    return [
+        Diagnostic(
+            "<build>",
+            1,
+            1,
+            "freestanding build supports x86_64 Linux only",
+        )
+    ]
+
+
+def compile_c(source: str, output: Path, freestanding: bool = False) -> int:
     compiler = shutil.which("cc") or shutil.which("gcc")
     if compiler is None:
         print("error: C compiler not found", file=sys.stderr)
@@ -52,10 +71,16 @@ def compile_c(source: str, output: Path) -> int:
                 "-Wno-unused-function",
                 "-Wno-unused-variable",
                 "-Wno-unused-parameter",
-                "-o",
-                str(tmp_bin),
-                str(c_path),
             ]
+            if freestanding:
+                command.extend(["-ffreestanding", "-nostdlib", "-static"])
+            command.extend(
+                [
+                    "-o",
+                    str(tmp_bin),
+                    str(c_path),
+                ]
+            )
             proc = subprocess.run(command, capture_output=True, text=True)
             if proc.returncode != 0:
                 print(f"error: {tool} failed", file=sys.stderr)

@@ -26,10 +26,16 @@ def expect(condition: bool, message: str) -> None:
 
 
 def compile_source(
-    source: str, output: Path, env: dict[str, str] | None = None
+    source: str,
+    output: Path,
+    env: dict[str, str] | None = None,
+    freestanding: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    command = ["./lemma", "build", source, "-o", str(output)]
+    if freestanding:
+        command.append("--freestanding")
     return subprocess.run(
-        ["./lemma", "build", source, "-o", str(output)],
+        command,
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -170,6 +176,49 @@ def test_phase1_checks_and_bounds(tmp: Path) -> None:
     expect("out of bounds" in ran.stderr, ran.stderr)
 
 
+def test_freestanding_boot(tmp: Path) -> None:
+    boot = tmp / "boot"
+    proc = compile_source("examples/boot.lm", boot, freestanding=True)
+    expect(proc.returncode == 0, proc.stderr)
+    expect(proc.stdout == "", proc.stdout)
+    expect(proc.stderr == "", proc.stderr)
+    ran = run_binary(boot)
+    expect(ran.returncode == 42, f"boot exit {ran.returncode}: {ran.stderr}")
+    expect(ran.stdout == "", repr(ran.stdout))
+
+    file_out = subprocess.run(
+        ["file", str(boot)], capture_output=True, text=True, check=False
+    )
+    expect(file_out.returncode == 0, file_out.stderr)
+    expect("statically linked" in file_out.stdout, file_out.stdout)
+
+    readelf = subprocess.run(
+        ["readelf", "-d", str(boot)], capture_output=True, text=True, check=False
+    )
+    expect("NEEDED" not in readelf.stdout, readelf.stdout)
+
+
+def test_freestanding_contract_is_refused(tmp: Path) -> None:
+    bindir = tmp / "fs-bin"
+    bindir.mkdir()
+    marker = tmp / "fs-cc-called"
+    script = "#!/bin/sh\ntouch " + shlex.quote(str(marker)) + "\nexit 1\n"
+    for name in ("cc", "gcc"):
+        path = bindir / name
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o755)
+    env = os.environ.copy()
+    env["PATH"] = str(bindir) + os.pathsep + env.get("PATH", "")
+    output = tmp / "boot_mismatch"
+    proc = compile_source(
+        "tests/fixtures/boot_mismatch.lm", output, env, freestanding=True
+    )
+    expect(proc.returncode != 0, "violated freestanding contract compiled")
+    expect("contract exit_code does not hold" in proc.stderr, proc.stderr)
+    expect(not output.exists(), "violated contract emitted a binary")
+    expect(not marker.exists(), "violated contract invoked the C compiler")
+
+
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
     bindir.mkdir()
@@ -229,6 +278,8 @@ def main() -> int:
         tests = [
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
+            lambda: test_freestanding_boot(tmp),
+            lambda: test_freestanding_contract_is_refused(tmp),
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
             lambda: test_phase1_checks_and_bounds(tmp),

@@ -1,0 +1,7 @@
+module boot
+
+fn twice(n: i32) -> i32
+    return n + n
+
+fn main() -> i32
+    return twice(21)

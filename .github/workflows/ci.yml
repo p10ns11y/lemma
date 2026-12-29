@@ -16,5 +16,31 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+          if ! command -v readelf >/dev/null 2>&1 || ! command -v file >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y binutils file
+          fi
+          readelf --version
+          file --version
       - name: Run tests
         run: python3 tests/test_lemma.py
+      - name: Freestanding example
+        run: |
+          ./lemma build --freestanding examples/boot.lm -o boot
+          set +e
+          ./boot
+          code=$?
+          set -e
+          test "$code" -eq 42
+          file boot
+          file boot | grep -q 'statically linked'
+          if readelf -d boot | grep -q NEEDED; then
+            echo "freestanding binary has a dynamic NEEDED entry"
+            exit 1
+          fi
+          set +e
+          ./lemma build --freestanding tests/fixtures/boot_mismatch.lm -o boot_mismatch
+          bad=$?
+          set -e
+          test "$bad" -ne 0
+          test ! -e boot_mismatch

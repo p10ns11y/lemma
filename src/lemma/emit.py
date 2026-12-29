@@ -45,9 +45,10 @@ I32_MIN = -2147483648
 
 
 class Writer:
-    def __init__(self) -> None:
+    def __init__(self, freestanding: bool = False) -> None:
         self.lines: list[str] = []
         self.level = 0
+        self.freestanding = freestanding
 
     def line(self, text: str = "") -> None:
         if text:
@@ -59,14 +60,35 @@ class Writer:
         return "\n".join(self.lines) + "\n"
 
 
-def emit_c(program: Program) -> str:
-    writer = Writer()
-    writer.line("#include <stdbool.h>")
-    writer.line("#include <stdint.h>")
-    writer.line("#include <inttypes.h>")
-    writer.line("#include <stdio.h>")
-    writer.line("#include <stdlib.h>")
-    writer.line()
+def emit_c(program: Program, freestanding: bool = False) -> str:
+    writer = Writer(freestanding)
+    if freestanding:
+        writer.line("typedef int int32_t;")
+        writer.line("typedef _Bool bool;")
+        writer.line("enum { false = 0, true = 1 };")
+        writer.line("#define NULL ((void *)0)")
+        writer.line("#define INT32_C(c) c")
+        writer.line()
+        writer.line("static void lm_exit(int32_t code) {")
+        writer.level += 1
+        writer.line("__asm__ volatile(")
+        writer.level += 1
+        writer.line('"syscall"')
+        writer.line(":")
+        writer.line(': "a"(60), "D"((long)code)')
+        writer.line(': "rcx", "r11", "memory");')
+        writer.level -= 1
+        writer.line("__builtin_unreachable();")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    else:
+        writer.line("#include <stdbool.h>")
+        writer.line("#include <stdint.h>")
+        writer.line("#include <inttypes.h>")
+        writer.line("#include <stdio.h>")
+        writer.line("#include <stdlib.h>")
+        writer.line()
 
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
@@ -108,7 +130,7 @@ def emit_c(program: Program) -> str:
     # 5. Prototypes
     for name in order:
         for func in program.modules[name].source.funcs:
-            writer.line(f"{_prototype(program, name, func)};")
+            writer.line(f"{_prototype(writer, program, name, func)};")
     writer.line()
 
     # 6. Function definitions
@@ -116,6 +138,14 @@ def emit_c(program: Program) -> str:
         for func in program.modules[name].source.funcs:
             _emit_function(writer, program, name, func)
             writer.line()
+
+    if freestanding:
+        writer.line("void _start(void) {")
+        writer.level += 1
+        writer.line("lm_exit(lm_entry());")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
 
     return writer.text()
 
@@ -136,11 +166,14 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     writer.level += 1
     writer.line("if (i < 0 || i >= s.len) {")
     writer.level += 1
-    writer.line(
-        'fprintf(stderr, "panic: slice index %" PRId32 '
-        '" out of bounds (len %" PRId32 ")\\n", i, s.len);'
-    )
-    writer.line("abort();")
+    if writer.freestanding:
+        writer.line("lm_exit(1);")
+    else:
+        writer.line(
+            'fprintf(stderr, "panic: slice index %" PRId32 '
+            '" out of bounds (len %" PRId32 ")\\n", i, s.len);'
+        )
+        writer.line("abort();")
     writer.level -= 1
     writer.line("}")
     writer.line("return s.data[i];")
@@ -289,8 +322,10 @@ def _order(program: Program) -> list[str]:
     return ordered
 
 
-def _prototype(program: Program, module: str, func: Func) -> str:
+def _prototype(writer: Writer, program: Program, module: str, func: Func) -> str:
     if module == program.entry and func.name == "main":
+        if writer.freestanding:
+            return "static int32_t lm_entry(void)"
         return "int main(void)"
     params = ", ".join(
         f"{_c_type(_resolve_typeref(program, module, param.type))} {_var(param.name)}"
@@ -299,11 +334,11 @@ def _prototype(program: Program, module: str, func: Func) -> str:
     if not params:
         params = "void"
     ret_c = _c_type(_resolve_typeref(program, module, func.ret))
-    return f"static {ret_c} {_func(program, module, func.name)}({params})"
+    return f"static {ret_c} {_func(writer, program, module, func.name)}({params})"
 
 
 def _emit_function(writer: Writer, program: Program, module: str, func: Func) -> None:
-    writer.line(_prototype(program, module, func) + " {")
+    writer.line(_prototype(writer, program, module, func) + " {")
     writer.level += 1
     for stmt in func.body or []:
         _emit_stmt(writer, program, module, func, stmt)
@@ -323,22 +358,27 @@ def _emit_stmt(
             writer.line(f"{rendered} {name};")
         else:
             writer.line(
-                f"{rendered} {name} = {_emit_expr(program, module, stmt.init)};"
+                f"{rendered} {name} = {_emit_expr(writer, program, module, stmt.init)};"
             )
         return
     if isinstance(stmt, Assign):
-        writer.line(f"{_var(stmt.name)} = {_emit_expr(program, module, stmt.expr)};")
+        writer.line(
+            f"{_var(stmt.name)} = {_emit_expr(writer, program, module, stmt.expr)};"
+        )
         return
     if isinstance(stmt, Return):
-        expr = _emit_expr(program, module, stmt.expr)
+        expr = _emit_expr(writer, program, module, stmt.expr)
         if module == program.entry and func.name == "main":
-            writer.line(f"return (int)({expr});")
+            if writer.freestanding:
+                writer.line(f"return (int32_t)({expr});")
+            else:
+                writer.line(f"return (int)({expr});")
             return
         ret_c = _c_type(_resolve_typeref(program, module, func.ret))
         writer.line(f"return ({ret_c})({expr});")
         return
     if isinstance(stmt, If):
-        writer.line(f"if ({_emit_expr(program, module, stmt.cond)}) {{")
+        writer.line(f"if ({_emit_expr(writer, program, module, stmt.cond)}) {{")
         writer.level += 1
         for child in stmt.then_body:
             _emit_stmt(writer, program, module, func, child)
@@ -352,7 +392,7 @@ def _emit_stmt(
         writer.line("}")
         return
     if isinstance(stmt, While):
-        writer.line(f"while ({_emit_expr(program, module, stmt.cond)}) {{")
+        writer.line(f"while ({_emit_expr(writer, program, module, stmt.cond)}) {{")
         writer.level += 1
         for child in stmt.body:
             _emit_stmt(writer, program, module, func, child)
@@ -367,14 +407,14 @@ def _emit_stmt(
         ):
             _emit_print(writer, program, module, stmt.expr)
             return
-        writer.line(f"{_emit_expr(program, module, stmt.expr)};")
+        writer.line(f"{_emit_expr(writer, program, module, stmt.expr)};")
         return
     raise AssertionError(type(stmt))
 
 
 def _emit_print(writer: Writer, program: Program, module: str, call: Call) -> None:
     arg = call.args[0]
-    rendered = _emit_expr(program, module, arg)
+    rendered = _emit_expr(writer, program, module, arg)
     if arg.ty == "string":
         writer.line(f'printf("%s\\n", {rendered});')
         return
@@ -387,7 +427,7 @@ def _emit_print(writer: Writer, program: Program, module: str, call: Call) -> No
     raise AssertionError(arg.ty)
 
 
-def _emit_expr(program: Program, module: str, expr: Expr) -> str:
+def _emit_expr(writer: Writer, program: Program, module: str, expr: Expr) -> str:
     if isinstance(expr, IntLit):
         return _i32(expr.value)
     if isinstance(expr, BoolLit):
@@ -399,11 +439,11 @@ def _emit_expr(program: Program, module: str, expr: Expr) -> str:
     if isinstance(expr, Unary):
         if expr.op == "-" and isinstance(expr.expr, IntLit):
             return _i32(-expr.expr.value)
-        inner = _emit_expr(program, module, expr.expr)
+        inner = _emit_expr(writer, program, module, expr.expr)
         return f"({expr.op}({inner}))"
     if isinstance(expr, Binary):
-        left = _emit_expr(program, module, expr.left)
-        right = _emit_expr(program, module, expr.right)
+        left = _emit_expr(writer, program, module, expr.left)
+        right = _emit_expr(writer, program, module, expr.right)
         if expr.op == "=>":
             return f"((!({left})) || ({right}))"
         if expr.op == "<=>":
@@ -412,26 +452,26 @@ def _emit_expr(program: Program, module: str, expr: Expr) -> str:
     if isinstance(expr, Call):
         callee = expr.callee
         if isinstance(callee, Name) and callee.name == "len":
-            arg = _emit_expr(program, module, expr.args[0])
+            arg = _emit_expr(writer, program, module, expr.args[0])
             return f"({arg}).len"
-        args = ", ".join(_emit_expr(program, module, arg) for arg in expr.args)
+        args = ", ".join(_emit_expr(writer, program, module, arg) for arg in expr.args)
         if isinstance(callee, Name):
-            return f"{_func(program, module, callee.name)}({args})"
+            return f"{_func(writer, program, module, callee.name)}({args})"
         if isinstance(callee, Select):
-            return f"{_func(program, callee.module, callee.name)}({args})"
+            return f"{_func(writer, program, callee.module, callee.name)}({args})"
         raise AssertionError(type(callee))
     if isinstance(expr, FieldAccess):
         if expr.enum_variant is not None:
             emod, ename, variant = expr.enum_variant
             return _enum_variant(emod, ename, variant)
-        target = _emit_expr(program, module, expr.target)
+        target = _emit_expr(writer, program, module, expr.target)
         return f"({target}).{_field(expr.field)}"
     if isinstance(expr, StructLit):
         if expr.ty is None:
             raise AssertionError("unchecked struct literal")
         smod, sname = parse_named_type(expr.ty)
         inits = ", ".join(
-            f".{_field(fname)} = {_emit_expr(program, module, val)}"
+            f".{_field(fname)} = {_emit_expr(writer, program, module, val)}"
             for fname, val, _span in expr.fields
         )
         return f"({_type_ident(smod, sname)}){{ {inits} }}"
@@ -443,7 +483,7 @@ def _emit_expr(program: Program, module: str, expr: Expr) -> str:
         if not expr.elements:
             return f"({sname}){{ NULL, INT32_C(0) }}"
         elems = ", ".join(
-            _emit_expr(program, module, elem) for elem in expr.elements
+            _emit_expr(writer, program, module, elem) for elem in expr.elements
         )
         return (
             f"({sname}){{ (const {c_elem}[]){{ {elems} }}, "
@@ -453,8 +493,8 @@ def _emit_expr(program: Program, module: str, expr: Expr) -> str:
         if expr.target.ty is None:
             raise AssertionError("unchecked index")
         iname = _slice_idx_name(expr.target.ty)
-        target = _emit_expr(program, module, expr.target)
-        idx = _emit_expr(program, module, expr.index)
+        target = _emit_expr(writer, program, module, expr.target)
+        idx = _emit_expr(writer, program, module, expr.index)
         return f"{iname}({target}, {idx})"
     raise AssertionError(type(expr))
 
@@ -488,7 +528,9 @@ def _var(name: str) -> str:
     return f"v_{name}"
 
 
-def _func(program: Program, module: str, name: str) -> str:
+def _func(writer: Writer, program: Program, module: str, name: str) -> str:
     if module == program.entry and name == "main":
+        if writer.freestanding:
+            return "lm_entry"
         return "main"
     return f"lm_{module}_{name}"
