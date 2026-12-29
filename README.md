@@ -14,6 +14,8 @@ A reserved Unicode operator is its own token at the start of a token. `∃ℕ` l
 
 Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specification parameters may use the type `Nat` (`ℕ`, `\Nat`, `\mathbb{N}`). Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
 
+`exists`, `∃`, `Nat`, `ℕ`, and `notation` are reserved. On `main`, pull request #6 still lexed `exists`, `Nat`, and `ℕ` as identifiers. Those names, and `∃`, can no longer be used as function names, parameter names, or other identifiers. Rename them. `notation` is reserved for notation declarations.
+
 ### Input escapes
 
 Both lexers share one escape table. Each escape lexes to the same canonical kind as the matching Unicode operator or ASCII word. The token dump prints that canonical kind. The lexeme is the source text as written, so `\forall` dumps as kind `forall` with lexeme `\forall`, `∀` dumps as kind `forall` with lexeme `∀`, and `forall` dumps as kind `forall` with lexeme `forall`.
@@ -73,7 +75,7 @@ The target's parameter count chooses the form:
 - 1 parameter: a prefix operator, written `⋆ n`
 - 2 parameters: an infix operator, written `n ⊕ m`
 
-An infix notation is left-associative and binds at the same level as `*`, `/`, and `%`. A prefix notation binds like unary `-`.
+An infix notation is left-associative and binds at the same level as `*`, `/`, and `%`. A prefix notation binds like unary `-`. An atom is the symbol alone, so `◇ ⊕ 1` is the infix `⊕` applied to the atom `◇` and `1`.
 
 `verify` checks each notation. The target must resolve to a function in that interface. The parameter count must be 0, 1, or 2. A use of the symbol must match that form. Each of those failures is a located error.
 
@@ -94,13 +96,15 @@ One rule per node:
 - `Nat`: `\mathbb{N}`
 - `i32`, `bool`, `string`: `\mathtt{i32}`, `\mathtt{bool}`, `\mathtt{string}`
 - slice `[]T`: `[T]`
-- names: the identifier
-- calls: `\operatorname{name}(args)`
+- names: the identifier, with `_` written as `\_`
+- calls: `\operatorname{name}(args)`, with `_` written as `\_`
 - `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`: `\land`, `\lor`, `\neg`, `\Rightarrow`, `\iff`, `\le`, `\ge`, `\ne`
 - `==`: `=`
 - `*`: `\cdot`
 - `%`: `\bmod`
-- notation atom, prefix, and infix: the declared symbol
+- notation atom, prefix, and infix: `\oplus` for `⊕`, `\star` for `⋆`, `\diamond` for `◇`; other symbols escape `$`, `^`, `~`, `_`, and the other LaTeX special characters
+- `\label{...}`: the node name, with `$`, `^`, `~`, and the other LaTeX special characters escaped; `_` stays as written
+- string literals: `\text{...}` with the same special-character escapes, including `\^{}` and `\textasciitilde{}`
 
 ## Build and run
 

@@ -72,6 +72,7 @@ class Parser:
         self.path = path
         self.interface = interface
         self.index = 0
+        self.notation_arity = _prescan_notation_arity(tokens)
 
     def parse_module(self) -> Module:
         module_tok = self._expect("module")
@@ -359,7 +360,7 @@ class Parser:
         left = self._parse_expr(level + 1)
         operators = LOWEST_FIRST[level]
         while self._peek().kind in operators or (
-            level == MUL_LEVEL and self._peek().kind == "symbol"
+            level == MUL_LEVEL and self._infix_notation(self._peek())
         ):
             op = self._bump()
             if op.kind == "symbol" and not self.interface:
@@ -380,10 +381,23 @@ class Parser:
             op = self._bump()
             if not self.interface:
                 self._fail(op, "notation is only allowed in an interface file")
+            arity = self.notation_arity.get(op.value)
+            if arity == 0:
+                return NotationAtom(op.value, self._span(op))
+            if arity == 2:
+                if self._peek().kind in EXPR_START:
+                    self._fail(op, f"infix notation {op.value} needs a left operand")
+                return NotationAtom(op.value, self._span(op))
             if self._peek().kind in EXPR_START:
                 return NotationPrefix(op.value, self._parse_unary(), self._span(op))
             return NotationAtom(op.value, self._span(op))
         return self._parse_postfix()
+
+    def _infix_notation(self, tok: Tok) -> bool:
+        if tok.kind != "symbol":
+            return False
+        arity = self.notation_arity.get(tok.value)
+        return arity is None or arity == 2
 
     def _parse_postfix(self) -> Expr:
         expr = self._parse_primary()
@@ -572,6 +586,56 @@ class Parser:
         if tok.kind == "symbol":
             return f"symbol {tok.value}"
         return f"'{tok.value}'"
+
+
+def _prescan_notation_arity(tokens: list[Tok]) -> dict[str, int]:
+    func_arity: dict[str, int] = {}
+    index = 0
+    while index < len(tokens):
+        tok = tokens[index]
+        if tok.kind == "fn" and index + 2 < len(tokens) and tokens[index + 1].kind == "ident":
+            name = tokens[index + 1].value
+            if tokens[index + 2].kind == "(":
+                func_arity[name] = _count_params(tokens, index + 2)
+        index += 1
+    arities: dict[str, int] = {}
+    index = 0
+    while index + 3 < len(tokens):
+        tok = tokens[index]
+        if (
+            tok.kind == "notation"
+            and tokens[index + 1].kind == "string"
+            and tokens[index + 2].kind == "=>"
+            and tokens[index + 3].kind == "ident"
+        ):
+            target = tokens[index + 3].value
+            if target in func_arity:
+                arities[tokens[index + 1].value] = func_arity[target]
+            index += 4
+            continue
+        index += 1
+    return arities
+
+
+def _count_params(tokens: list[Tok], open_index: int) -> int:
+    depth = 0
+    commas = 0
+    saw_param = False
+    index = open_index
+    while index < len(tokens):
+        kind = tokens[index].kind
+        if kind == "(":
+            depth += 1
+        elif kind == ")":
+            depth -= 1
+            if depth == 0:
+                return commas + 1 if saw_param else 0
+        elif depth == 1:
+            saw_param = True
+            if kind == ",":
+                commas += 1
+        index += 1
+    return 0
 
 
 def parse(text: str, path: str, interface: bool) -> Module:

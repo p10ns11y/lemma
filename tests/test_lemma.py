@@ -153,8 +153,59 @@ def test_latex_roundtrip(tmp: Path) -> None:
     expect("\\forall" in outputs[0], outputs[0])
     expect("\\exists" in outputs[0], outputs[0])
     expect("\\mathbb{N}" in outputs[0], outputs[0])
-    expect("⊕" in outputs[0], outputs[0])
-    expect("⋆" in outputs[0], outputs[0])
+    expect("\\oplus" in outputs[0], outputs[0])
+    expect("\\star" in outputs[0], outputs[0])
+
+
+def test_latex_escapes() -> None:
+    proc = subprocess.run(
+        ["./lemma", "latex", "examples/geom.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(r"\operatorname{sum\_manhattan}" in proc.stdout, proc.stdout)
+    expect(r"\label{sum_manhattan}" in proc.stdout, proc.stdout)
+    proc = subprocess.run(
+        ["./lemma", "latex", "tests/fixtures/latex_escape.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(r"\operatorname{sum\_x}" in proc.stdout, proc.stdout)
+    expect(r"\text{a\^{}b\textasciitilde{}c}" in proc.stdout, proc.stdout)
+    expect(r"\$" in proc.stdout, proc.stdout)
+    expect(r"\^{}" in proc.stdout, proc.stdout)
+    expect(r"\label{notation:\$}" in proc.stdout, proc.stdout)
+    expect(r"\label{notation:\^{}}" in proc.stdout, proc.stdout)
+
+
+def test_notation_atom_before_infix(tmp: Path) -> None:
+    source = (ROOT / "tests/fixtures/notation_atom.lmi").read_text(encoding="utf-8")
+    dest = tmp / "notation_atom.lmi"
+    dest.write_text(source, encoding="utf-8")
+    module = parse(source, "notation_atom.lmi", interface=True)
+    diagnostics = verify_interface(module)
+    expect(diagnostics == [], str(diagnostics))
+    spec = module.specs[0]
+    body = spec.body
+    expect(body.__class__.__name__ == "Binary", type(body).__name__)
+    right = body.right
+    expect(right.__class__.__name__ == "NotationInfix", type(right).__name__)
+    expect(right.symbol == "⊕", right.symbol)
+    expect(right.left.__class__.__name__ == "NotationAtom", type(right.left).__name__)
+    expect(right.left.symbol == "◇", right.left.symbol)
+    proc = subprocess.run(
+        ["./lemma", "latex", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(r"\diamond" in proc.stdout, proc.stdout)
+    expect(r"\oplus" in proc.stdout, proc.stdout)
 
 
 def test_notation_errors() -> None:
@@ -185,6 +236,7 @@ def test_exists_nat_are_two_tokens() -> None:
         _content_tokens("∃ℕ") == [("exists", "∃"), ("Nat", "ℕ")],
         str(_content_tokens("∃ℕ")),
     )
+    expect(_content_tokens("xℕ") == [("ident", "xℕ")], str(_content_tokens("xℕ")))
 
 
 def test_unicode_runtime_name(tmp: Path) -> None:
@@ -424,6 +476,8 @@ def main() -> int:
             lambda: test_unicode_runtime_name(tmp),
             lambda: test_fmt_unicode(tmp),
             lambda: test_latex_roundtrip(tmp),
+            lambda: test_latex_escapes(),
+            lambda: test_notation_atom_before_infix(tmp),
             lambda: test_notation_errors(),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
