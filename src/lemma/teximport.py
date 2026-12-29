@@ -41,6 +41,13 @@ from lemma.check import verify_interface
 from lemma.latex_chars import math_name_char, text_char
 from lemma.lex import is_ident_continue, is_ident_start
 from lemma.load import normalize
+from lemma.parse import (
+    DEPTH_ERROR,
+    I32_MAX_DIGITS,
+    I32_MIN_MAGNITUDE_DIGITS,
+    INT_RANGE_ERROR,
+    MAX_PARSE_DEPTH,
+)
 from lemma.symbols import SYMBOL_LATEX
 
 ENVIRONMENTS = {
@@ -145,7 +152,12 @@ def emit_load(path: str) -> int:
 
 
 def parse_tex(text: str, path: str) -> Module:
-    return _build_module(_read_blocks(Cursor(text, path)), path)
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, 20000))
+    try:
+        return _build_module(_read_blocks(Cursor(text, path)), path)
+    finally:
+        sys.setrecursionlimit(old_limit)
 
 
 def _read_blocks(cursor: Cursor) -> list[tuple[str, str | None, str, Span, Span]]:
@@ -460,10 +472,19 @@ def _parse_spec(
     parser.skip()
     quantifier = ""
     params: list[Param] = []
+    quant_span = None
     if parser.startswith_command("forall") or parser.startswith_command("exists"):
+        quant_span = parser.span()
         quantifier = parser.read_command()
         params = parser.read_quantified_params()
-    body = parser.parse_expr(0)
+    if quant_span is not None:
+        parser.enter_nest(quant_span)
+        try:
+            body = parser.parse_expr(0)
+        finally:
+            parser.leave_nest()
+    else:
+        body = parser.parse_expr(0)
     parser.expect_end()
     return SpecDecl(kind, label, params, body, span, span, quantifier)
 
@@ -489,6 +510,15 @@ class FormulaParser:
     ) -> None:
         self.cursor = Cursor(formula, path)
         self.origin = origin
+        self.depth = 0
+
+    def enter_nest(self, span: Span) -> None:
+        self.depth += 1
+        if self.depth > MAX_PARSE_DEPTH:
+            self.fail(DEPTH_ERROR, span)
+
+    def leave_nest(self) -> None:
+        self.depth -= 1
 
     def span(self) -> Span:
         line = self.origin.line
@@ -577,7 +607,15 @@ class FormulaParser:
             else:
                 self.read_command()
                 op = "!"
-            return Unary(op, self.parse_unary(), span)
+            self.enter_nest(span)
+            try:
+                if op == "-" and self._is_i32_min_literal():
+                    expr: Expr = self._parse_int_literal(allow_min_magnitude=True)
+                else:
+                    expr = self.parse_unary()
+                return Unary(op, expr, span)
+            finally:
+                self.leave_nest()
         if self.peek_command() in {"mathop", "mathord", "mathbin"}:
             return self._parse_notation_unary()
         return self.parse_postfix()
@@ -589,7 +627,11 @@ class FormulaParser:
         if ARITY_TAG[command] == 0:
             return NotationAtom(symbol, span)
         if ARITY_TAG[command] == 1:
-            return NotationPrefix(symbol, self.parse_unary(), span)
+            self.enter_nest(span)
+            try:
+                return NotationPrefix(symbol, self.parse_unary(), span)
+            finally:
+                self.leave_nest()
         self.fail(f"infix notation {symbol} needs a left operand", span)
         raise AssertionError("unreachable")
 
@@ -604,13 +646,23 @@ class FormulaParser:
                 field, field_span = self.read_mathit_name()
                 self.skip()
                 if self.peek() == "(" and isinstance(expr, Name):
+                    call_span = self.span()
                     self.cursor.advance()
-                    args = self._parse_args()
+                    self.enter_nest(call_span)
+                    try:
+                        args = self._parse_args()
+                    finally:
+                        self.leave_nest()
                     expr = Call(Select(expr.name, field, field_span), args, expr.span)
                     continue
                 if self.cursor.startswith("\\{") and isinstance(expr, Name):
+                    brace = self.span()
                     self.cursor.advance(2)
-                    fields = self._parse_struct_fields()
+                    self.enter_nest(brace)
+                    try:
+                        fields = self._parse_struct_fields()
+                    finally:
+                        self.leave_nest()
                     expr = StructLit(expr.name, field, fields, expr.span)
                     continue
                 expr = FieldAccess(expr, field, dot)
@@ -618,25 +670,39 @@ class FormulaParser:
             if self.peek() == "(":
                 if not isinstance(expr, Name):
                     self.fail("expected a function name")
+                call_span = self.span()
                 self.cursor.advance()
-                args = self._parse_args()
+                self.enter_nest(call_span)
+                try:
+                    args = self._parse_args()
+                finally:
+                    self.leave_nest()
                 expr = Call(expr, args, expr.span)
                 continue
             if self.cursor.startswith("\\{"):
                 if not isinstance(expr, Name):
                     self.fail("expected a struct name")
+                brace = self.span()
                 self.cursor.advance(2)
-                fields = self._parse_struct_fields()
+                self.enter_nest(brace)
+                try:
+                    fields = self._parse_struct_fields()
+                finally:
+                    self.leave_nest()
                 expr = StructLit(None, expr.name, fields, expr.span)
                 continue
             if self.peek() == "[":
                 bracket = self.span()
                 self.cursor.advance()
-                index = self.parse_expr(0)
-                self.skip()
-                if self.peek() != "]":
-                    self.fail("unbalanced delimiter")
-                self.cursor.advance()
+                self.enter_nest(bracket)
+                try:
+                    index = self.parse_expr(0)
+                    self.skip()
+                    if self.peek() != "]":
+                        self.fail("unbalanced delimiter")
+                    self.cursor.advance()
+                finally:
+                    self.leave_nest()
                 expr = Index(expr, index, bracket)
                 continue
             break
@@ -649,10 +715,7 @@ class FormulaParser:
         self.skip()
         span = self.span()
         if self.peek().isdigit():
-            start = self.cursor.index
-            while self.peek().isdigit():
-                self.cursor.advance()
-            return IntLit(int(self.cursor.text[start : self.cursor.index]), span)
+            return self._parse_int_literal()
         if self.startswith_command("mathrm"):
             value = self.read_mathrm()
             if value == "true":
@@ -664,43 +727,84 @@ class FormulaParser:
             name, name_span = self.read_mathit_name()
             self.skip()
             if self.peek() == "(":
+                call_span = self.span()
                 self.cursor.advance()
-                args = self._parse_args()
+                self.enter_nest(call_span)
+                try:
+                    args = self._parse_args()
+                finally:
+                    self.leave_nest()
                 return Call(Name(name, name_span), args, name_span)
             return Name(name, name_span)
         if self.startswith_command("text"):
             return StringLit(self.read_text(), span)
         if self.peek() == "(" or self.cursor.startswith("\\left"):
             self._consume_open_paren()
-            expr = self.parse_expr(0)
-            self.skip()
-            if not self._consume_close_paren():
-                self.fail("unbalanced delimiter")
-            return expr
+            self.enter_nest(span)
+            try:
+                expr = self.parse_expr(0)
+                self.skip()
+                if not self._consume_close_paren():
+                    self.fail("unbalanced delimiter")
+                return expr
+            finally:
+                self.leave_nest()
         if self.peek() == "[":
             self.cursor.advance()
-            elements: list[Expr] = []
-            self.skip()
-            if self.peek() != "]":
-                elements.append(self.parse_expr(0))
+            self.enter_nest(span)
+            try:
+                elements: list[Expr] = []
                 self.skip()
-                while self.peek() == ",":
-                    self.cursor.advance()
-                    self.skip()
-                    if self.peek() == "]":
-                        self.fail("expected an expression")
+                if self.peek() != "]":
                     elements.append(self.parse_expr(0))
                     self.skip()
-            if self.peek() != "]":
-                self.fail("unbalanced delimiter")
-            self.cursor.advance()
-            return SliceLit(elements, span)
+                    while self.peek() == ",":
+                        self.cursor.advance()
+                        self.skip()
+                        if self.peek() == "]":
+                            self.fail("expected an expression")
+                        elements.append(self.parse_expr(0))
+                        self.skip()
+                if self.peek() != "]":
+                    self.fail("unbalanced delimiter")
+                self.cursor.advance()
+                return SliceLit(elements, span)
+            finally:
+                self.leave_nest()
         if self.peek() == "\\":
             self.fail(f"unsupported macro \\{self.peek_command()}")
         if not self.peek():
             self.fail("expected an expression")
         self.fail(f"unexpected character {self.peek()}")
         raise AssertionError("unreachable")
+
+    def _is_i32_min_literal(self) -> bool:
+        saved = (self.cursor.index, self.cursor.line, self.cursor.column)
+        self.skip()
+        if not self.peek().isdigit():
+            self.cursor.index, self.cursor.line, self.cursor.column = saved
+            return False
+        start = self.cursor.index
+        while self.peek().isdigit():
+            self.cursor.advance()
+        digits = self.cursor.text[start : self.cursor.index].lstrip("0") or "0"
+        self.cursor.index, self.cursor.line, self.cursor.column = saved
+        return digits == I32_MIN_MAGNITUDE_DIGITS
+
+    def _parse_int_literal(self, allow_min_magnitude: bool = False) -> IntLit:
+        self.skip()
+        span = self.span()
+        start = self.cursor.index
+        while self.peek().isdigit():
+            self.cursor.advance()
+        digits = self.cursor.text[start : self.cursor.index].lstrip("0") or "0"
+        if allow_min_magnitude and digits == I32_MIN_MAGNITUDE_DIGITS:
+            return IntLit(2147483648, span)
+        if len(digits) > len(I32_MAX_DIGITS) or (
+            len(digits) == len(I32_MAX_DIGITS) and digits > I32_MAX_DIGITS
+        ):
+            self.fail(INT_RANGE_ERROR, span)
+        return IntLit(int(digits), span)
 
     def _parse_args(self) -> list[Expr]:
         args: list[Expr] = []

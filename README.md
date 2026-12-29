@@ -280,6 +280,8 @@ spacing     ::= (" " | tab | newline | "~" | "\," | "\;" | "\quad")*
 
 Any other macro, or an unbalanced delimiter, is a located error at `file:line:col` in the `.tex` source. That includes an unsupported macro, `\def`, `\newcommand`, an unknown environment, and ambiguous juxtaposition. The importer never drops a command, a delimiter, or a formula silently.
 
+The importer uses the same limits as the native parser. An integer literal whose value is outside the `i32` range reports `integer does not fit in i32` at the literal. The literal `2147483648` is in range only when a unary minus directly precedes it; whitespace between the minus and the literal is allowed. `-(2147483648)` is out of range. Nesting deeper than 256 reports `program is nested too deeply` at the construct that crossed the limit. Nesting counts parentheses, slice literals, calls, index brackets, struct literals, unary operators, quantifiers, and notation prefix forms. A flat chain of operators is parsed in a loop and does not add nesting.
+
 ```
 ./lemma load path/to/file.tex
 ```

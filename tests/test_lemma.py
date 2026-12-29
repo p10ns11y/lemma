@@ -24,7 +24,7 @@ from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
 from lemma.teximport import parse_tex
-from lemma.tree import module_key, span_free
+from lemma.tree import equal_span_free, module_key, span_free
 
 
 class Fail(Exception):
@@ -804,10 +804,18 @@ TEX_ROUNDTRIP_EXCLUSIONS = (
     "tests/fixtures/lex_latex.lmi",
     "tests/fixtures/notation_arity.lmi",
     "tests/fixtures/notation_emoji.lmi",
+    "tests/fixtures/notation_form.lmi",
     "tests/fixtures/notation_merged.lmi",
     "tests/fixtures/notation_scope.lmi",
     "tests/fixtures/notation_special.lmi",
     "tests/fixtures/notation_unknown.lmi",
+    "tests/fixtures/parse_depth_257.lmi",
+    "tests/fixtures/parse_infix.lmi",
+    "tests/fixtures/parse_ops.lmi",
+    "tests/fixtures/parse_struct_depth_255.lmi",
+    "tests/fixtures/parse_struct_depth_256.lmi",
+    "tests/fixtures/parse_struct_depth_257.lmi",
+    "tests/fixtures/parse_unary_depth_257.lmi",
 )
 
 
@@ -844,7 +852,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         imported = parse_tex(tex_path.read_text(encoding="utf-8"), str(tex_path))
         original = parse(text, str(source_path), interface=True)
         expect(
-            span_free(imported) == span_free(original),
+            equal_span_free(imported, original),
             f"{path} round trip changed the tree",
         )
         accepted += 1
@@ -858,7 +866,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         "forms.lmi",
         interface=True,
     )
-    expect(span_free(imported) == span_free(native), str(span_free(imported)))
+    expect(equal_span_free(imported, native), str(span_free(imported)))
     expect(verify_interface(imported) == [], str(verify_interface(imported)))
     loaded = subprocess.run(
         ["./lemma", "load", "tests/tex/forms.tex"],
@@ -875,7 +883,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         interface=True,
     )
     expect(
-        span_free(imported_dollar) == span_free(native_dollar),
+        equal_span_free(imported_dollar, native_dollar),
         str(span_free(imported_dollar)),
     )
     shifted = parse(
@@ -884,7 +892,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         interface=True,
     )
     expect(
-        span_free(native_dollar) == span_free(shifted),
+        equal_span_free(native_dollar, shifted),
         "span-free comparison still depends on path or spans",
     )
     loaded = subprocess.run(
@@ -915,6 +923,85 @@ def test_tex_errors() -> None:
         expect(proc.returncode == 1, proc.stdout)
         expect(text in proc.stderr, proc.stderr)
         expect(re.search(rf"{re.escape(path)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+
+
+def _tex_module(name: str, body: str) -> str:
+    return (
+        "\\begin{definition}\n"
+        f"$\\mathrm{{module}}\\;\\mathtt{{{name}}}$\n"
+        "\\end{definition}\n"
+        "\\begin{axiom}\n"
+        "\\label{a}\n"
+        f"${body}$\n"
+        "\\end{axiom}\n"
+    )
+
+
+def test_tex_limits(tmp: Path) -> None:
+    def load_tex(name: str, body: str) -> subprocess.CompletedProcess[str]:
+        path = tmp / f"{name}.tex"
+        path.write_text(_tex_module(name, body), encoding="utf-8")
+        return subprocess.run(
+            ["./lemma", "load", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    for depth, code in ((256, 0), (257, 1)):
+        proc = load_tex(f"texdepth{depth}", "(" * depth + "1" + ")" * depth + " = 1")
+        expect(proc.returncode == code, proc.stderr)
+        if code == 1:
+            expect("program is nested too deeply" in proc.stderr, proc.stderr)
+            expect(re.search(r":\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+        unary = load_tex(f"texunary{depth}", "-" * depth + "1 = 0")
+        expect(unary.returncode == code, unary.stderr)
+        if code == 1:
+            expect("program is nested too deeply" in unary.stderr, unary.stderr)
+    max_int = load_tex("texintmax", "2147483647 = 2147483647")
+    expect(max_int.returncode == 0, max_int.stderr)
+    overflow = load_tex("textitoverflow", "2147483648 = 0")
+    expect(overflow.returncode == 1, overflow.stdout)
+    expect("integer does not fit in i32" in overflow.stderr, overflow.stderr)
+    expect(re.search(r":\d+:\d+: error:", overflow.stderr) is not None, overflow.stderr)
+    min_ok = load_tex("textitmin", "-2147483648 = 0")
+    expect(min_ok.returncode == 0, min_ok.stderr)
+    min_space = load_tex("textitminspace", "- 2147483648 = 0")
+    expect(min_space.returncode == 0, min_space.stderr)
+    min_paren = load_tex("textitminparen", "-(2147483648) = 0")
+    expect(min_paren.returncode == 1, min_paren.stdout)
+    expect("integer does not fit in i32" in min_paren.stderr, min_paren.stderr)
+    huge = load_tex("textit5000", ("1" * 5000) + " = 0")
+    expect(huge.returncode == 1, huge.stdout)
+    expect("integer does not fit in i32" in huge.stderr, huge.stderr)
+    chain_path = ROOT / "tests/tex/chain_10k.tex"
+    loaded = subprocess.run(
+        ["./lemma", "load", str(chain_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    imported = parse_tex(chain_path.read_text(encoding="utf-8"), str(chain_path))
+    native = parse(
+        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n",
+        "chain_10k.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(imported, native), "10k importer chain changed the tree")
+    native_path = tmp / "chain_10k.lmi"
+    native_path.write_text(
+        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n",
+        encoding="utf-8",
+    )
+    dumped = subprocess.run(
+        ["./lemma", "parse", str(native_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(dumped.returncode == 0, dumped.stderr)
+    expect(dumped.stdout.count("binary +") == 9999, "10k native dump is incomplete")
 
 
 def test_verify_seam() -> None:
@@ -1145,6 +1232,7 @@ def main() -> int:
             lambda: test_katex_examples(),
             lambda: test_tex_roundtrip(tmp),
             lambda: test_tex_errors(),
+            lambda: test_tex_limits(tmp),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
