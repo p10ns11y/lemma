@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import fields, is_dataclass
+
 from lemma.ast import (
     Binary,
     BoolLit,
@@ -24,9 +26,89 @@ from lemma.ast import (
     StringLit,
     StructDecl,
     StructLit,
+    Span,
     TypeRef,
     Unary,
 )
+
+
+SPAN_FIELDS = {"span", "name_span", "target_span"}
+
+
+def span_free(value: object) -> object:
+    """Return a tree with span fields, Span values, and Module.path removed."""
+    done: dict[int, object] = {}
+    stack: list[tuple[object, bool]] = [(value, False)]
+    while stack:
+        node, ready = stack.pop()
+        if not ready:
+            if isinstance(node, Span):
+                done[id(node)] = None
+                continue
+            if is_dataclass(node) and not isinstance(node, type):
+                stack.append((node, True))
+                for field in reversed(fields(node)):
+                    if field.name in SPAN_FIELDS:
+                        continue
+                    if field.name == "path" and isinstance(node, Module):
+                        continue
+                    stack.append((getattr(node, field.name), False))
+                continue
+            if isinstance(node, list):
+                stack.append((node, True))
+                for item in reversed(node):
+                    stack.append((item, False))
+                continue
+            if isinstance(node, tuple):
+                stack.append((node, True))
+                for item in reversed(node):
+                    if not isinstance(item, Span):
+                        stack.append((item, False))
+                continue
+            done[id(node)] = node
+            continue
+        if is_dataclass(node) and not isinstance(node, type):
+            kept: list[tuple[str, object]] = []
+            for field in fields(node):
+                if field.name in SPAN_FIELDS:
+                    continue
+                if field.name == "path" and isinstance(node, Module):
+                    continue
+                kept.append((field.name, done[id(getattr(node, field.name))]))
+            done[id(node)] = (type(node).__name__, tuple(kept))
+            continue
+        if isinstance(node, list):
+            done[id(node)] = [done[id(item)] for item in node]
+            continue
+        if isinstance(node, tuple):
+            done[id(node)] = tuple(
+                done[id(item)] for item in node if not isinstance(item, Span)
+            )
+            continue
+        done[id(node)] = node
+    return done[id(value)]
+
+
+def equal_span_free(left: object, right: object) -> bool:
+    """Compare two trees after span_free, without recursing on long chains."""
+    stack = [(span_free(left), span_free(right))]
+    while stack:
+        a, b = stack.pop()
+        if type(a) is not type(b):
+            return False
+        if isinstance(a, list):
+            if len(a) != len(b):
+                return False
+            stack.extend(zip(a, b, strict=True))
+            continue
+        if isinstance(a, tuple):
+            if len(a) != len(b):
+                return False
+            stack.extend(zip(a, b, strict=True))
+            continue
+        if a != b:
+            return False
+    return True
 
 
 def module_key(module: Module) -> tuple[object, ...]:

@@ -23,7 +23,8 @@ from lemma.symbols import SYMBOL_LATEX
 from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
-from lemma.tree import module_key
+from lemma.teximport import parse_tex
+from lemma.tree import equal_span_free, module_key, span_free
 
 
 class Fail(Exception):
@@ -784,6 +785,495 @@ def _render_text(node: str, script: Path, text: str) -> None:
     expect(rendered.returncode == 0, rendered.stderr or rendered.stdout)
 
 
+def _accepted_latex(path: Path) -> str | None:
+    proc = subprocess.run(
+        ["./lemma", "latex", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+# Interface files lemma latex cannot print. latex_cjk.lmi is excluded because
+# the name 漢字 cannot be rendered. The other files are refused before printing.
+TEX_ROUNDTRIP_EXCLUSIONS = (
+    "tests/fixtures/latex_cjk.lmi",
+    "tests/fixtures/lex_latex.lmi",
+    "tests/fixtures/notation_arity.lmi",
+    "tests/fixtures/notation_emoji.lmi",
+    "tests/fixtures/notation_form.lmi",
+    "tests/fixtures/notation_merged.lmi",
+    "tests/fixtures/notation_scope.lmi",
+    "tests/fixtures/notation_special.lmi",
+    "tests/fixtures/notation_unknown.lmi",
+    "tests/fixtures/parse_depth_257.lmi",
+    "tests/fixtures/parse_infix.lmi",
+    "tests/fixtures/parse_ops.lmi",
+    "tests/fixtures/parse_struct_depth_255.lmi",
+    "tests/fixtures/parse_struct_depth_256.lmi",
+    "tests/fixtures/parse_struct_depth_257.lmi",
+    "tests/fixtures/parse_unary_depth_257.lmi",
+)
+
+
+def test_tex_roundtrip(tmp: Path) -> None:
+    accepted = 0
+    paths = sorted((ROOT / "examples").glob("*.lmi")) + sorted(
+        (ROOT / "tests/fixtures").glob("*.lmi")
+    )
+    expect(paths, "no interface files")
+    seen_exclusions: list[str] = []
+    for path in paths:
+        relative = str(path.relative_to(ROOT))
+        source_path = path
+        text = path.read_text(encoding="utf-8")
+        if path.name.startswith("roundtrip_"):
+            source_path = tmp / "roundtrip.lmi"
+            text = text.replace(f"module {path.stem}", "module roundtrip")
+            source_path.write_text(text, encoding="utf-8")
+        latex = _accepted_latex(source_path)
+        if relative in TEX_ROUNDTRIP_EXCLUSIONS:
+            expect(latex is None, f"{relative} was expected to stay unprinted")
+            seen_exclusions.append(relative)
+            continue
+        expect(latex is not None, f"{relative} could not be printed")
+        tex_path = tmp / f"{source_path.stem}.tex"
+        tex_path.write_text(latex, encoding="utf-8")
+        loaded = subprocess.run(
+            ["./lemma", "load", str(tex_path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(loaded.returncode == 0, f"{relative}\n{loaded.stderr}")
+        imported = parse_tex(tex_path.read_text(encoding="utf-8"), str(tex_path))
+        original = parse(text, str(source_path), interface=True)
+        expect(
+            equal_span_free(imported, original),
+            f"{path} round trip changed the tree",
+        )
+        accepted += 1
+    expect(tuple(seen_exclusions) == TEX_ROUNDTRIP_EXCLUSIONS, str(seen_exclusions))
+    expect(accepted > 0, "no interface accepted by lemma latex")
+    forms = (ROOT / "tests/tex/forms.tex").read_text(encoding="utf-8")
+    imported = parse_tex(forms, "tests/tex/forms.tex")
+    native = parse(
+        "module forms\n\nfn f(x: i32) -> i32\n\n"
+        "invariant pos: ∀ x: i32. (f(x) ≥ 0) ⇒ true ∨ false\n",
+        "forms.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(imported, native), str(span_free(imported)))
+    expect(verify_interface(imported) == [], str(verify_interface(imported)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/forms.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    dollar = (ROOT / "tests/tex/latex_dollar.tex").read_text(encoding="utf-8")
+    imported_dollar = parse_tex(dollar, "tests/tex/latex_dollar.tex")
+    native_dollar = parse(
+        (ROOT / "tests/fixtures/latex_dollar.lmi").read_text(encoding="utf-8"),
+        "latex_dollar.lmi",
+        interface=True,
+    )
+    expect(
+        equal_span_free(imported_dollar, native_dollar),
+        str(span_free(imported_dollar)),
+    )
+    shifted = parse(
+        (ROOT / "tests/fixtures/latex_dollar.lmi").read_text(encoding="utf-8"),
+        "other/latex_dollar.lmi",
+        interface=True,
+    )
+    expect(
+        equal_span_free(native_dollar, shifted),
+        "span-free comparison still depends on path or spans",
+    )
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/latex_dollar.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    commented = parse_tex(
+        (ROOT / "tests/tex/commented_axiom.tex").read_text(encoding="utf-8"),
+        "tests/tex/commented_axiom.tex",
+    )
+    expect([spec.name for spec in commented.specs] == ["kept"], str(commented.specs))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/commented_axiom.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    percent = parse_tex(
+        (ROOT / "tests/tex/percent_text.tex").read_text(encoding="utf-8"),
+        "tests/tex/percent_text.tex",
+    )
+    native_percent = parse(
+        'module percent_text\n\nfn tag(s: string) -> bool\n\naxiom tagged: tag("100%")\n',
+        "percent_text.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(percent, native_percent), str(span_free(percent)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/percent_text.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    prose = parse_tex(
+        (ROOT / "tests/tex/prose_math.tex").read_text(encoding="utf-8"),
+        "tests/tex/prose_math.tex",
+    )
+    expect([spec.name for spec in prose.specs] == ["kept"], str(prose.specs))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/prose_math.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    spaced = parse_tex(
+        (ROOT / "tests/tex/spaced_call.tex").read_text(encoding="utf-8"),
+        "tests/tex/spaced_call.tex",
+    )
+    native_spaced = parse(
+        "module spaced_call\n\nfn f(n: i32) -> i32\n\n"
+        "axiom same: forall n: i32. f(n) == f(n)\n",
+        "spaced_call.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(spaced, native_spaced), str(span_free(spaced)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/spaced_call.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    display_backslash = parse_tex(
+        (ROOT / "tests/tex/display_text_backslash.tex").read_text(encoding="utf-8"),
+        "tests/tex/display_text_backslash.tex",
+    )
+    native_backslash = parse(
+        'module display_text_backslash\n\nfn tag(s: string) -> bool\n\n'
+        'axiom raw: tag("end \\\\] here")\n',
+        "display_text_backslash.lmi",
+        interface=True,
+    )
+    expect(
+        equal_span_free(display_backslash, native_backslash),
+        str(span_free(display_backslash)),
+    )
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/display_text_backslash.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    for relative in (
+        "tests/tex/comment_outside.tex",
+        "tests/tex/comment_math.tex",
+        "tests/tex/comment_decl.tex",
+        "tests/tex/percent_literal.tex",
+    ):
+        loaded = subprocess.run(
+            ["./lemma", "load", relative],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(loaded.returncode == 0, f"{relative}\n{loaded.stderr}")
+    commented_math = parse_tex(
+        (ROOT / "tests/tex/comment_math.tex").read_text(encoding="utf-8"),
+        "tests/tex/comment_math.tex",
+    )
+    native_one = parse(
+        "module comment_math\n\naxiom kept: 1 == 1\n",
+        "comment_math.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(commented_math, native_one), str(span_free(commented_math)))
+    hidden = parse_tex(
+        (ROOT / "tests/tex/comment_decl.tex").read_text(encoding="utf-8"),
+        "tests/tex/comment_decl.tex",
+    )
+    expect([spec.name for spec in hidden.specs] == ["kept"], str(hidden.specs))
+    commented_text = parse_tex(
+        (ROOT / "tests/tex/text_comment.tex").read_text(encoding="utf-8"),
+        "tests/tex/text_comment.tex",
+    )
+    native_joined = parse(
+        'module text_comment\n\nfn tag(s: string) -> bool\n\n'
+        'axiom joined: tag("helloworld")\n',
+        "text_comment.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(commented_text, native_joined), str(span_free(commented_text)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/text_comment.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+
+
+def test_tex_errors() -> None:
+    cases = [
+        ("tests/tex/unsupported.tex", "unsupported macro \\operatorname", None),
+        ("tests/tex/def.tex", "unsupported macro \\def", None),
+        ("tests/tex/newcommand.tex", "unsupported macro \\newcommand", None),
+        ("tests/tex/unbalanced.tex", "unbalanced delimiter", None),
+        ("tests/tex/unknown_env.tex", "unknown environment proof", None),
+        ("tests/tex/juxtaposition.tex", "ambiguous juxtaposition", None),
+        ("tests/tex/nested_slice.tex", "expected ']', found '['", None),
+        ("tests/tex/bad_label.tex", "invalid name a{b", "5:1"),
+        ("tests/tex/unicode_digit.tex", "unexpected character '²'", None),
+        ("tests/tex/digit_super.tex", "unexpected character '²'", None),
+        ("tests/tex/digit_arabic.tex", "unexpected character '١'", None),
+        ("tests/tex/empty_label.tex", "invalid name", "5:1"),
+        ("tests/tex/label_brace.tex", "invalid name a{b", "5:1"),
+        ("tests/tex/label_dollar.tex", "invalid name a$b", "5:1"),
+        ("tests/tex/label_percent.tex", "unterminated \\label", None),
+        ("tests/tex/comment_text.tex", "unbalanced math delimiter", None),
+        ("tests/tex/display_text_bracket.tex", "unsupported macro \\]", None),
+        ("tests/tex/slice_depth_255.tex", "expected ']', found '['", None),
+        ("tests/tex/slice_depth_256.tex", "expected ']', found '['", None),
+        ("tests/tex/slice_depth_257.tex", "program is nested too deeply", None),
+        ("tests/tex/prose_dollar_before.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_dollar_after.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_wrap_inline.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_wrap_display.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_text_unclosed.tex", "unbalanced math delimiter", None),
+    ]
+    for path, text, where in cases:
+        proc = subprocess.run(
+            ["./lemma", "load", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout)
+        expect(text in proc.stderr, proc.stderr)
+        expect(re.search(rf"{re.escape(path)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+        if where is not None:
+            expect(f"{path}:{where}: error:" in proc.stderr, proc.stderr)
+
+
+def _tex_module(name: str, body: str) -> str:
+    return (
+        "\\begin{definition}\n"
+        f"$\\mathrm{{module}}\\;\\mathtt{{{name}}}$\n"
+        "\\end{definition}\n"
+        "\\begin{axiom}\n"
+        "\\label{a}\n"
+        f"${body}$\n"
+        "\\end{axiom}\n"
+    )
+
+
+def test_tex_limits(tmp: Path) -> None:
+    def load_tex(name: str, body: str) -> subprocess.CompletedProcess[str]:
+        path = tmp / f"{name}.tex"
+        path.write_text(_tex_module(name, body), encoding="utf-8")
+        return subprocess.run(
+            ["./lemma", "load", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    native_depth = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_depth_257.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(native_depth.returncode == 1, native_depth.stdout)
+    expect("program is nested too deeply" in native_depth.stderr, native_depth.stderr)
+    for depth, code in ((255, 0), (256, 0), (257, 1)):
+        relative = f"tests/tex/tex_depth_{depth}.tex"
+        path = ROOT / relative
+        proc = subprocess.run(
+            ["./lemma", "load", relative],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == code, proc.stderr)
+        if code == 0:
+            imported = parse_tex(path.read_text(encoding="utf-8"), relative)
+            native = parse(
+                f"module tex_depth_{depth}\n\naxiom a: "
+                + "(" * depth
+                + "1"
+                + ")" * depth
+                + " == 1\n",
+                f"tex_depth_{depth}.lmi",
+                interface=True,
+            )
+            expect(
+                equal_span_free(imported, native),
+                f"tex_depth_{depth} changed the tree",
+            )
+        else:
+            expect("program is nested too deeply" in proc.stderr, proc.stderr)
+            expect(
+                "program is nested too deeply" in native_depth.stderr,
+                native_depth.stderr,
+            )
+            expect(
+                re.search(rf"{re.escape(relative)}:\d+:\d+: error:", proc.stderr)
+                is not None,
+                proc.stderr,
+            )
+        unary = load_tex(f"texunary{depth}", "-" * depth + "1 = 0")
+        expect(unary.returncode == code, unary.stderr)
+        if code == 1:
+            expect("program is nested too deeply" in unary.stderr, unary.stderr)
+    max_int = load_tex("texintmax", "2147483647 = 2147483647")
+    expect(max_int.returncode == 0, max_int.stderr)
+    overflow = load_tex("textitoverflow", "2147483648 = 0")
+    expect(overflow.returncode == 1, overflow.stdout)
+    expect("integer does not fit in i32" in overflow.stderr, overflow.stderr)
+    expect(re.search(r":\d+:\d+: error:", overflow.stderr) is not None, overflow.stderr)
+    min_ok = load_tex("textitmin", "-2147483648 = 0")
+    expect(min_ok.returncode == 0, min_ok.stderr)
+    min_space = load_tex("textitminspace", "- 2147483648 = 0")
+    expect(min_space.returncode == 0, min_space.stderr)
+    min_paren = load_tex("textitminparen", "-(2147483648) = 0")
+    expect(min_paren.returncode == 1, min_paren.stdout)
+    expect("integer does not fit in i32" in min_paren.stderr, min_paren.stderr)
+    huge = load_tex("textit5000", ("1" * 5000) + " = 0")
+    expect(huge.returncode == 1, huge.stdout)
+    expect("integer does not fit in i32" in huge.stderr, huge.stderr)
+
+
+def test_tex_chain_10k(tmp: Path) -> None:
+    relative = "tests/tex/chain_10k.tex"
+    chain_path = ROOT / relative
+    loaded = subprocess.run(
+        ["./lemma", "load", relative],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    expect("RecursionError" not in loaded.stderr, loaded.stderr)
+    try:
+        imported = parse_tex(chain_path.read_text(encoding="utf-8"), relative)
+    except RecursionError as err:
+        raise Fail(f"10k importer chain raised RecursionError: {err}") from err
+    native_source = (
+        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n"
+    )
+    native = parse(native_source, "chain_10k.lmi", interface=True)
+    expect(equal_span_free(imported, native), "10k importer chain changed the tree")
+    native_path = tmp / "chain_10k.lmi"
+    native_path.write_text(native_source, encoding="utf-8")
+    dumped = subprocess.run(
+        ["./lemma", "parse", str(native_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(dumped.returncode == 0, dumped.stderr)
+    expect(dumped.stdout.count("binary +") == 9999, "10k native dump is incomplete")
+    started = time.perf_counter()
+    timed = subprocess.run(
+        ["./lemma", "load", relative],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    elapsed = time.perf_counter() - started
+    expect(timed.returncode == 0, timed.stderr)
+    expect(elapsed < 1, f"10k importer chain took {elapsed:.3f}s")
+
+
+def test_tex_review_cases(tmp: Path) -> None:
+    def load_text(name: str, text: str) -> subprocess.CompletedProcess[str]:
+        path = tmp / f"{name}.tex"
+        path.write_text(text, encoding="utf-8")
+        return subprocess.run(
+            ["./lemma", "load", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    empty = load_text(
+        "emptylabel",
+        _tex_module("emptylabel", "1 = 1").replace("\\label{a}", "\\label{}"),
+    )
+    expect(empty.returncode == 1, empty.stdout)
+    expect("invalid name" in empty.stderr, empty.stderr)
+    expect(":5:1: error:" in empty.stderr, empty.stderr)
+    dollar = load_text(
+        "dollarlabel",
+        _tex_module("dollarlabel", "1 = 1").replace("\\label{a}", "\\label{a$b}"),
+    )
+    expect(dollar.returncode == 1, dollar.stdout)
+    expect("invalid name a$b" in dollar.stderr, dollar.stderr)
+    expect(":5:1: error:" in dollar.stderr, dollar.stderr)
+    percent_label = load_text(
+        "percentlabel",
+        _tex_module("percentlabel", "1 = 1").replace("\\label{a}", "\\label{a\\%b}"),
+    )
+    expect(percent_label.returncode == 1, percent_label.stdout)
+    expect("invalid name a%b" in percent_label.stderr, percent_label.stderr)
+    expect(":5:1: error:" in percent_label.stderr, percent_label.stderr)
+    arabic = load_text("arabicdigit", _tex_module("arabicdigit", "١ = 1"))
+    expect(arabic.returncode == 1, arabic.stdout)
+    expect("unexpected character '١'" in arabic.stderr, arabic.stderr)
+    raw_percent = load_text(
+        "rawpercent",
+        "\\begin{definition}\n"
+        "$\\mathrm{module}\\;\\mathtt{rawpercent}$\n"
+        "\\end{definition}\n"
+        "\\begin{definition}\n"
+        "\\label{tag}\n"
+        "$\\mathit{tag}(\\mathit{s}: \\mathtt{string}) \\to \\mathtt{bool}$\n"
+        "\\end{definition}\n"
+        "\\begin{axiom}\n"
+        "\\label{tagged}\n"
+        "$\\mathit{tag}(\\text{100%})$\n"
+        "\\end{axiom}\n",
+    )
+    expect(raw_percent.returncode == 1, raw_percent.stdout)
+    expect(re.search(r":\d+:\d+: error:", raw_percent.stderr) is not None, raw_percent.stderr)
+    nested = load_text(
+        "deepslice",
+        "\\begin{definition}\n"
+        "$\\mathrm{module}\\;\\mathtt{deepslice}$\n"
+        "\\end{definition}\n"
+        "\\begin{definition}\n"
+        "\\label{f}\n"
+        "$\\mathit{f}(\\mathit{x}: "
+        + "[" * 30000
+        + "\\mathtt{i32}"
+        + "]" * 30000
+        + ") \\to \\mathtt{i32}$\n"
+        "\\end{definition}\n",
+    )
+    expect(nested.returncode == 1, nested.stdout)
+    expect("RecursionError" not in nested.stderr, nested.stderr)
+    expect("program is nested too deeply" in nested.stderr, nested.stderr)
+    expect(re.search(r":\d+:\d+: error:", nested.stderr) is not None, nested.stderr)
+
+
 def test_verify_seam() -> None:
     hello = load_program("examples/hello.lm")
     expect(hello.program is not None, str(hello.diagnostics))
@@ -1010,6 +1500,11 @@ def main() -> int:
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),
             lambda: test_katex_examples(),
+            lambda: test_tex_roundtrip(tmp),
+            lambda: test_tex_errors(),
+            lambda: test_tex_limits(tmp),
+            lambda: test_tex_chain_10k(tmp),
+            lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
