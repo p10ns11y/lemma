@@ -13,12 +13,9 @@ from lemma.ast import (
     Diagnostic,
     EnumDecl,
     Expr,
-    Escape,
     FieldAccess,
     Fold,
-    Forever,
     Func,
-    If,
     Index,
     IntLit,
     LocatedError,
@@ -39,10 +36,9 @@ from lemma.ast import (
     StructLit,
     TypeRef,
     Unary,
-    While,
     format_diagnostic,
 )
-from lemma.check import verify_interface
+from lemma.check import interface_escape_reasons, source_escapes, verify_interface
 from lemma.latex_chars import math_name_char, text_char
 from lemma.lex import ESCAPES
 from lemma.load import normalize
@@ -111,18 +107,6 @@ def emit_latex(path: str, as_json: bool = False) -> int:
         print(format_diagnostic(err.diagnostic, {display: text}), file=sys.stderr)
         return 1
     diagnostics = verify_interface(module) if Path(path).suffix == ".lmi" else []
-    source_module = module
-    if Path(path).suffix == ".lmi":
-        sibling = Path(path).with_suffix(".lm")
-        if sibling.is_file():
-            try:
-                source_module = parse(
-                    sibling.read_text(encoding="utf-8"),
-                    normalize(sibling),
-                    interface=False,
-                )
-            except (OSError, UnicodeError, LocatedError):
-                source_module = module
     diagnostics.extend(check_latex(module, text))
     if diagnostics:
         sources = {display: text}
@@ -130,14 +114,14 @@ def emit_latex(path: str, as_json: bool = False) -> int:
             print(format_diagnostic(diagnostic, sources), file=sys.stderr)
         return 1
     if as_json:
-        sys.stdout.write(json.dumps(formula_list(module, source_module), ensure_ascii=False))
+        sys.stdout.write(json.dumps(formula_list(module), ensure_ascii=False))
         sys.stdout.write("\n")
         return 0
-    sys.stdout.write(print_module(module, source_module))
+    sys.stdout.write(print_module(module))
     return 0
 
 
-def formula_list(module: Module, escape_module: Module | None = None) -> list[str]:
+def formula_list(module: Module) -> list[str]:
     arity = {func.name: len(func.params) for func in module.funcs}
     formulas = [_module_formula(module)]
     for decl in module.structs:
@@ -149,13 +133,15 @@ def formula_list(module: Module, escape_module: Module | None = None) -> list[st
     for decl in module.notations:
         formulas.append(_notation_formula(decl, arity.get(decl.target, 0)))
     for spec in module.specs:
+        if _escape_axiom(spec):
+            continue
         formulas.append(_spec_body(spec))
-    for index, reason in enumerate(_escapes(escape_module or module), 1):
+    for index, reason in enumerate(_escape_reasons(module), 1):
         formulas.append(rf"\mathrm{{escape}}\;\text{{{_escape_chars(reason)}}}")
     return formulas
 
 
-def print_module(module: Module, escape_module: Module | None = None) -> str:
+def print_module(module: Module) -> str:
     blocks = [
         _environment("definition", "module", _module_formula(module)),
     ]
@@ -175,9 +161,11 @@ def print_module(module: Module, escape_module: Module | None = None) -> str:
             )
         )
     for spec in module.specs:
+        if _escape_axiom(spec):
+            continue
         env = "axiom" if spec.kind == "axiom" else "lemma"
         blocks.append(_environment(env, spec.name, _spec_body(spec)))
-    for index, reason in enumerate(_escapes(escape_module or module), 1):
+    for index, reason in enumerate(_escape_reasons(module), 1):
         blocks.append(
             _environment(
                 "axiom",
@@ -188,24 +176,15 @@ def print_module(module: Module, escape_module: Module | None = None) -> str:
     return "\n".join(blocks) + "\n"
 
 
-def _escapes(module: Module) -> list[str]:
-    found: list[str] = []
-    stack: list[object] = []
-    for func in module.funcs:
-        if func.body:
-            stack.extend(reversed(func.body))
-    while stack:
-        stmt = stack.pop()
-        if isinstance(stmt, Escape):
-            found.append(stmt.reason)
-            stack.extend(reversed(stmt.body))
-        elif isinstance(stmt, If):
-            if stmt.else_body is not None:
-                stack.extend(reversed(stmt.else_body))
-            stack.extend(reversed(stmt.then_body))
-        elif isinstance(stmt, (While, Forever)):
-            stack.extend(reversed(stmt.body))
-    return found
+def _escape_axiom(spec: SpecDecl) -> bool:
+    return spec.kind == "axiom" and isinstance(spec.body, StringLit)
+
+
+def _escape_reasons(module: Module) -> list[str]:
+    declared = interface_escape_reasons(module)
+    if declared or (module.funcs and all(func.body is None for func in module.funcs)):
+        return declared
+    return [stmt.reason for stmt in source_escapes(module)]
 
 
 def _module_formula(module: Module) -> str:

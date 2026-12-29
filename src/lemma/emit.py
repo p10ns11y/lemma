@@ -33,6 +33,7 @@ from lemma.ast import (
     While,
 )
 from lemma.check import (
+    cyclic_functions,
     is_enum_type,
     is_option_type,
     is_slice_type,
@@ -461,6 +462,7 @@ class _Emitter:
         self.temps = 0
         self.func: Func | None = None
         self.measure_name = ""
+        self.cycles = cyclic_functions(program)
 
     def fresh(self, ty: str | None) -> str:
         if ty is None:
@@ -641,9 +643,9 @@ class _Emitter:
         elif node.op == "prod":
             writer.line(f"if (__builtin_mul_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}")
         elif node.op == "forall":
-            writer.line(f"if (!({body})) {{ {result} = false; break; }}")
+            writer.line(f"if (!({body})) {{ {result} = false; }}")
         elif node.op == "exists":
-            writer.line(f"if ({body}) {{ {result} = true; break; }}")
+            writer.line(f"if ({body}) {{ {result} = true; }}")
         elif node.op == "max":
             writer.line(f"if (!{started}) {{ {result} = {body}; {started} = true; }}")
             writer.line(f"else if ({body} > {result}) {{ {result} = {body}; }}")
@@ -681,12 +683,20 @@ class _Emitter:
             return
         measure = _subst_params(target.decreases, target, rendered)
         self.writer.line(f"if (({measure}) < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
-        same = (
-            isinstance(callee, Name)
-            and self.func is not None
-            and callee.name == self.func.name
+        callee_key: tuple[str, str] | None = None
+        if isinstance(callee, Name):
+            callee_key = (self.module, callee.name)
+        elif isinstance(callee, Select):
+            callee_key = (callee.module, callee.name)
+        caller = (self.module, self.func.name) if self.func is not None else None
+        same_cycle = (
+            caller is not None
+            and callee_key is not None
+            and caller in self.cycles
+            and callee_key in self.cycles
+            and self.cycles[caller] == self.cycles[callee_key]
         )
-        if same and self.measure_name:
+        if same_cycle and self.measure_name:
             self.writer.line(
                 f"if (({measure}) >= {self.measure_name}) {{ lm_trap(\"decreases measure did not fall\"); }}"
             )

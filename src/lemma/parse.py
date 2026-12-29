@@ -452,6 +452,10 @@ class Parser:
         reason = self._bump()
         if reason.value == "":
             self._fail(reason, "escape needs a reason string")
+        if "*/" in reason.value:
+            self._fail(reason, "escape reason cannot contain */")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in reason.value):
+            self._fail(reason, "escape reason cannot contain a control character")
         self._expect("newline")
         indent = self._expect("indent")
         self._enter_nest(indent)

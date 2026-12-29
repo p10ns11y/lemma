@@ -244,6 +244,7 @@ class Checker:
             self._check_forever_placement(name, pair.source)
             for func in pair.source.funcs:
                 self._check_function(func)
+            self._check_interface_escapes(name, pair)
 
     def check_specs(self) -> None:
         self.in_spec = True
@@ -344,6 +345,17 @@ class Checker:
                 frame.types[param.name] = ty
                 frame.assigned.add(param.name)
             self.frames = [frame]
+            if (
+                spec.kind == "axiom"
+                and self.in_interface_spec
+                and isinstance(spec.body, StringLit)
+            ):
+                if spec.params or spec.quantifier:
+                    self._report(spec.span, "escape axiom cannot have parameters")
+                if spec.body.value == "":
+                    self._report(spec.body.span, "escape needs a reason string")
+                spec.body.ty = "string"
+                continue
             body_ty = self._check_expr(spec.body)
             self._expect(body_ty, "bool", spec.body.span)
 
@@ -546,6 +558,9 @@ class Checker:
         if func.decreases is not None:
             ty = self._check_expr(func.decreases)
             self._expect(ty, "i32", func.decreases.span)
+            bad = _unsupported_measure(func.decreases)
+            if bad is not None:
+                self._report(bad.span, "decreases measure must be an integer expression")
         body = func.body or []
         self._check_stmts(body)
         if not _block_returns(body):
@@ -1441,23 +1456,20 @@ class Checker:
         expr.ty = "bool" if name == "is_some" else option_elem(ty)
         return expr.ty
 
+    def _check_interface_escapes(self, name: str, pair: ModulePair) -> None:
+        if pair.interface is None:
+            return
+        unused = interface_escape_reasons(pair.interface)
+        self.module = pair.source
+        self.module_name = name
+        for stmt in source_escapes(pair.source):
+            if stmt.reason in unused:
+                unused.remove(stmt.reason)
+            else:
+                self._report(stmt.span, "escape needs a matching axiom in the interface")
+
     def _mark_recursive(self) -> None:
-        self.recursive = set()
-        for mod_name, pair in self.program.modules.items():
-            graph: dict[str, set[str]] = {func.name: set() for func in pair.source.funcs}
-            for func in pair.source.funcs:
-                graph[func.name] = _called_names(func)
-            for start in graph:
-                seen: set[str] = set()
-                stack = list(graph[start])
-                while stack:
-                    name = stack.pop()
-                    if name in seen or name not in graph:
-                        continue
-                    seen.add(name)
-                    stack.extend(graph[name])
-                if start in seen:
-                    self.recursive.add((mod_name, start))
+        self.recursive = set(cyclic_functions(self.program))
 
     def _check_forever_placement(self, module_name: str, module: Module) -> None:
         found: list[Forever] = []
@@ -1564,7 +1576,7 @@ def _block_returns(stmts: list[Stmt]) -> bool:
     return False
 
 
-def _walk_stmts(stmts: list[Stmt]) -> list[Stmt]:
+def walk_stmts(stmts: list[Stmt]) -> list[Stmt]:
     out: list[Stmt] = []
     stack = list(reversed(stmts))
     while stack:
@@ -1579,12 +1591,99 @@ def _walk_stmts(stmts: list[Stmt]) -> list[Stmt]:
     return out
 
 
-def _called_names(func: Func) -> set[str]:
-    names: set[str] = set()
+def _forever_nodes(stmts: list[Stmt]) -> list[Forever]:
+    return [stmt for stmt in walk_stmts(stmts) if isinstance(stmt, Forever)]
+
+
+def source_escapes(module: Module) -> list[Escape]:
+    found: list[Escape] = []
+    for func in module.funcs:
+        for stmt in walk_stmts(func.body or []):
+            if isinstance(stmt, Escape):
+                found.append(stmt)
+    return found
+
+
+def interface_escape_reasons(module: Module) -> list[str]:
+    return [
+        spec.body.value
+        for spec in module.specs
+        if spec.kind == "axiom" and isinstance(spec.body, StringLit)
+    ]
+
+
+def _unsupported_measure(expr: Expr) -> Expr | None:
+    stack = [expr]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (IntLit, Name)):
+            continue
+        if isinstance(node, Unary):
+            stack.append(node.expr)
+            continue
+        if isinstance(node, Binary):
+            stack.append(node.right)
+            stack.append(node.left)
+            continue
+        return node
+    return None
+
+
+def cyclic_functions(program: Program) -> dict[tuple[str, str], int]:
+    graph: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for mod_name, pair in program.modules.items():
+        for func in pair.source.funcs:
+            graph[(mod_name, func.name)] = _called_keys(mod_name, func)
+    index = 0
+    stack: list[tuple[str, str]] = []
+    on_stack: set[tuple[str, str]] = set()
+    indices: dict[tuple[str, str], int] = {}
+    low: dict[tuple[str, str], int] = {}
+    cyclic: dict[tuple[str, str], int] = {}
+    component_id = 0
+
+    def strong(node: tuple[str, str]) -> None:
+        nonlocal index, component_id
+        indices[node] = index
+        low[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+        for nxt in graph.get(node, ()):
+            if nxt not in graph:
+                continue
+            if nxt not in indices:
+                strong(nxt)
+                low[node] = min(low[node], low[nxt])
+            elif nxt in on_stack:
+                low[node] = min(low[node], indices[nxt])
+        if low[node] != indices[node]:
+            return
+        component: list[tuple[str, str]] = []
+        while True:
+            item = stack.pop()
+            on_stack.remove(item)
+            component.append(item)
+            if item == node:
+                break
+        self_loop = len(component) == 1 and component[0] in graph.get(component[0], ())
+        if len(component) > 1 or self_loop:
+            for item in component:
+                cyclic[item] = component_id
+            component_id += 1
+
+    for node in graph:
+        if node not in indices:
+            strong(node)
+    return cyclic
+
+
+def _called_keys(module_name: str, func: Func) -> set[tuple[str, str]]:
+    keys: set[tuple[str, str]] = set()
     exprs: list[Expr] = []
     if func.decreases is not None:
         exprs.append(func.decreases)
-    for stmt in _walk_stmts(func.body or []):
+    for stmt in walk_stmts(func.body or []):
         if isinstance(stmt, Let) and stmt.init is not None:
             exprs.append(stmt.init)
         elif isinstance(stmt, Assign):
@@ -1599,8 +1698,11 @@ def _called_names(func: Func) -> set[str]:
             exprs.append(stmt.expr)
     while exprs:
         expr = exprs.pop()
-        if isinstance(expr, Call) and isinstance(expr.callee, Name):
-            names.add(expr.callee.name)
+        if isinstance(expr, Call):
+            if isinstance(expr.callee, Name):
+                keys.add((module_name, expr.callee.name))
+            elif isinstance(expr.callee, Select):
+                keys.add((expr.callee.module, expr.callee.name))
             exprs.extend(expr.args)
         elif isinstance(expr, Unary):
             exprs.append(expr.expr)
@@ -1622,10 +1724,4 @@ def _called_names(func: Func) -> set[str]:
         elif isinstance(expr, Fold):
             exprs.append(expr.domain)
             exprs.append(expr.body)
-        elif isinstance(expr, Call):
-            exprs.extend(expr.args)
-    return names
-
-
-def _forever_nodes(stmts: list[Stmt]) -> list[Forever]:
-    return [stmt for stmt in _walk_stmts(stmts) if isinstance(stmt, Forever)]
+    return keys

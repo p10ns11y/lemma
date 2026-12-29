@@ -556,6 +556,16 @@ impl<'a> Parser<'a> {
         if reason.lexeme.is_empty() {
             return self.fail(&reason, "escape needs a reason string");
         }
+        if reason.lexeme.contains("*/") {
+            return self.fail(&reason, "escape reason cannot contain */");
+        }
+        if reason
+            .lexeme
+            .chars()
+            .any(|ch| (ch as u32) < 32 || ch == '\u{7f}')
+        {
+            return self.fail(&reason, "escape reason cannot contain a control character");
+        }
         self.expect(TokenKind::Newline)?;
         let indent = self.expect(TokenKind::Indent)?;
         self.enter_nest(&indent)?;

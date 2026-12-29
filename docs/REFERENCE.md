@@ -20,9 +20,9 @@ A spec quantifier stays `∀ x: T. formula`. A runtime fold is `∀ i ∈ s, bod
 
 `forever` is allowed only in `main` of the entry module. It cannot nest, and its body cannot contain `escape`.
 
-`escape "reason"` needs a non-empty reason. The module must declare `escapes` on the line after `module`. `escape` cannot wrap `forever` or `first`. Each escape is listed by `lemma escapes` and marked as an axiom in `lemma latex`.
+`escape "reason"` needs a non-empty reason with no `*/` and no control character. The module must declare `escapes` on the line after `module`. `escape` cannot wrap `forever` or `first`. When the module has a `.lmi`, each escape needs a matching axiom there that carries the same reason, written as `axiom name: "reason"`. `lemma escapes` lists source escapes and checks that interface. `lemma latex` prints those axioms.
 
-A recursive function needs `decreases expr`. The C backend checks that the measure is non-negative and strictly smaller on each self-call.
+A recursive function needs `decreases expr`. The C backend checks that the measure is non-negative and strictly smaller on every call inside a recursive cycle.
 
 A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name. Identifier classification uses the runtime's Unicode data, and stored tables are a later step.
 

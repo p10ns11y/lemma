@@ -27,6 +27,6 @@ fn count(n: i32, acc: i32) -> i32
     return count(n - 1, acc + 1)
 ```
 
-`verify` requires `decreases` on every recursive function. The C backend checks that the measure is non-negative and strictly smaller on each recursive call.
+`verify` requires `decreases` on every recursive function. The C backend checks that the measure is non-negative and strictly smaller on every call inside a recursive cycle.
 
 `forever` is not a replacement for `while`. It is allowed only in `main` of the entry module.

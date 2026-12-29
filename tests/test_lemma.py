@@ -1538,6 +1538,29 @@ def test_issue13_happy(tmp: Path) -> None:
     proc = compile_source(str(rec), rec_bin)
     expect(proc.returncode == 0, proc.stderr)
     expect(run_binary(rec_bin).stdout == "3\n", "measured recursion")
+    noted = _write_case(
+        tmp,
+        "forall_full",
+        "module forall_full\n\nfn note(i: i32) -> bool\n    print(i)\n    return i < 1\n\nfn main() -> i32\n    print(forall i ∈ 0..3, note(i))\n    return 0\n",
+    )
+    noted_bin = tmp / "forall_full_bin"
+    proc = compile_source(str(noted), noted_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    expect(run_binary(noted_bin).stdout == "0\n1\n2\nfalse\n", "forall full fold")
+    declared = _write_case(
+        tmp,
+        "escape_ax",
+        "module escape_ax\nescapes\n\nfn main() -> i32\n    escape \"library secret\"\n        return 1\n",
+        "module escape_ax\n\nfn main() -> i32\n\naxiom escape_secret: \"library secret\"\n",
+    )
+    declared_bin = tmp / "escape_ax_bin"
+    proc = compile_source(str(declared), declared_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    expect(run_binary(declared_bin).returncode == 1, "declared escape body")
+    listed_ax = subprocess.run(["./lemma", "escapes", str(declared)], cwd=ROOT, capture_output=True, text=True)
+    expect(listed_ax.returncode == 0 and "escape library secret" in listed_ax.stdout, listed_ax.stdout)
+    latex_ax = subprocess.run(["./lemma", "latex", str(declared.with_suffix(".lmi"))], cwd=ROOT, capture_output=True, text=True)
+    expect(latex_ax.returncode == 0 and r"\mathrm{escape}" in latex_ax.stdout and "library secret" in latex_ax.stdout, latex_ax.stdout)
     allowed = _write_case(
         tmp,
         "escape_ok",
@@ -1571,6 +1594,19 @@ def test_issue13_rejects(tmp: Path) -> None:
     _reject(tmp, "escape_forever", "module escape_forever\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        forever\n            return 0\n    return 0\n", "escape cannot wrap forever")
     _reject(tmp, "escape_first", "module escape_first\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        let found: ?i32 = first i ∈ 0..1, true\n        return 0\n", "escape cannot wrap first")
     _reject(tmp, "missing_dec", "module missing_dec\n\nfn count(n: i32) -> i32\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    return count(1)\n", "needs a decreases measure")
+    _reject(tmp, "escape_comment", "module escape_comment\nescapes\n\nfn main() -> i32\n    escape \"x */ return 42; /*\"\n        return 1\n", "escape reason cannot contain */")
+    _reject(tmp, "bad_measure", "module bad_measure\n\nfn id(n: i32) -> i32\n    return n\n\nfn count(n: i32) -> i32\n    decreases id(n)\n    if n <= 0\n        return 0\n    return count(n - 1)\n\nfn main() -> i32\n    return count(1)\n", "decreases measure must be an integer expression")
+    missing = _write_case(tmp, "escape_missing_ax", "module escape_missing_ax\nescapes\n\nfn main() -> i32\n    escape \"library secret\"\n        return 1\n", "module escape_missing_ax\n\nfn main() -> i32\n")
+    proc = compile_source(str(missing), tmp / "escape_missing_ax_bin")
+    expect(proc.returncode == 1, "missing escape axiom compiled")
+    expect("escape needs a matching axiom in the interface" in proc.stderr, proc.stderr)
+    expect("escape_missing_ax.lm:" in proc.stderr, proc.stderr)
+    mismatch = _write_case(tmp, "escape_mismatch_ax", "module escape_mismatch_ax\nescapes\n\nfn main() -> i32\n    escape \"library secret\"\n        return 1\n", "module escape_mismatch_ax\n\nfn main() -> i32\n\naxiom escape_secret: \"other\"\n")
+    proc = compile_source(str(mismatch), tmp / "escape_mismatch_ax_bin")
+    expect(proc.returncode == 1, "mismatched escape axiom compiled")
+    expect("escape needs a matching axiom in the interface" in proc.stderr, proc.stderr)
+    listed = subprocess.run(["./lemma", "escapes", str(mismatch)], cwd=ROOT, capture_output=True, text=True)
+    expect(listed.returncode == 1 and "escape needs a matching axiom in the interface" in listed.stderr, listed.stderr)
     lib = tmp / "lib_forever"
     lib.mkdir()
     (lib / "lib.lm").write_text("module lib\n\nfn spin() -> i32\n    forever\n        return 0\n", encoding="utf-8")
@@ -1589,6 +1625,8 @@ def test_issue13_traps(tmp: Path) -> None:
     _trap(tmp, "get_none", "module get_none\n\nfn main() -> i32\n    let x: ?i32 = none\n    return get(x)\n", "get of none")
     _trap(tmp, "neg_measure", "module neg_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    return 0\n\nfn main() -> i32\n    return count(0 - 1)\n", "decreases measure is negative")
     _trap(tmp, "flat_measure", "module flat_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return count(n)\n\nfn main() -> i32\n    return count(1)\n", "decreases measure did not fall")
+    _trap(tmp, "cycle_flat", "module cycle_flat\n\nfn a(n: i32) -> i32\n    decreases n\n    return b(n)\n\nfn b(n: i32) -> i32\n    decreases n\n    return a(n)\n\nfn main() -> i32\n    return a(1)\n", "decreases measure did not fall")
+    _trap(tmp, "cycle_up", "module cycle_up\n\nfn a(n: i32) -> i32\n    decreases n\n    if n > 2\n        return n\n    return b(n + 1)\n\nfn b(n: i32) -> i32\n    decreases n\n    if n > 2\n        return n\n    return a(n)\n\nfn main() -> i32\n    return a(1)\n", "decreases measure did not fall")
 
 
 def test_issue13_roundtrip(tmp: Path) -> None:
@@ -1658,6 +1696,7 @@ def test_issue13_parse_errors(tmp: Path) -> None:
         ("tests/fixtures/parse_first_no_in.lm", "expected 'in', found integer 0"),
         ("tests/fixtures/parse_first_no_comma.lm", "expected ',', found 'true'"),
         ("tests/fixtures/parse_escape_no_reason.lm", "escape needs a reason string"),
+        ("tests/fixtures/parse_escape_bad_reason.lm", "escape reason cannot contain */"),
         ("tests/fixtures/parse_forever_no_body.lm", "expected an indented block, found 'return'"),
         ("tests/fixtures/parse_option_nested.lm", "expected a name, found '?'"),
         ("tests/fixtures/parse_option_slice.lm", "option of a slice is not allowed"),
