@@ -751,7 +751,7 @@ def test_katex_examples() -> None:
         text=True,
     )
     expect(table.returncode == 0, table.stderr or table.stdout)
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    reference = (ROOT / "docs/REFERENCE.md").read_text(encoding="utf-8")
     for path in paths:
         proc = subprocess.run(
             ["./lemma", "latex", str(path)],
@@ -760,7 +760,10 @@ def test_katex_examples() -> None:
             text=True,
         )
         expect(proc.returncode == 0, proc.stderr)
-        expect(proc.stdout in readme, f"README is missing latex output for {path}")
+        expect(
+            proc.stdout in reference,
+            f"docs/REFERENCE.md is missing latex output for {path}",
+        )
 
 
 def _render_latex(node: str, script: Path, path: Path) -> None:
