@@ -54,6 +54,11 @@ for path in examples/*.lm examples/*.lmi tests/fixtures/*; do
     fi
 done
 
+# Missing files whose spelling needs path normalisation.
+for path in a//b/missing.lm missing/ a/./missing.lm; do
+    compare_one "$path"
+done
+
 if [ "$count" -eq 0 ]; then
     echo "no files compared" >&2
     exit 1
