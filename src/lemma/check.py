@@ -18,7 +18,10 @@ from lemma.ast import (
     EnumDecl,
     Expr,
     ExprStmt,
+    Escape,
     FieldAccess,
+    Fold,
+    Forever,
     Func,
     If,
     Index,
@@ -28,11 +31,13 @@ from lemma.ast import (
     Module,
     ModulePair,
     Name,
+    NoneLit,
     NotationAtom,
     NotationDecl,
     NotationInfix,
     NotationPrefix,
     Program,
+    Range,
     Return,
     Select,
     SliceLit,
@@ -92,6 +97,14 @@ def slice_elem(ty: str) -> str:
     return ty[2:]
 
 
+def is_option_type(ty: str) -> bool:
+    return ty.startswith("?")
+
+
+def option_elem(ty: str) -> str:
+    return ty[1:]
+
+
 def is_struct_type(ty: str) -> bool:
     return ty.startswith("struct:")
 
@@ -106,6 +119,8 @@ def parse_named_type(ty: str) -> tuple[str, str]:
 
 
 def format_type(ty: str, current_module: str = "") -> str:
+    if is_option_type(ty):
+        return f"?{format_type(option_elem(ty), current_module)}"
     if is_slice_type(ty):
         return f"[]{format_type(slice_elem(ty), current_module)}"
     if is_struct_type(ty) or is_enum_type(ty):
@@ -150,6 +165,11 @@ class Checker:
         self.in_interface_spec = False
         self.notations: dict[str, NotationDecl] = {}
         self.notation_arity: dict[str, int] = {}
+        self.recursive: set[tuple[str, str]] = set()
+        self.current_func = ""
+        self.in_forever = False
+        self.in_escape = False
+        self.allow_escape = False
 
     def check_structure(self) -> None:
         # Pass 1a: module names, uses, and type declarations (names only)
@@ -215,10 +235,13 @@ class Checker:
     def check_bodies(self) -> None:
         self.in_spec = False
         self.in_interface_spec = False
+        self._mark_recursive()
         for name, pair in self.program.modules.items():
             self.module_name = name
             self.module = pair.source
             self.func_names = set(self.source_sigs[name])
+            self.allow_escape = pair.source.allow_escape
+            self._check_forever_placement(name, pair.source)
             for func in pair.source.funcs:
                 self._check_function(func)
 
@@ -467,6 +490,9 @@ class Checker:
         if is_slice_type(ret):
             self._report(func.ret.span, "cannot return a slice from a function")
             ret = ERROR
+        if is_option_type(ret) and is_slice_type(option_elem(ret)):
+            self._report(func.ret.span, "option of a slice is not allowed")
+            ret = ERROR
         return Sig(params, ret, func)
 
     def _match_interface(self, module_name: str, funcs: list[Func]) -> None:
@@ -514,6 +540,12 @@ class Checker:
             frame.assigned.add(name)
         self.frames = [frame]
         self.ret = sig.ret
+        self.current_func = func.name
+        if (self.module_name, func.name) in self.recursive and func.decreases is None:
+            self._report(func.span, f"recursive function {func.name} needs a decreases measure")
+        if func.decreases is not None:
+            ty = self._check_expr(func.decreases)
+            self._expect(ty, "i32", func.decreases.span)
         body = func.body or []
         self._check_stmts(body)
         if not _block_returns(body):
@@ -540,6 +572,10 @@ class Checker:
             self._check_if(stmt)
         elif isinstance(stmt, While):
             self._check_while(stmt)
+        elif isinstance(stmt, Forever):
+            self._check_forever(stmt)
+        elif isinstance(stmt, Escape):
+            self._check_escape(stmt)
         elif isinstance(stmt, ExprStmt):
             self._check_expr_stmt(stmt)
         else:
@@ -613,6 +649,10 @@ class Checker:
                 found[1].assigned.add(name)
 
     def _check_while(self, stmt: While) -> None:
+        self._report(
+            stmt.span,
+            "while is not allowed; see docs/WHILE.md",
+        )
         cond_ty = self._check_expr(stmt.cond)
         self._expect(cond_ty, "bool", stmt.cond.span)
         snap = self._snapshot()
@@ -620,6 +660,32 @@ class Checker:
         self._check_stmts(stmt.body)
         self.frames.pop()
         self._restore(snap)
+
+    def _check_forever(self, stmt: Forever) -> None:
+        if self.in_forever:
+            self._report(stmt.span, "forever cannot be nested")
+        if self.in_escape:
+            self._report(stmt.span, "escape cannot wrap forever")
+        prev = self.in_forever
+        self.in_forever = True
+        self.frames.append(Frame({}, set()))
+        self._check_stmts(stmt.body)
+        self.frames.pop()
+        self.in_forever = prev
+
+    def _check_escape(self, stmt: Escape) -> None:
+        if not self.allow_escape:
+            self._report(stmt.span, "escape is rejected unless the module declares escapes")
+        if stmt.reason == "":
+            self._report(stmt.span, "escape needs a reason string")
+        if self.in_forever:
+            self._report(stmt.span, "forever body must be total")
+        prev = self.in_escape
+        self.in_escape = True
+        self.frames.append(Frame({}, set()))
+        self._check_stmts(stmt.body)
+        self.frames.pop()
+        self.in_escape = prev
 
     def _check_expr_stmt(self, stmt: ExprStmt) -> None:
         if not isinstance(stmt.expr, Call):
@@ -633,6 +699,8 @@ class Checker:
         self._check_call(stmt.expr, need_value=False, types=types)
 
     def _check_expr(self, expr: Expr, expected: str | None = None) -> str:
+        if isinstance(expr, Fold):
+            return self._check_fold(expr)
         types: dict[int, str] = {}
         expected_for: dict[int, str | None] = {id(expr): expected}
         order: list[Expr] = []
@@ -683,6 +751,10 @@ class Checker:
             left = expecteds[0] if len(expecteds) > 0 else None
             right = expecteds[1] if len(expecteds) > 1 else None
             return [(expr.left, left), (expr.right, right)]
+        if isinstance(expr, Range):
+            return [(expr.start, "i32"), (expr.end, "i32")]
+        if isinstance(expr, Fold):
+            return []
         return []
 
     def _check_node(
@@ -718,6 +790,19 @@ class Checker:
             return self._check_notation(expr, [expr.expr], 1, types)
         if isinstance(expr, NotationInfix):
             return self._check_notation(expr, [expr.left, expr.right], 2, types)
+        if isinstance(expr, Range):
+            ok = types[id(expr.start)] == "i32" and types[id(expr.end)] == "i32"
+            expr.ty = "range" if ok else ERROR
+            return expr.ty
+        if isinstance(expr, Fold):
+            return self._check_fold(expr)
+        if isinstance(expr, NoneLit):
+            if expected is None or not is_option_type(expected):
+                self._report(expr.span, "none needs an option type")
+                expr.ty = ERROR
+                return ERROR
+            expr.ty = expected
+            return expected
         raise AssertionError(type(expr))
 
     def _check_int(self, expr: IntLit) -> str:
@@ -818,7 +903,7 @@ class Checker:
             )
             expr.ty = ERROR
             return ERROR
-        if left not in {"i32", "bool"} and not is_enum_type(left):
+        if left not in {"i32", "bool"} and not is_enum_type(left) and not is_option_type(left):
             if left == "string":
                 self._report(expr.span, "cannot compare strings")
             else:
@@ -995,6 +1080,8 @@ class Checker:
             return self._check_print(expr, need_value, types)
         if isinstance(callee, Name) and callee.name == "len":
             return self._check_len(expr, types)
+        if isinstance(callee, Name) and callee.name in {"some", "is_some", "get"}:
+            return self._check_option_builtin(expr, callee.name, types)
         if isinstance(callee, Name):
             sigs = (
                 self.interface_sigs.get(self.module_name, {})
@@ -1132,7 +1219,7 @@ class Checker:
 
     def _call_arg_expected(self, expr: Call) -> list[str | None]:
         callee = expr.callee
-        if isinstance(callee, Name) and callee.name in {"print", "len"}:
+        if isinstance(callee, Name) and callee.name in {"print", "len", "some", "is_some", "get"}:
             return [None] * len(expr.args)
         sig: Sig | None = None
         if isinstance(callee, Name):
@@ -1257,6 +1344,11 @@ class Checker:
             else:
                 self._report(type_ref.span, f"unknown type {type_ref.display()}")
                 return ERROR
+        if type_ref.is_option:
+            if type_ref.is_slice:
+                self._report(type_ref.span, "option of a slice is not allowed")
+                return ERROR
+            return f"?{base}"
         return f"[]{base}" if type_ref.is_slice else base
 
     def _expect(self, found: str, wanted: str, span: Span) -> str:
@@ -1294,6 +1386,94 @@ class Checker:
         if self.module is None:
             raise AssertionError("no module")
         return self.module
+
+    def _check_fold(self, expr: Fold) -> str:
+        if self.in_escape and expr.op == "first":
+            self._report(expr.span, "escape cannot wrap first")
+        domain_ty = self._check_expr(expr.domain)
+        elem = ERROR
+        if isinstance(expr.domain, Range):
+            elem = "i32" if domain_ty == "range" else ERROR
+        elif is_slice_type(domain_ty):
+            elem = slice_elem(domain_ty)
+        elif domain_ty != ERROR:
+            self._report(expr.domain.span, "fold domain must be a range or a slice")
+        expr.elem_ty = elem
+        self.frames.append(Frame({expr.name: elem}, {expr.name}))
+        body_ty = self._check_expr(expr.body)
+        self.frames.pop()
+        if expr.op in {"sum", "prod", "max", "min"}:
+            self._expect(body_ty, "i32", expr.body.span)
+            expr.ty = "i32" if body_ty == "i32" and elem != ERROR else ERROR
+            return expr.ty
+        if expr.op in {"forall", "exists"}:
+            self._expect(body_ty, "bool", expr.body.span)
+            expr.ty = "bool" if body_ty == "bool" and elem != ERROR else ERROR
+            return expr.ty
+        if expr.op == "first":
+            self._expect(body_ty, "bool", expr.body.span)
+            if elem == ERROR or body_ty != "bool" or is_slice_type(elem) or is_option_type(elem):
+                expr.ty = ERROR
+                return ERROR
+            expr.ty = f"?{elem}"
+            return expr.ty
+        raise AssertionError(expr.op)
+
+    def _check_option_builtin(
+        self, expr: Call, name: str, types: dict[int, str] | None
+    ) -> str:
+        if len(expr.args) != 1:
+            self._report(expr.span, f"{name} expects 1 argument, found {len(expr.args)} arguments")
+            expr.ty = ERROR
+            return ERROR
+        ty = types[id(expr.args[0])] if types is not None else ERROR
+        if name == "some":
+            if ty == ERROR or is_slice_type(ty) or is_option_type(ty):
+                self._report(expr.args[0].span, "some expects a non-option value")
+                expr.ty = ERROR
+                return ERROR
+            expr.ty = f"?{ty}"
+            return expr.ty
+        if not is_option_type(ty):
+            self._report(expr.args[0].span, f"{name} expects an option")
+            expr.ty = ERROR
+            return ERROR
+        expr.ty = "bool" if name == "is_some" else option_elem(ty)
+        return expr.ty
+
+    def _mark_recursive(self) -> None:
+        self.recursive = set()
+        for mod_name, pair in self.program.modules.items():
+            graph: dict[str, set[str]] = {func.name: set() for func in pair.source.funcs}
+            for func in pair.source.funcs:
+                graph[func.name] = _called_names(func)
+            for start in graph:
+                seen: set[str] = set()
+                stack = list(graph[start])
+                while stack:
+                    name = stack.pop()
+                    if name in seen or name not in graph:
+                        continue
+                    seen.add(name)
+                    stack.extend(graph[name])
+                if start in seen:
+                    self.recursive.add((mod_name, start))
+
+    def _check_forever_placement(self, module_name: str, module: Module) -> None:
+        found: list[Forever] = []
+        for func in module.funcs:
+            found.extend(_forever_nodes(func.body or []))
+        if not found:
+            return
+        entry = module_name == self.program.entry
+        mains = [func for func in module.funcs if func.name == "main"]
+        for node in found:
+            if not entry or not mains:
+                self._report(node.span, "forever is only allowed in the program entry point")
+                continue
+            owner = next((func for func in module.funcs if node in _forever_nodes(func.body or [])), None)
+            if owner is None or owner.name != "main":
+                self._report(node.span, "forever is only allowed in the program entry point")
 
     def _report(self, span: Span, message: str) -> None:
         self.diagnostics.append(
@@ -1368,8 +1548,12 @@ def _const_int(expr: Expr) -> int | None:
 def _stmt_returns(stmt: Stmt) -> bool:
     if isinstance(stmt, Return):
         return True
+    if isinstance(stmt, Forever):
+        return True
     if isinstance(stmt, If) and stmt.else_body is not None:
         return _block_returns(stmt.then_body) and _block_returns(stmt.else_body)
+    if isinstance(stmt, Escape):
+        return _block_returns(stmt.body)
     return False
 
 
@@ -1378,3 +1562,70 @@ def _block_returns(stmts: list[Stmt]) -> bool:
         if _stmt_returns(stmt):
             return True
     return False
+
+
+def _walk_stmts(stmts: list[Stmt]) -> list[Stmt]:
+    out: list[Stmt] = []
+    stack = list(reversed(stmts))
+    while stack:
+        stmt = stack.pop()
+        out.append(stmt)
+        if isinstance(stmt, If):
+            if stmt.else_body is not None:
+                stack.extend(reversed(stmt.else_body))
+            stack.extend(reversed(stmt.then_body))
+        elif isinstance(stmt, (While, Forever, Escape)):
+            stack.extend(reversed(stmt.body))
+    return out
+
+
+def _called_names(func: Func) -> set[str]:
+    names: set[str] = set()
+    exprs: list[Expr] = []
+    if func.decreases is not None:
+        exprs.append(func.decreases)
+    for stmt in _walk_stmts(func.body or []):
+        if isinstance(stmt, Let) and stmt.init is not None:
+            exprs.append(stmt.init)
+        elif isinstance(stmt, Assign):
+            exprs.append(stmt.expr)
+        elif isinstance(stmt, Return):
+            exprs.append(stmt.expr)
+        elif isinstance(stmt, If):
+            exprs.append(stmt.cond)
+        elif isinstance(stmt, While):
+            exprs.append(stmt.cond)
+        elif isinstance(stmt, ExprStmt):
+            exprs.append(stmt.expr)
+    while exprs:
+        expr = exprs.pop()
+        if isinstance(expr, Call) and isinstance(expr.callee, Name):
+            names.add(expr.callee.name)
+            exprs.extend(expr.args)
+        elif isinstance(expr, Unary):
+            exprs.append(expr.expr)
+        elif isinstance(expr, Binary):
+            exprs.append(expr.left)
+            exprs.append(expr.right)
+        elif isinstance(expr, FieldAccess):
+            exprs.append(expr.target)
+        elif isinstance(expr, StructLit):
+            exprs.extend(value for _n, value, _s in expr.fields)
+        elif isinstance(expr, SliceLit):
+            exprs.extend(expr.elements)
+        elif isinstance(expr, Index):
+            exprs.append(expr.target)
+            exprs.append(expr.index)
+        elif isinstance(expr, Range):
+            exprs.append(expr.start)
+            exprs.append(expr.end)
+        elif isinstance(expr, Fold):
+            exprs.append(expr.domain)
+            exprs.append(expr.body)
+        elif isinstance(expr, Call):
+            exprs.extend(expr.args)
+    return names
+
+
+def _forever_nodes(stmts: list[Stmt]) -> list[Forever]:
+    return [stmt for stmt in _walk_stmts(stmts) if isinstance(stmt, Forever)]

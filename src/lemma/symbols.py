@@ -20,4 +20,9 @@ SYMBOL_LATEX = {
     "†": r"\dagger",
     "‡": r"\ddagger",
     "⊛": r"\circledast",
+    "∑": r"\sum",
+    "∏": r"\prod",
+    "∀": r"\forall",
+    "∃": r"\exists",
+    "∈": r"\in",
 }

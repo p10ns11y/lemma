@@ -73,6 +73,15 @@ impl<'a> Parser<'a> {
         let name = self.expect_ident()?;
         self.expect(TokenKind::Newline)?;
         let mut uses = Vec::new();
+        let mut allow_escape = false;
+        if self.peek().kind == TokenKind::Escapes {
+            if self.interface {
+                return self.fail(self.peek(), "escapes is only allowed in a source file");
+            }
+            self.bump();
+            self.expect(TokenKind::Newline)?;
+            allow_escape = true;
+        }
         if self.interface && self.peek().kind == TokenKind::Use {
             return self.fail(self.peek(), "an interface file cannot import a module");
         }
@@ -128,6 +137,7 @@ impl<'a> Parser<'a> {
             enums,
             specs,
             notations,
+            allow_escape,
         })
     }
 
@@ -231,7 +241,10 @@ impl<'a> Parser<'a> {
         let mut params = Vec::new();
         let mut quantifier = Quantifier::None;
         let mut quant_tok = None;
-        if matches!(self.peek().kind, TokenKind::Forall | TokenKind::Exists) {
+        if matches!(self.peek().kind, TokenKind::Forall | TokenKind::Exists)
+            && self.lookahead(1).kind == TokenKind::Ident
+            && self.lookahead(2).kind == TokenKind::Colon
+        {
             let tok = self.bump();
             quantifier = match tok.kind {
                 TokenKind::Forall => Quantifier::Forall,
@@ -281,6 +294,7 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Arrow)?;
         let ret = self.parse_type()?;
         self.expect(TokenKind::Newline)?;
+        let mut decreases = None;
         let mut body = None;
         if self.peek().kind == TokenKind::Indent {
             if self.interface {
@@ -288,6 +302,20 @@ impl<'a> Parser<'a> {
             }
             let indent = self.bump();
             self.enter_nest(&indent)?;
+            if self.peek().kind == TokenKind::Decreases {
+                self.bump();
+                match self.parse_expr(0) {
+                    Ok(expr) => decreases = Some(expr),
+                    Err(err) => {
+                        self.leave_nest();
+                        return Err(err);
+                    }
+                }
+                if let Err(err) = self.expect(TokenKind::Newline) {
+                    self.leave_nest();
+                    return Err(err);
+                }
+            }
             let parsed = self.parse_stmts();
             self.leave_nest();
             body = Some(parsed?);
@@ -305,6 +333,7 @@ impl<'a> Parser<'a> {
             body,
             span: self.span(&fn_tok),
             name_span: self.span(&name),
+            decreases,
         })
     }
 
@@ -336,10 +365,18 @@ impl<'a> Parser<'a> {
 
     fn parse_type(&mut self) -> Result<TypeRef, ParseError> {
         let mut is_slice = false;
+        let mut is_option = false;
+        if self.peek().kind == TokenKind::Question {
+            self.bump();
+            is_option = true;
+        }
         if self.peek().kind == TokenKind::LBracket {
             self.bump();
             self.expect(TokenKind::RBracket)?;
             is_slice = true;
+        }
+        if is_option && is_slice {
+            return self.fail(self.peek(), "option of a slice is not allowed");
         }
         let name = self.expect_type_name()?;
         let next = self.lookahead(1);
@@ -355,6 +392,7 @@ impl<'a> Parser<'a> {
                 span: self.span(&member),
                 is_slice,
                 module: Some(type_name(&name)),
+                is_option,
             });
         }
         Ok(TypeRef {
@@ -362,6 +400,7 @@ impl<'a> Parser<'a> {
             span: self.span(&name),
             is_slice,
             module: None,
+            is_option,
         })
     }
 
@@ -382,6 +421,8 @@ impl<'a> Parser<'a> {
             TokenKind::Return => self.parse_return(),
             TokenKind::If => self.parse_if(),
             TokenKind::While => self.parse_while(),
+            TokenKind::Forever => self.parse_forever(),
+            TokenKind::Escape => self.parse_escape(),
             TokenKind::Else => self.fail(self.peek(), "else without if"),
             TokenKind::Ident if self.lookahead(1).kind == TokenKind::Eq => self.parse_assign(),
             _ => {
@@ -491,6 +532,44 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn parse_forever(&mut self) -> Result<Stmt, ParseError> {
+        let tok = self.expect(TokenKind::Forever)?;
+        self.expect(TokenKind::Newline)?;
+        let indent = self.expect(TokenKind::Indent)?;
+        self.enter_nest(&indent)?;
+        let parsed = self.parse_stmts();
+        self.leave_nest();
+        let body = parsed?;
+        self.expect(TokenKind::Dedent)?;
+        Ok(Stmt::Forever {
+            body,
+            span: self.span(&tok),
+        })
+    }
+
+    fn parse_escape(&mut self) -> Result<Stmt, ParseError> {
+        let tok = self.expect(TokenKind::Escape)?;
+        if self.peek().kind != TokenKind::String {
+            return self.fail(self.peek(), "escape needs a reason string");
+        }
+        let reason = self.bump();
+        if reason.lexeme.is_empty() {
+            return self.fail(&reason, "escape needs a reason string");
+        }
+        self.expect(TokenKind::Newline)?;
+        let indent = self.expect(TokenKind::Indent)?;
+        self.enter_nest(&indent)?;
+        let parsed = self.parse_stmts();
+        self.leave_nest();
+        let body = parsed?;
+        self.expect(TokenKind::Dedent)?;
+        Ok(Stmt::Escape {
+            reason: reason.lexeme,
+            body,
+            span: self.span(&tok),
+        })
+    }
+
     fn parse_expr(&mut self, level: usize) -> Result<Expr, ParseError> {
         if level >= LOWEST_FIRST.len() {
             return self.parse_unary();
@@ -585,7 +664,47 @@ impl<'a> Parser<'a> {
                 span: self.span(&op),
             });
         }
+        if fold_op(self.peek().kind).is_some() {
+            return self.parse_fold();
+        }
         self.parse_postfix()
+    }
+
+    fn parse_fold(&mut self) -> Result<Expr, ParseError> {
+        let op = self.bump();
+        let op_name = fold_op(op.kind).expect("fold operator");
+        self.enter_nest(&op)?;
+        let parsed = (|| {
+            let name = self.expect_ident()?;
+            self.expect(TokenKind::In)?;
+            let domain = self.parse_domain()?;
+            self.expect(TokenKind::Comma)?;
+            let body = self.parse_expr(0)?;
+            Ok(Expr::Fold {
+                op: op_name.to_string(),
+                name: name.lexeme.clone(),
+                domain: Box::new(domain),
+                body: Box::new(body),
+                span: self.span(&op),
+                name_span: self.span(&name),
+            })
+        })();
+        self.leave_nest();
+        parsed
+    }
+
+    fn parse_domain(&mut self) -> Result<Expr, ParseError> {
+        let start = self.parse_expr(0)?;
+        if self.peek().kind == TokenKind::DotDot {
+            let dots = self.bump();
+            let end = self.parse_expr(0)?;
+            return Ok(Expr::Range {
+                start: Box::new(start),
+                end: Box::new(end),
+                span: self.span(&dots),
+            });
+        }
+        Ok(start)
     }
 
     fn infix_notation(&self, tok: &Token) -> bool {
@@ -795,6 +914,12 @@ impl<'a> Parser<'a> {
                     span: self.span(&tok),
                 })
             }
+            TokenKind::NoneKw => {
+                self.bump();
+                Ok(Expr::NoneLit {
+                    span: self.span(&tok),
+                })
+            }
             TokenKind::Ident => {
                 self.bump();
                 Ok(Expr::Name {
@@ -931,7 +1056,28 @@ fn expr_start(kind: TokenKind) -> bool {
             | TokenKind::Bang
             | TokenKind::Minus
             | TokenKind::Symbol
+            | TokenKind::Sum
+            | TokenKind::Prod
+            | TokenKind::Forall
+            | TokenKind::Exists
+            | TokenKind::Max
+            | TokenKind::Min
+            | TokenKind::First
+            | TokenKind::NoneKw
     )
+}
+
+fn fold_op(kind: TokenKind) -> Option<&'static str> {
+    match kind {
+        TokenKind::Sum => Some("sum"),
+        TokenKind::Prod => Some("prod"),
+        TokenKind::Forall => Some("forall"),
+        TokenKind::Exists => Some("exists"),
+        TokenKind::Max => Some("max"),
+        TokenKind::Min => Some("min"),
+        TokenKind::First => Some("first"),
+        _ => None,
+    }
 }
 
 fn type_name(tok: &Token) -> String {

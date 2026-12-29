@@ -77,6 +77,11 @@ def test_lexer_escapes() -> None:
         ("\\exists", "∃", "exists", "exists"),
         ("\\Nat", "ℕ", "Nat", "Nat"),
         ("\\mathbb{N}", "ℕ", "Nat", "Nat"),
+        ("\\sum", "∑", "sum", "sum"),
+        ("\\prod", "∏", "prod", "prod"),
+        ("\\max", "max", "max", "max"),
+        ("\\min", "min", "min", "min"),
+        ("\\in", "∈", "in", "in"),
     ]
     for escape, unicode, ascii_src, kind in pairs:
         escape_tokens = _content_tokens(escape)
@@ -591,7 +596,7 @@ def test_rust_symbol_latex_matches_python() -> None:
     rust_pairs = _rust_symbol_latex_pairs()
     python_pairs = list(SYMBOL_LATEX.items())
     expect(rust_pairs == python_pairs, f"Rust SYMBOL_LATEX {rust_pairs} != Python {python_pairs}")
-    expect(len(rust_pairs) == 16, f"expected 16 notation pairs, found {len(rust_pairs)}")
+    expect(len(rust_pairs) == 21, f"expected 21 notation pairs, found {len(rust_pairs)}")
 
 
 def _rust_symbol_latex_pairs() -> list[tuple[str, str]]:
@@ -1180,7 +1185,7 @@ def test_tex_chain_10k(tmp: Path) -> None:
     except RecursionError as err:
         raise Fail(f"10k importer chain raised RecursionError: {err}") from err
     native_source = (
-        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n"
+        "module chain_10k\n\naxiom total: " + " + ".join(["1"] * 10000) + " == 10000\n"
     )
     native = parse(native_source, "chain_10k.lmi", interface=True)
     expect(equal_span_free(imported, native), "10k importer chain changed the tree")
@@ -1376,14 +1381,14 @@ def test_phase1_checks_and_bounds(tmp: Path) -> None:
     expect(proc.returncode == 1, "impure invariant compiled")
     expect("print cannot be used in a specification" in proc.stderr, proc.stderr)
 
-    # 3. Variable assigned only inside while is still uninitialized after while
+    # 3. while is rejected and points at the migration note
     while_uninit = write_case(
         "while_uninit",
         "module while_uninit\n\nfn main() -> i32\n    let x: i32\n    let i: i32 = 0\n    while i < 1\n        x = 5\n        i = 1\n    return x\n",
     )
     proc = compile_source(str(while_uninit), tmp / "while_uninit_bin")
-    expect(proc.returncode == 1, "uninitialized after while compiled")
-    expect("used before it is initialised" in proc.stderr, proc.stderr)
+    expect(proc.returncode == 1, "while compiled")
+    expect("while is not allowed; see docs/WHILE.md" in proc.stderr, proc.stderr)
 
     # 4. Returning a slice from a function is rejected (prevents dangling pointers)
     ret_slice = write_case(
@@ -1478,6 +1483,131 @@ def test_other_checks_refuse(tmp: Path) -> None:
     expect(not problems, "\n\n".join(problems))
 
 
+def test_issue13_forms(tmp: Path) -> None:
+    def write_case(name: str, source: str, iface: str | None = None) -> Path:
+        case_dir = tmp / name
+        case_dir.mkdir(parents=True, exist_ok=True)
+        lm = case_dir / f"{name}.lm"
+        lm.write_text(source, encoding="utf-8")
+        if iface is not None:
+            (case_dir / f"{name}.lmi").write_text(iface, encoding="utf-8")
+        return lm
+
+    fold = write_case(
+        "fold",
+        "module fold\n\nfn main() -> i32\n    let s: i32 = ∑ i ∈ 0..4, i\n    let p: i32 = prod i in 1..4, i\n    let a: bool = forall i ∈ 0..3, i ≥ 0\n    let e: bool = exists i ∈ 0..3, i == 2\n    let hi: i32 = max i ∈ 1..4, i\n    let lo: i32 = min i ∈ 1..4, i\n    let found: ?i32 = first i ∈ 0..4, i == 2\n    print(s)\n    print(p)\n    print(a)\n    print(e)\n    print(hi)\n    print(lo)\n    print(is_some(found))\n    print(get(found))\n    return 0\n",
+    )
+    out = tmp / "fold_bin"
+    proc = compile_source(str(fold), out)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(out)
+    expect(ran.stdout == "6\n6\ntrue\ntrue\n3\n1\ntrue\n2\n", repr(ran.stdout))
+
+    overflow = write_case(
+        "sum_overflow",
+        "module sum_overflow\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n",
+    )
+    overflow_bin = tmp / "sum_overflow_bin"
+    proc = compile_source(str(overflow), overflow_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(overflow_bin)
+    expect(ran.returncode != 0, "sum overflow did not trap")
+    expect("integer overflow" in ran.stderr, ran.stderr)
+
+    rec = write_case(
+        "rec",
+        "module rec\n\nfn count(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    print(count(3))\n    return 0\n",
+    )
+    rec_bin = tmp / "rec_bin"
+    proc = compile_source(str(rec), rec_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(rec_bin)
+    expect(ran.stdout == "3\n", repr(ran.stdout))
+
+    missing = write_case(
+        "missing_dec",
+        "module missing_dec\n\nfn count(n: i32) -> i32\n    if n <= 0\n        return 0\n    return 1 + count(n - 1)\n\nfn main() -> i32\n    return count(1)\n",
+    )
+    proc = compile_source(str(missing), tmp / "missing_dec_bin")
+    expect(proc.returncode == 1, "recursive function without decreases compiled")
+    expect("needs a decreases measure" in proc.stderr, proc.stderr)
+
+    nested = write_case(
+        "nested_forever",
+        "module nested_forever\n\nfn main() -> i32\n    forever\n        forever\n            return 0\n    return 0\n",
+    )
+    proc = compile_source(str(nested), tmp / "nested_forever_bin")
+    expect(proc.returncode == 1, "nested forever compiled")
+    expect("forever cannot be nested" in proc.stderr, proc.stderr)
+
+    helper = write_case(
+        "helper_forever",
+        "module helper_forever\n\nfn spin() -> i32\n    forever\n        return 0\n\nfn main() -> i32\n    return spin()\n",
+    )
+    proc = compile_source(str(helper), tmp / "helper_forever_bin")
+    expect(proc.returncode == 1, "forever outside main compiled")
+    expect("forever is only allowed in the program entry point" in proc.stderr, proc.stderr)
+
+    denied = write_case(
+        "escape_denied",
+        "module escape_denied\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n    return 0\n",
+    )
+    proc = compile_source(str(denied), tmp / "escape_denied_bin")
+    expect(proc.returncode == 1, "escape compiled without opt-in")
+    expect("escape is rejected unless the module declares escapes" in proc.stderr, proc.stderr)
+
+    allowed = write_case(
+        "escape_ok",
+        "module escape_ok\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n",
+    )
+    allowed_bin = tmp / "escape_ok_bin"
+    proc = compile_source(str(allowed), allowed_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(allowed_bin)
+    expect(ran.returncode == 1, repr(ran.returncode))
+    listed = subprocess.run(
+        ["./lemma", "escapes", str(allowed)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(listed.returncode == 0, listed.stderr)
+    expect("escape raw" in listed.stdout, listed.stdout)
+    latex = subprocess.run(
+        ["./lemma", "latex", str(allowed)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(latex.returncode == 0, latex.stderr)
+    expect(r"\mathrm{escape}" in latex.stdout, latex.stdout)
+
+    spec = tmp / "foldspec.lmi"
+    spec.write_text(
+        "module foldspec\n\naxiom total: (∑ i ∈ 0..4, i) == 6\n",
+        encoding="utf-8",
+    )
+    module = parse(spec.read_text(encoding="utf-8"), "foldspec.lmi", interface=True)
+    expect(verify_interface(module) == [], str(verify_interface(module)))
+    printed = print_module(module)
+    expect(r"\sum" in printed, printed)
+    tex = tmp / "foldspec.tex"
+    tex.write_text(printed, encoding="utf-8")
+    loaded = subprocess.run(
+        ["./lemma", "load", str(tex)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    formatted = format_source("return sum i in 0..2, i\n")
+    expect("∑" in formatted and "∈" in formatted, formatted)
+
+    geom = tmp / "geom_bin"
+    proc = compile_source("examples/shapes.lm", geom)
+    expect(proc.returncode == 0, proc.stderr)
+
+
 def main() -> int:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="lemma-test-") as directory:
@@ -1513,6 +1643,7 @@ def main() -> int:
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
             lambda: test_phase1_checks_and_bounds(tmp),
+            lambda: test_issue13_forms(tmp),
         ]
         for test in tests:
             try:

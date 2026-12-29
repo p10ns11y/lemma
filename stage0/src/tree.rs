@@ -24,6 +24,9 @@ pub fn format_tree_dump(module: &Module) -> String {
             at(&module.name_span)
         ),
     );
+    if module.allow_escape {
+        write_line(&mut lines, 1, "escapes");
+    }
     for (used, span) in &module.uses {
         write_line(&mut lines, 1, &format!("use {used} {}", at(span)));
     }
@@ -125,6 +128,10 @@ fn dump_func(func: &Func, lines: &mut Vec<String>) {
         2,
         &format!("ret {} {}", func.ret.display(), at(&func.ret.span)),
     );
+    if let Some(decreases) = &func.decreases {
+        write_line(lines, 2, "decreases");
+        dump_expr(decreases, lines, 3);
+    }
     if let Some(body) = &func.body {
         write_line(lines, 2, "body");
         for stmt in body {
@@ -256,6 +263,23 @@ fn push_stmt<'a>(stack: &mut Vec<Work<'a>>, stmt: &'a Stmt, depth: usize) {
             stack.push(Work::Line(depth + 1, "cond".to_string()));
             stack.push(Work::Line(depth, format!("while {}", at(span))));
         }
+        Stmt::Forever { body, span } => {
+            for child in body.iter().rev() {
+                stack.push(Work::Stmt(depth + 2, child));
+            }
+            stack.push(Work::Line(depth + 1, "body".to_string()));
+            stack.push(Work::Line(depth, format!("forever {}", at(span))));
+        }
+        Stmt::Escape { reason, body, span } => {
+            for child in body.iter().rev() {
+                stack.push(Work::Stmt(depth + 2, child));
+            }
+            stack.push(Work::Line(depth + 1, "body".to_string()));
+            stack.push(Work::Line(
+                depth,
+                format!("escape \"{}\" {}", escape_string(reason), at(span)),
+            ));
+        }
         Stmt::Expr { expr, span } => {
             stack.push(Work::Expr(depth + 1, expr));
             stack.push(Work::Line(depth, format!("expr {}", at(span))));
@@ -385,6 +409,33 @@ fn push_expr<'a>(stack: &mut Vec<Work<'a>>, expr: &'a Expr, depth: usize) {
                 depth,
                 format!("notation-infix {symbol} {}", at(span)),
             ));
+        }
+        Expr::Range { start, end, span } => {
+            stack.push(Work::Expr(depth + 2, end));
+            stack.push(Work::Line(depth + 1, "end".to_string()));
+            stack.push(Work::Expr(depth + 2, start));
+            stack.push(Work::Line(depth + 1, "start".to_string()));
+            stack.push(Work::Line(depth, format!("range {}", at(span))));
+        }
+        Expr::Fold {
+            op,
+            name,
+            domain,
+            body,
+            span,
+            name_span,
+        } => {
+            stack.push(Work::Expr(depth + 2, body));
+            stack.push(Work::Line(depth + 1, "body".to_string()));
+            stack.push(Work::Expr(depth + 2, domain));
+            stack.push(Work::Line(depth + 1, "domain".to_string()));
+            stack.push(Work::Line(
+                depth,
+                format!("fold {op} {name} {} name {}", at(span), at(name_span)),
+            ));
+        }
+        Expr::NoneLit { span } => {
+            stack.push(Work::Line(depth, format!("none {}", at(span))));
         }
     }
 }

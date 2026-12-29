@@ -21,6 +21,7 @@ pub struct TypeRef {
     pub span: Span,
     pub is_slice: bool,
     pub module: Option<String>,
+    pub is_option: bool,
 }
 
 impl TypeRef {
@@ -31,6 +32,8 @@ impl TypeRef {
         };
         if self.is_slice {
             format!("[]{base}")
+        } else if self.is_option {
+            format!("?{base}")
         } else {
             base
         }
@@ -203,6 +206,22 @@ pub enum Expr {
         right: Box<Expr>,
         span: Span,
     },
+    Range {
+        start: Box<Expr>,
+        end: Box<Expr>,
+        span: Span,
+    },
+    Fold {
+        op: String,
+        name: String,
+        domain: Box<Expr>,
+        body: Box<Expr>,
+        span: Span,
+        name_span: Span,
+    },
+    NoneLit {
+        span: Span,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,6 +252,15 @@ pub enum Stmt {
         body: Vec<Stmt>,
         span: Span,
     },
+    Forever {
+        body: Vec<Stmt>,
+        span: Span,
+    },
+    Escape {
+        reason: String,
+        body: Vec<Stmt>,
+        span: Span,
+    },
     Expr {
         expr: Expr,
         span: Span,
@@ -247,6 +275,7 @@ pub struct Func {
     pub body: Option<Vec<Stmt>>,
     pub span: Span,
     pub name_span: Span,
+    pub decreases: Option<Expr>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,4 +290,5 @@ pub struct Module {
     pub enums: Vec<EnumDecl>,
     pub specs: Vec<SpecDecl>,
     pub notations: Vec<NotationDecl>,
+    pub allow_escape: bool,
 }

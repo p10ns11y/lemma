@@ -12,7 +12,10 @@ from lemma.ast import (
     EnumDecl,
     Expr,
     ExprStmt,
+    Escape,
     FieldAccess,
+    Fold,
+    Forever,
     Func,
     If,
     Index,
@@ -20,10 +23,12 @@ from lemma.ast import (
     Let,
     Module,
     Name,
+    NoneLit,
     NotationAtom,
     NotationDecl,
     NotationInfix,
     NotationPrefix,
+    Range,
     Return,
     Select,
     SliceLit,
@@ -56,6 +61,8 @@ def _format_tree_dump(module: Module) -> str:
         0,
         f"module {module.name} {module.path} {_at(module.span)} name {_at(module.name_span)}",
     )
+    if module.allow_escape:
+        _write(lines, 1, "escapes")
     for used, span in module.uses:
         _write(lines, 1, f"use {used} {_at(span)}")
     for decl in module.structs:
@@ -96,6 +103,9 @@ def _dump_func(func: Func, lines: list[str]) -> None:
             f"param {param.name} {_type_text(param.type)} {_at(param.span)} type {_at(param.type.span)}",
         )
     _write(lines, 2, f"ret {_type_text(func.ret)} {_at(func.ret.span)}")
+    if func.decreases is not None:
+        _write(lines, 2, "decreases")
+        _dump_expr(func.decreases, lines, 3)
     if func.body is not None:
         _write(lines, 2, "body")
         for stmt in func.body:
@@ -186,6 +196,18 @@ def _push_stmt(stack: list[tuple[str, int, object]], stmt: object, depth: int) -
         stack.append(("line", depth + 1, "cond"))
         stack.append(("line", depth, f"while {_at(stmt.span)}"))
         return
+    if isinstance(stmt, Forever):
+        for child in reversed(stmt.body):
+            stack.append(("stmt", depth + 2, child))
+        stack.append(("line", depth + 1, "body"))
+        stack.append(("line", depth, f"forever {_at(stmt.span)}"))
+        return
+    if isinstance(stmt, Escape):
+        for child in reversed(stmt.body):
+            stack.append(("stmt", depth + 2, child))
+        stack.append(("line", depth + 1, "body"))
+        stack.append(("line", depth, f'escape "{_escape_string(stmt.reason)}" {_at(stmt.span)}'))
+        return
     if isinstance(stmt, ExprStmt):
         stack.append(("expr", depth + 1, stmt.expr))
         stack.append(("line", depth, f"expr {_at(stmt.span)}"))
@@ -262,6 +284,23 @@ def _push_expr(stack: list[tuple[str, int, object]], expr: object, depth: int) -
         stack.append(("expr", depth + 2, expr.left))
         stack.append(("line", depth + 1, "left"))
         stack.append(("line", depth, f"notation-infix {expr.symbol} {_at(expr.span)}"))
+        return
+    if isinstance(expr, Range):
+        stack.append(("expr", depth + 2, expr.end))
+        stack.append(("line", depth + 1, "end"))
+        stack.append(("expr", depth + 2, expr.start))
+        stack.append(("line", depth + 1, "start"))
+        stack.append(("line", depth, f"range {_at(expr.span)}"))
+        return
+    if isinstance(expr, Fold):
+        stack.append(("expr", depth + 2, expr.body))
+        stack.append(("line", depth + 1, "body"))
+        stack.append(("expr", depth + 2, expr.domain))
+        stack.append(("line", depth + 1, "domain"))
+        stack.append(("line", depth, f"fold {expr.op} {expr.name} {_at(expr.span)} name {_at(expr.name_span)}"))
+        return
+    if isinstance(expr, NoneLit):
+        stack.append(("line", depth, f"none {_at(expr.span)}"))
         return
     raise AssertionError(type(expr))
 

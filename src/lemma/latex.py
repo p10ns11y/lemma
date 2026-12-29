@@ -13,13 +13,18 @@ from lemma.ast import (
     Diagnostic,
     EnumDecl,
     Expr,
+    Escape,
     FieldAccess,
+    Fold,
+    Forever,
     Func,
+    If,
     Index,
     IntLit,
     LocatedError,
     Module,
     Name,
+    NoneLit,
     NotationAtom,
     NotationDecl,
     NotationInfix,
@@ -27,12 +32,14 @@ from lemma.ast import (
     Select,
     SliceLit,
     Span,
+    Range,
     SpecDecl,
     StringLit,
     StructDecl,
     StructLit,
     TypeRef,
     Unary,
+    While,
     format_diagnostic,
 )
 from lemma.check import verify_interface
@@ -88,8 +95,8 @@ BINARY_LATEX = {
 
 def emit_latex(path: str, as_json: bool = False) -> int:
     display = normalize(Path(path))
-    if Path(path).suffix != ".lmi":
-        diagnostic = Diagnostic(display, 1, 1, "expected a .lmi interface file")
+    if Path(path).suffix not in {".lmi", ".lm"}:
+        diagnostic = Diagnostic(display, 1, 1, "expected a .lmi interface file or a .lm source file")
         print(format_diagnostic(diagnostic, {}), file=sys.stderr)
         return 1
     try:
@@ -99,11 +106,23 @@ def emit_latex(path: str, as_json: bool = False) -> int:
         print(format_diagnostic(diagnostic, {}), file=sys.stderr)
         return 1
     try:
-        module = parse(text, display, interface=True)
+        module = parse(text, display, interface=Path(path).suffix == ".lmi")
     except LocatedError as err:
         print(format_diagnostic(err.diagnostic, {display: text}), file=sys.stderr)
         return 1
-    diagnostics = verify_interface(module)
+    diagnostics = verify_interface(module) if Path(path).suffix == ".lmi" else []
+    source_module = module
+    if Path(path).suffix == ".lmi":
+        sibling = Path(path).with_suffix(".lm")
+        if sibling.is_file():
+            try:
+                source_module = parse(
+                    sibling.read_text(encoding="utf-8"),
+                    normalize(sibling),
+                    interface=False,
+                )
+            except (OSError, UnicodeError, LocatedError):
+                source_module = module
     diagnostics.extend(check_latex(module, text))
     if diagnostics:
         sources = {display: text}
@@ -111,14 +130,14 @@ def emit_latex(path: str, as_json: bool = False) -> int:
             print(format_diagnostic(diagnostic, sources), file=sys.stderr)
         return 1
     if as_json:
-        sys.stdout.write(json.dumps(formula_list(module), ensure_ascii=False))
+        sys.stdout.write(json.dumps(formula_list(module, source_module), ensure_ascii=False))
         sys.stdout.write("\n")
         return 0
-    sys.stdout.write(print_module(module))
+    sys.stdout.write(print_module(module, source_module))
     return 0
 
 
-def formula_list(module: Module) -> list[str]:
+def formula_list(module: Module, escape_module: Module | None = None) -> list[str]:
     arity = {func.name: len(func.params) for func in module.funcs}
     formulas = [_module_formula(module)]
     for decl in module.structs:
@@ -131,10 +150,12 @@ def formula_list(module: Module) -> list[str]:
         formulas.append(_notation_formula(decl, arity.get(decl.target, 0)))
     for spec in module.specs:
         formulas.append(_spec_body(spec))
+    for index, reason in enumerate(_escapes(escape_module or module), 1):
+        formulas.append(rf"\mathrm{{escape}}\;\text{{{_escape_chars(reason)}}}")
     return formulas
 
 
-def print_module(module: Module) -> str:
+def print_module(module: Module, escape_module: Module | None = None) -> str:
     blocks = [
         _environment("definition", "module", _module_formula(module)),
     ]
@@ -156,7 +177,35 @@ def print_module(module: Module) -> str:
     for spec in module.specs:
         env = "axiom" if spec.kind == "axiom" else "lemma"
         blocks.append(_environment(env, spec.name, _spec_body(spec)))
+    for index, reason in enumerate(_escapes(escape_module or module), 1):
+        blocks.append(
+            _environment(
+                "axiom",
+                f"escape:{index}",
+                rf"\mathrm{{escape}}\;\text{{{_escape_chars(reason)}}}",
+            )
+        )
     return "\n".join(blocks) + "\n"
+
+
+def _escapes(module: Module) -> list[str]:
+    found: list[str] = []
+    stack: list[object] = []
+    for func in module.funcs:
+        if func.body:
+            stack.extend(reversed(func.body))
+    while stack:
+        stmt = stack.pop()
+        if isinstance(stmt, Escape):
+            found.append(stmt.reason)
+            stack.extend(reversed(stmt.body))
+        elif isinstance(stmt, If):
+            if stmt.else_body is not None:
+                stack.extend(reversed(stmt.else_body))
+            stack.extend(reversed(stmt.then_body))
+        elif isinstance(stmt, (While, Forever)):
+            stack.extend(reversed(stmt.body))
+    return found
 
 
 def _module_formula(module: Module) -> str:
@@ -218,6 +267,8 @@ def _type_latex(type_ref: TypeRef) -> str:
         base = _latex_ident(type_ref.name)
     if type_ref.is_slice:
         return rf"[{base}]"
+    if type_ref.is_option:
+        return rf"?{base}"
     return base
 
 
@@ -257,6 +308,10 @@ def _expr_children(expr: Expr) -> list[Expr]:
         return [expr.expr]
     if isinstance(expr, NotationInfix):
         return [expr.left, expr.right]
+    if isinstance(expr, Range):
+        return [expr.start, expr.end]
+    if isinstance(expr, Fold):
+        return [expr.domain, expr.body]
     return []
 
 
@@ -330,6 +385,29 @@ def _expr_prec(expr: Expr, done: dict[int, tuple[str, int]]) -> tuple[str, int]:
         left = _wrap(done, expr.left, PREC_MUL)
         right = _wrap(done, expr.right, PREC_MUL + 1)
         return (f"{left} {_symbol_latex(expr.symbol, 2)} {right}", PREC_MUL)
+    if isinstance(expr, Range):
+        return (
+            rf"{_wrap(done, expr.start, 0)}..{_wrap(done, expr.end, 0)}",
+            PREC_PRIMARY,
+        )
+    if isinstance(expr, Fold):
+        command = {
+            "sum": r"\sum",
+            "prod": r"\prod",
+            "forall": r"\forall",
+            "exists": r"\exists",
+            "max": r"\max",
+            "min": r"\min",
+            "first": r"\mathrm{first}",
+        }[expr.op]
+        domain = _wrap(done, expr.domain, 0)
+        body = _wrap(done, expr.body, 0)
+        return (
+            rf"{command} {_latex_ident(expr.name)} \in {domain},\; {body}",
+            0,
+        )
+    if isinstance(expr, NoneLit):
+        return (r"\mathrm{none}", PREC_PRIMARY)
     raise AssertionError(type(expr))
 
 
@@ -469,6 +547,17 @@ def _check_expr(expr: Expr, source: str, diagnostics: list[Diagnostic]) -> None:
         if isinstance(node, NotationInfix):
             stack.append(node.right)
             stack.append(node.left)
+            continue
+        if isinstance(node, Range):
+            stack.append(node.end)
+            stack.append(node.start)
+            continue
+        if isinstance(node, Fold):
+            _check_name(node.name, node.name_span, diagnostics)
+            stack.append(node.body)
+            stack.append(node.domain)
+            continue
+        if isinstance(node, NoneLit):
             continue
         raise AssertionError(type(node))
 

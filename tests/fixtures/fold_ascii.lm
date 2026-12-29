@@ -1,0 +1,4 @@
+module fold_ascii
+
+fn main() -> i32
+    return sum i in 0..3, i

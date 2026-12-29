@@ -20,6 +20,9 @@ from lemma.ast import (
     NotationDecl,
     NotationInfix,
     NotationPrefix,
+    NoneLit,
+    Range,
+    Fold,
     Select,
     SliceLit,
     SpecDecl,
@@ -159,7 +162,7 @@ def _spec_key(spec: SpecDecl) -> tuple[object, ...]:
 
 
 def _type_key(type_ref: TypeRef) -> tuple[object, ...]:
-    return ("type", type_ref.module, type_ref.name, type_ref.is_slice)
+    return ("type", type_ref.module, type_ref.name, type_ref.is_slice, type_ref.is_option)
 
 
 def expr_key(expr: Expr) -> tuple[object, ...]:
@@ -208,4 +211,10 @@ def expr_key(expr: Expr) -> tuple[object, ...]:
             expr_key(expr.left),
             expr_key(expr.right),
         )
+    if isinstance(expr, Range):
+        return ("range", expr_key(expr.start), expr_key(expr.end))
+    if isinstance(expr, Fold):
+        return ("fold", expr.op, expr.name, expr_key(expr.domain), expr_key(expr.body))
+    if isinstance(expr, NoneLit):
+        return ("none",)
     raise AssertionError(type(expr))

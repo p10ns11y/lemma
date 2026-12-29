@@ -25,7 +25,10 @@ from lemma.ast import (
     NotationDecl,
     NotationInfix,
     NotationPrefix,
+    NoneLit,
     Param,
+    Range,
+    Fold,
     Select,
     SliceLit,
     Span,
@@ -715,9 +718,24 @@ def _parse_spec(
     params: list[Param] = []
     quant_span = None
     if parser.startswith_command("forall") or parser.startswith_command("exists"):
+        saved = (parser.cursor.index, parser.cursor.line, parser.cursor.column)
         quant_span = parser.span()
-        quantifier = parser.read_command()
-        params = parser.read_quantified_params()
+        command = parser.read_command()
+        parser.skip()
+        if parser.startswith_command("mathit"):
+            parser.read_mathit_name()
+            parser.skip()
+            if parser.peek() == ":":
+                parser.cursor.index, parser.cursor.line, parser.cursor.column = saved
+                quantifier = command
+                parser.read_command()
+                params = parser.read_quantified_params()
+            else:
+                parser.cursor.index, parser.cursor.line, parser.cursor.column = saved
+                quant_span = None
+        else:
+            parser.cursor.index, parser.cursor.line, parser.cursor.column = saved
+            quant_span = None
     if quant_span is not None:
         parser.enter_nest(quant_span)
         try:
@@ -873,7 +891,49 @@ class FormulaParser:
                 self.leave_nest()
         if self.peek_command() in {"mathop", "mathord", "mathbin"}:
             return self._parse_notation_unary()
+        if self.peek_command() in {"sum", "prod", "forall", "exists", "max", "min"}:
+            return self._parse_fold()
+        if self.startswith_command("mathrm"):
+            saved = (self.cursor.index, self.cursor.line, self.cursor.column)
+            value = self.read_mathrm()
+            if value == "first":
+                self.enter_nest(span)
+                try:
+                    return self._parse_fold_after("first", span)
+                finally:
+                    self.leave_nest()
+            self.cursor.index, self.cursor.line, self.cursor.column = saved
         return self.parse_postfix()
+
+    def _parse_fold(self) -> Expr:
+        span = self.span()
+        op = self.read_command()
+        self.enter_nest(span)
+        try:
+            return self._parse_fold_after(op, span)
+        finally:
+            self.leave_nest()
+
+    def _parse_fold_after(self, op: str, span: Span) -> Expr:
+        self.skip()
+        name, name_span = self.read_mathit_name()
+        self.skip()
+        if not self.startswith_command("in"):
+            self.fail("expected \\in")
+        self.read_command()
+        domain = self.parse_expr(0)
+        self.skip()
+        if self.cursor.startswith(".."):
+            dots = self.span()
+            self.cursor.advance(2)
+            end = self.parse_expr(0)
+            domain = Range(domain, end, dots)
+        self.skip()
+        if self.peek() != ",":
+            self.fail("expected ','")
+        self.cursor.advance()
+        body = self.parse_expr(0)
+        return Fold(op, name, domain, body, span, name_span)
 
     def _parse_notation_unary(self) -> Expr:
         span = self.span()
@@ -894,6 +954,8 @@ class FormulaParser:
         expr = self.parse_primary()
         while True:
             self.skip()
+            if self.cursor.startswith(".."):
+                break
             if self.peek() == ".":
                 dot = self.span()
                 self.cursor.advance()
@@ -977,6 +1039,8 @@ class FormulaParser:
             value = self.read_mathrm()
             if value == "true":
                 return BoolLit(True, span)
+            if value == "none":
+                return NoneLit(span)
             if value == "false":
                 return BoolLit(False, span)
             self.fail(f"unsupported macro \\mathrm{{{value}}}", span)
@@ -1156,6 +1220,11 @@ class FormulaParser:
 
     def read_type(self) -> TypeRef:
         self.skip()
+        is_option = False
+        if self.peek() == "?":
+            self.cursor.advance()
+            is_option = True
+            self.skip()
         opens: list[Span] = []
         entered = 0
         try:
@@ -1184,6 +1253,10 @@ class FormulaParser:
         if len(opens) == 1:
             return TypeRef(
                 inner.name, inner.span, is_slice=True, module=inner.module
+            )
+        if is_option:
+            return TypeRef(
+                inner.name, inner.span, module=inner.module, is_option=True
             )
         return inner
 
