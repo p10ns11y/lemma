@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from lemma.ast import (
     Assign,
     Binary,
@@ -52,6 +54,11 @@ LOWEST_FIRST = [
     {"*", "/", "%"},
 ]
 MUL_LEVEL = len(LOWEST_FIRST) - 1
+MAX_PARSE_DEPTH = 256
+DEPTH_ERROR = "program is nested too deeply"
+I32_MAX_DIGITS = "2147483647"
+I32_MIN_MAGNITUDE_DIGITS = "2147483648"
+INT_RANGE_ERROR = "integer does not fit in i32"
 EXPR_START = {
     "int",
     "string",
@@ -72,6 +79,7 @@ class Parser:
         self.path = path
         self.interface = interface
         self.index = 0
+        self.depth = 0
         self.notation_arity = _prescan_notation_arity(tokens)
 
     def parse_module(self) -> Module:
@@ -186,14 +194,23 @@ class Parser:
             )
         params: list[Param] = []
         quantifier = ""
+        quant_tok = None
         if self._peek().kind in {"forall", "exists"}:
-            quantifier = self._bump().kind
+            quant_tok = self._bump()
+            quantifier = quant_tok.kind
             params.append(self._parse_param())
             while self._peek().kind == ",":
                 self._bump()
                 params.append(self._parse_param())
             self._expect(".")
-        body = self._parse_expr()
+        if quant_tok is not None:
+            self._enter_nest(quant_tok)
+            try:
+                body = self._parse_expr()
+            finally:
+                self._leave_nest()
+        else:
+            body = self._parse_expr()
         self._expect("newline")
         return SpecDecl(
             kind_tok.kind,
@@ -226,9 +243,13 @@ class Parser:
                     self._peek(),
                     "an interface file cannot give a function a body",
                 )
-            self._bump()
-            body = self._parse_stmts()
-            self._expect("dedent")
+            indent = self._bump()
+            self._enter_nest(indent)
+            try:
+                body = self._parse_stmts()
+                self._expect("dedent")
+            finally:
+                self._leave_nest()
         elif not self.interface:
             self._fail(self._peek(), f"function {name.value} needs a body")
         return Func(name.value, params, ret, body, self._span(fn_tok), self._span(name))
@@ -334,25 +355,37 @@ class Parser:
         if_tok = self._expect("if")
         cond = self._parse_expr()
         self._expect("newline")
-        self._expect("indent")
-        then_body = self._parse_stmts()
-        self._expect("dedent")
+        then_indent = self._expect("indent")
+        self._enter_nest(then_indent)
+        try:
+            then_body = self._parse_stmts()
+            self._expect("dedent")
+        finally:
+            self._leave_nest()
         else_body: list[Stmt] | None = None
         if self._peek().kind == "else":
             self._bump()
             self._expect("newline")
-            self._expect("indent")
-            else_body = self._parse_stmts()
-            self._expect("dedent")
+            else_indent = self._expect("indent")
+            self._enter_nest(else_indent)
+            try:
+                else_body = self._parse_stmts()
+                self._expect("dedent")
+            finally:
+                self._leave_nest()
         return If(cond, then_body, else_body, self._span(if_tok))
 
     def _parse_while(self) -> While:
         while_tok = self._expect("while")
         cond = self._parse_expr()
         self._expect("newline")
-        self._expect("indent")
-        body = self._parse_stmts()
-        self._expect("dedent")
+        indent = self._expect("indent")
+        self._enter_nest(indent)
+        try:
+            body = self._parse_stmts()
+            self._expect("dedent")
+        finally:
+            self._leave_nest()
         return While(cond, body, self._span(while_tok))
 
     def _parse_expr(self, level: int = 0) -> Expr:
@@ -376,8 +409,19 @@ class Parser:
     def _parse_unary(self) -> Expr:
         if self._peek().kind in {"!", "-"}:
             op = self._bump()
-            expr = self._parse_unary()
-            return Unary(op.kind, expr, self._span(op))
+            self._enter_nest(op)
+            try:
+                if op.kind == "-" and self._is_i32_min_literal(self._peek()):
+                    tok = self._bump()
+                    expr: Expr = IntLit(
+                        self._parse_int(tok, allow_min_magnitude=True),
+                        self._span(tok),
+                    )
+                else:
+                    expr = self._parse_unary()
+                return Unary(op.kind, expr, self._span(op))
+            finally:
+                self._leave_nest()
         if self._peek().kind == "symbol":
             op = self._bump()
             if not self.interface:
@@ -390,7 +434,11 @@ class Parser:
                     self._fail(op, f"infix notation {op.value} needs a left operand")
                 return NotationAtom(op.value, self._span(op))
             if self._peek().kind in EXPR_START:
-                return NotationPrefix(op.value, self._parse_unary(), self._span(op))
+                self._enter_nest(op)
+                try:
+                    return NotationPrefix(op.value, self._parse_unary(), self._span(op))
+                finally:
+                    self._leave_nest()
             return NotationAtom(op.value, self._span(op))
         return self._parse_postfix()
 
@@ -407,14 +455,22 @@ class Parser:
                 self._bump()
                 field = self._expect_ident()
                 if self._peek().kind == "(" and isinstance(expr, Name):
-                    self._bump()
-                    args = self._parse_args()
+                    lparen = self._bump()
+                    self._enter_nest(lparen)
+                    try:
+                        args = self._parse_args()
+                    finally:
+                        self._leave_nest()
                     select = Select(expr.name, field.value, self._span(field))
                     expr = Call(select, args, expr.span)
                     continue
                 if self._peek().kind == "{" and isinstance(expr, Name):
-                    self._bump()
-                    fields = self._parse_struct_fields()
+                    brace = self._bump()
+                    self._enter_nest(brace)
+                    try:
+                        fields = self._parse_struct_fields()
+                    finally:
+                        self._leave_nest()
                     expr = StructLit(expr.name, field.value, fields, expr.span)
                     continue
                 expr = FieldAccess(expr, field.value, self._span(field))
@@ -422,21 +478,33 @@ class Parser:
             if self._peek().kind == "(":
                 if not isinstance(expr, Name):
                     self._fail(self._peek(), "expected a function name")
-                self._bump()
-                args = self._parse_args()
+                lparen = self._bump()
+                self._enter_nest(lparen)
+                try:
+                    args = self._parse_args()
+                finally:
+                    self._leave_nest()
                 expr = Call(expr, args, expr.span)
                 continue
             if self._peek().kind == "{":
                 if not isinstance(expr, Name):
                     self._fail(self._peek(), "expected a struct name")
-                self._bump()
-                fields = self._parse_struct_fields()
+                brace = self._bump()
+                self._enter_nest(brace)
+                try:
+                    fields = self._parse_struct_fields()
+                finally:
+                    self._leave_nest()
                 expr = StructLit(None, expr.name, fields, expr.span)
                 continue
             if self._peek().kind == "[":
                 bracket = self._bump()
-                index = self._parse_expr()
-                self._expect("]")
+                self._enter_nest(bracket)
+                try:
+                    index = self._parse_expr()
+                    self._expect("]")
+                finally:
+                    self._leave_nest()
                 expr = Index(expr, index, self._span(bracket))
                 continue
             break
@@ -476,7 +544,7 @@ class Parser:
         tok = self._peek()
         if tok.kind == "int":
             self._bump()
-            return IntLit(int(tok.value), self._span(tok))
+            return IntLit(self._parse_int(tok), self._span(tok))
         if tok.kind == "string":
             self._bump()
             return StringLit(tok.value, self._span(tok))
@@ -496,21 +564,29 @@ class Parser:
             return NotationAtom(tok.value, self._span(tok))
         if tok.kind == "(":
             self._bump()
-            expr = self._parse_expr()
-            self._expect(")")
-            return expr
+            self._enter_nest(tok)
+            try:
+                expr = self._parse_expr()
+                self._expect(")")
+                return expr
+            finally:
+                self._leave_nest()
         if tok.kind == "[":
             self._bump()
-            elements: list[Expr] = []
-            if self._peek().kind != "]":
-                elements.append(self._parse_expr())
-                while self._peek().kind == ",":
-                    self._bump()
-                    if self._peek().kind == "]":
-                        self._fail(self._peek(), "expected an expression")
+            self._enter_nest(tok)
+            try:
+                elements: list[Expr] = []
+                if self._peek().kind != "]":
                     elements.append(self._parse_expr())
-            self._expect("]")
-            return SliceLit(elements, self._span(tok))
+                    while self._peek().kind == ",":
+                        self._bump()
+                        if self._peek().kind == "]":
+                            self._fail(self._peek(), "expected an expression")
+                        elements.append(self._parse_expr())
+                self._expect("]")
+                return SliceLit(elements, self._span(tok))
+            finally:
+                self._leave_nest()
         self._fail(tok, f"expected an expression, found {self._describe(tok)}")
 
     def _peek(self) -> Tok:
@@ -554,6 +630,30 @@ class Parser:
     def _span(self, tok: Tok) -> Span:
         return Span(self.path, tok.line, tok.column)
 
+    def _enter_nest(self, tok: Tok) -> None:
+        self.depth += 1
+        if self.depth > MAX_PARSE_DEPTH:
+            self._fail(tok, DEPTH_ERROR)
+
+    def _leave_nest(self) -> None:
+        self.depth -= 1
+
+    def _is_i32_min_literal(self, tok: Tok) -> bool:
+        if tok.kind != "int":
+            return False
+        digits = tok.value.lstrip("0") or "0"
+        return digits == I32_MIN_MAGNITUDE_DIGITS
+
+    def _parse_int(self, tok: Tok, allow_min_magnitude: bool = False) -> int:
+        digits = tok.value.lstrip("0") or "0"
+        if allow_min_magnitude and digits == I32_MIN_MAGNITUDE_DIGITS:
+            return 2147483648
+        if len(digits) > len(I32_MAX_DIGITS) or (
+            len(digits) == len(I32_MAX_DIGITS) and digits > I32_MAX_DIGITS
+        ):
+            self._fail(tok, INT_RANGE_ERROR)
+        return int(digits)
+
     def _fail(self, tok: Tok, message: str) -> None:
         raise LocatedError(Diagnostic(self.path, tok.line, tok.column, message))
 
@@ -594,10 +694,17 @@ def _prescan_notation_arity(tokens: list[Tok]) -> dict[str, int]:
     index = 0
     while index < len(tokens):
         tok = tokens[index]
-        if tok.kind == "fn" and index + 2 < len(tokens) and tokens[index + 1].kind == "ident":
+        if (
+            tok.kind == "fn"
+            and index + 2 < len(tokens)
+            and tokens[index + 1].kind == "ident"
+            and tokens[index + 2].kind == "("
+        ):
             name = tokens[index + 1].value
-            if tokens[index + 2].kind == "(":
-                func_arity[name] = _count_params(tokens, index + 2)
+            arity, next_index = _count_params(tokens, index + 2)
+            func_arity[name] = arity
+            index = next_index
+            continue
         index += 1
     arities: dict[str, int] = {}
     index = 0
@@ -618,26 +725,33 @@ def _prescan_notation_arity(tokens: list[Tok]) -> dict[str, int]:
     return arities
 
 
-def _count_params(tokens: list[Tok], open_index: int) -> int:
+def _count_params(tokens: list[Tok], open_index: int) -> tuple[int, int]:
     depth = 0
     commas = 0
     saw_param = False
     index = open_index
     while index < len(tokens):
         kind = tokens[index].kind
+        if kind in {"newline", "eof"}:
+            return 0, index
         if kind == "(":
             depth += 1
         elif kind == ")":
             depth -= 1
             if depth == 0:
-                return commas + 1 if saw_param else 0
+                return (commas + 1 if saw_param else 0), index + 1
         elif depth == 1:
             saw_param = True
             if kind == ",":
                 commas += 1
         index += 1
-    return 0
+    return 0, index
 
 
 def parse(text: str, path: str, interface: bool) -> Module:
-    return Parser(lex(text, path), path, interface).parse_module()
+    old_limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(max(old_limit, 20000))
+    try:
+        return Parser(lex(text, path), path, interface).parse_module()
+    finally:
+        sys.setrecursionlimit(old_limit)

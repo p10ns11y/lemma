@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -261,6 +262,208 @@ def test_notation_adjacent_symbols() -> None:
     expect(left.right.__class__.__name__ == "NotationAtom", type(left.right).__name__)
 
 
+def test_parse_dump_hello() -> None:
+    proc = subprocess.run(
+        ["./lemma", "parse", "examples/hello.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(proc.stdout.startswith("0\tmodule hello examples/hello.lm @1:1 name @1:8\n"), proc.stdout)
+    expect('6\tstring "hello" @4:11' in proc.stdout, proc.stdout)
+
+
+def test_parse_precedence_and_associativity() -> None:
+    prec = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_prec.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(prec.returncode == 0, prec.stderr)
+    expect("binary + @4:14" in prec.stdout, prec.stdout)
+    expect("binary * @4:18" in prec.stdout, prec.stdout)
+    assoc = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_assoc.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(assoc.returncode == 0, assoc.stderr)
+    expect("notation-infix ⊕ @7:20" in assoc.stdout, assoc.stdout)
+    expect("notation-infix ⊕ @7:16" in assoc.stdout, assoc.stdout)
+    ops = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_ops.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(ops.returncode == 0, ops.stderr)
+    expect(ops.stdout.count("axiom p") == 225, ops.stdout)
+    expect("notation-infix ⊕" in ops.stdout, ops.stdout)
+
+
+def test_parse_depth_ints_and_unclosed(tmp: Path) -> None:
+    for name, code in (
+        ("tests/fixtures/parse_depth_255.lmi", 0),
+        ("tests/fixtures/parse_depth_256.lmi", 0),
+        ("tests/fixtures/parse_depth_257.lmi", 1),
+        ("tests/fixtures/parse_unary_depth_255.lmi", 0),
+        ("tests/fixtures/parse_unary_depth_256.lmi", 0),
+        ("tests/fixtures/parse_unary_depth_257.lmi", 1),
+        ("tests/fixtures/parse_struct_depth_255.lmi", 0),
+        ("tests/fixtures/parse_struct_depth_256.lmi", 0),
+        ("tests/fixtures/parse_struct_depth_257.lmi", 1),
+    ):
+        proc = subprocess.run(
+            ["./lemma", "parse", name],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == code, proc.stderr)
+        if code == 1:
+            expect("program is nested too deeply" in proc.stderr, proc.stderr)
+    max_int = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_max.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(max_int.returncode == 0, max_int.stderr)
+    expect("int 2147483647" in max_int.stdout, max_int.stdout)
+    overflow = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_overflow.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(overflow.returncode == 1, overflow.stdout)
+    expect("integer does not fit in i32" in overflow.stderr, overflow.stderr)
+    min_ok = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_ok.returncode == 0, min_ok.stderr)
+    expect("int 2147483648" in min_ok.stdout, min_ok.stdout)
+    min_space = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min_space.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_space.returncode == 0, min_space.stderr)
+    expect("int 2147483648" in min_space.stdout, min_space.stdout)
+    min_paren = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_int_min_paren.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(min_paren.returncode == 1, min_paren.stdout)
+    expect("integer does not fit in i32" in min_paren.stderr, min_paren.stderr)
+    huge = tmp / "parse_int_5000.lm"
+    huge.write_text(
+        "module parse_int_5000\n\nfn main() -> i32\n    return " + ("1" * 5000) + "\n",
+        encoding="utf-8",
+    )
+    huge_proc = subprocess.run(
+        ["./lemma", "parse", str(huge)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(huge_proc.returncode == 1, huge_proc.stdout)
+    expect("integer does not fit in i32" in huge_proc.stderr, huge_proc.stderr)
+    chain = tmp / "parse_chain_10k.lm"
+    chain.write_text(
+        "module parse_chain_10k\n\nfn main() -> i32\n    return " + " + ".join(["1"] * 10000) + "\n",
+        encoding="utf-8",
+    )
+    chain_proc = subprocess.run(
+        ["./lemma", "parse", str(chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(chain_proc.returncode == 0, chain_proc.stderr)
+    expect(chain_proc.stdout.count("binary +") == 9999, "10k chain dump is incomplete")
+    spec_chain = tmp / "parse_spec_chain_10k.lmi"
+    spec_chain.write_text(
+        "module parse_spec_chain_10k\n\naxiom a: "
+        + " + ".join(["1"] * 10000)
+        + " == 10000\n",
+        encoding="utf-8",
+    )
+    parse_commands = [["./lemma", "parse", str(spec_chain)]]
+    lemma0 = ROOT / "stage0/target/release/lemma0"
+    if lemma0.is_file():
+        parse_commands.append([str(lemma0), "parse", str(spec_chain)])
+    debug0 = ROOT / "stage0/target/debug/lemma0"
+    if debug0.is_file():
+        parse_commands.append([str(debug0), "parse", str(spec_chain)])
+        parse_commands.append([str(debug0), "parse", "tests/fixtures/parse_depth_256.lmi"])
+    for command in parse_commands:
+        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        expect(proc.returncode == 0, proc.stderr)
+        if command[-1] == str(spec_chain):
+            expect(proc.stdout.count("binary +") == 9999, "10k spec chain dump is incomplete")
+    spec_text = spec_chain.read_text(encoding="utf-8")
+    spec_module = parse(spec_text, str(spec_chain), interface=True)
+    expect(verify_interface(spec_module) == [], "10k spec chain failed verify")
+    latex_proc = subprocess.run(
+        ["./lemma", "latex", str(spec_chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(latex_proc.returncode == 0, latex_proc.stderr)
+    fmt_proc = subprocess.run(
+        ["./lemma", "fmt", str(spec_chain)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(fmt_proc.returncode == 0, fmt_proc.stderr)
+    unclosed = tmp / "parse_unclosed_16k.lm"
+    unclosed.write_text("module parse_unclosed_16k\n\n" + "fn a(\n" * 16000, encoding="utf-8")
+    commands = [["./lemma", "parse", str(unclosed)]]
+    lemma0 = ROOT / "stage0/target/release/lemma0"
+    if lemma0.is_file():
+        commands.append([str(lemma0), "parse", str(unclosed)])
+    for command in commands:
+        started = time.monotonic()
+        proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        elapsed = time.monotonic() - started
+        expect(proc.returncode == 1, proc.stdout)
+        expect(elapsed < 1, f"{command[0]} unclosed prescan took {elapsed:.2f}s")
+
+
+def test_parse_notation_diagnostics() -> None:
+    cases = [
+        (
+            "tests/fixtures/notation_unknown.lmi",
+            "5:1: error: notation symbol ↯ is not in the LaTeX allowlist",
+        ),
+        (
+            "tests/fixtures/notation_arity.lmi",
+            "5:17: error: notation ⊕ needs a target with 0, 1, or 2 parameters, found 3",
+        ),
+    ]
+    for path, text in cases:
+        proc = subprocess.run(
+            ["./lemma", "parse", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout)
+        expect(text in proc.stderr, proc.stderr)
+
+
 def test_notation_errors() -> None:
     cases = [
         (
@@ -382,6 +585,29 @@ def test_symbol_allowlist() -> None:
         expect(len(symbol) == 1, symbol)
         expect(inverse[command] == symbol, command)
         expect(command.startswith("\\"), command)
+
+
+def test_rust_symbol_latex_matches_python() -> None:
+    rust_pairs = _rust_symbol_latex_pairs()
+    python_pairs = list(SYMBOL_LATEX.items())
+    expect(rust_pairs == python_pairs, f"Rust SYMBOL_LATEX {rust_pairs} != Python {python_pairs}")
+    expect(len(rust_pairs) == 16, f"expected 16 notation pairs, found {len(rust_pairs)}")
+
+
+def _rust_symbol_latex_pairs() -> list[tuple[str, str]]:
+    text = (ROOT / "stage0/src/symbols.rs").read_text(encoding="utf-8")
+    start = text.find("pub const SYMBOL_LATEX")
+    expect(start >= 0, "stage0/src/symbols.rs is missing SYMBOL_LATEX")
+    end = text.find("];", start)
+    expect(end > start, "SYMBOL_LATEX table is not closed")
+    body = text[start:end]
+    pairs: list[tuple[str, str]] = []
+    for match in re.finditer(r'\("([^"]+)",\s*"((?:\\.|[^"\\])*)"\)', body):
+        symbol = match.group(1)
+        command = match.group(2).replace("\\\\", "\\")
+        pairs.append((symbol, command))
+    expect(pairs, "SYMBOL_LATEX table has no pairs")
+    return pairs
 
 
 def test_han_name_compiles(tmp: Path) -> None:
@@ -739,6 +965,26 @@ def test_hello_and_calc(tmp: Path) -> None:
     expect(ran.returncode == 0, ran.stderr)
     expect(ran.stdout == "14\ntrue\ntrue\n", repr(ran.stdout))
 
+    chain_dir = tmp / "chain_build"
+    chain_dir.mkdir()
+    terms = ["1", "1", "1"] + ["0"] * 9997
+    chain_src = (
+        "module chain_build\n\nfn main() -> i32\n    let x: i32 = "
+        + " + ".join(terms)
+        + "\n    return x\n"
+    )
+    chain_lm = chain_dir / "chain_build.lm"
+    chain_lm.write_text(chain_src, encoding="utf-8")
+    (chain_dir / "chain_build.lmi").write_text(
+        "module chain_build\n\nfn main() -> i32\n",
+        encoding="utf-8",
+    )
+    chain_bin = chain_dir / "chain_build"
+    proc = compile_source(str(chain_lm), chain_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(chain_bin)
+    expect(ran.returncode == 3, f"10k chain exit {ran.returncode}")
+
 
 def test_phase1_checks_and_bounds(tmp: Path) -> None:
     def write_case(name: str, source: str, iface: str | None = None) -> Path:
@@ -882,6 +1128,7 @@ def main() -> int:
             lambda: test_unicode_runtime_name(tmp),
             lambda: test_han_name_compiles(tmp),
             lambda: test_symbol_allowlist(),
+            lambda: test_rust_symbol_latex_matches_python(),
             lambda: test_unicode_latex_samples(tmp),
             lambda: test_fmt_unicode(tmp),
             lambda: test_latex_roundtrip(tmp),
@@ -889,6 +1136,10 @@ def main() -> int:
             lambda: test_notation_atom_before_infix(tmp),
             lambda: test_notation_prefix_before_infix(),
             lambda: test_notation_adjacent_symbols(),
+            lambda: test_parse_dump_hello(),
+            lambda: test_parse_precedence_and_associativity(),
+            lambda: test_parse_depth_ints_and_unclosed(tmp),
+            lambda: test_parse_notation_diagnostics(),
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),
             lambda: test_katex_examples(),
