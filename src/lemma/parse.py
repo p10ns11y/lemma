@@ -52,6 +52,8 @@ LOWEST_FIRST = [
     {"*", "/", "%"},
 ]
 MUL_LEVEL = len(LOWEST_FIRST) - 1
+MAX_PARSE_DEPTH = 128
+DEPTH_ERROR = "program is nested too deeply"
 EXPR_START = {
     "int",
     "string",
@@ -72,6 +74,7 @@ class Parser:
         self.path = path
         self.interface = interface
         self.index = 0
+        self.depth = 0
         self.notation_arity = _prescan_notation_arity(tokens)
 
     def parse_module(self) -> Module:
@@ -282,6 +285,13 @@ class Parser:
         return stmts
 
     def _parse_stmt(self) -> Stmt:
+        self._enter(self._peek())
+        try:
+            return self._parse_stmt_inner()
+        finally:
+            self._leave()
+
+    def _parse_stmt_inner(self) -> Stmt:
         kind = self._peek().kind
         if kind == "let":
             return self._parse_let()
@@ -356,13 +366,23 @@ class Parser:
         return While(cond, body, self._span(while_tok))
 
     def _parse_expr(self, level: int = 0) -> Expr:
+        self._enter(self._peek())
+        try:
+            return self._parse_expr_inner(level)
+        finally:
+            self._leave()
+
+    def _parse_expr_inner(self, level: int) -> Expr:
         if level >= len(LOWEST_FIRST):
             return self._parse_unary()
         left = self._parse_expr(level + 1)
         operators = LOWEST_FIRST[level]
+        chain = 0
         while self._peek().kind in operators or (
             level == MUL_LEVEL and self._infix_notation(self._peek())
         ):
+            chain += 1
+            self._check_depth(self._peek(), chain)
             op = self._bump()
             if op.kind == "symbol" and not self.interface:
                 self._fail(op, "notation is only allowed in an interface file")
@@ -374,6 +394,13 @@ class Parser:
         return left
 
     def _parse_unary(self) -> Expr:
+        self._enter(self._peek())
+        try:
+            return self._parse_unary_inner()
+        finally:
+            self._leave()
+
+    def _parse_unary_inner(self) -> Expr:
         if self._peek().kind in {"!", "-"}:
             op = self._bump()
             expr = self._parse_unary()
@@ -402,7 +429,11 @@ class Parser:
 
     def _parse_postfix(self) -> Expr:
         expr = self._parse_primary()
+        chain = 0
         while True:
+            if self._peek().kind in {".", "(", "{", "["}:
+                chain += 1
+                self._check_depth(self._peek(), chain)
             if self._peek().kind == ".":
                 self._bump()
                 field = self._expect_ident()
@@ -476,7 +507,7 @@ class Parser:
         tok = self._peek()
         if tok.kind == "int":
             self._bump()
-            return IntLit(int(tok.value), self._span(tok))
+            return IntLit(_parse_int_digits(tok.value), self._span(tok))
         if tok.kind == "string":
             self._bump()
             return StringLit(tok.value, self._span(tok))
@@ -554,6 +585,17 @@ class Parser:
     def _span(self, tok: Tok) -> Span:
         return Span(self.path, tok.line, tok.column)
 
+    def _enter(self, tok: Tok) -> None:
+        self.depth += 1
+        self._check_depth(tok, 0)
+
+    def _leave(self) -> None:
+        self.depth -= 1
+
+    def _check_depth(self, tok: Tok, extra: int) -> None:
+        if self.depth + extra > MAX_PARSE_DEPTH:
+            self._fail(tok, DEPTH_ERROR)
+
     def _fail(self, tok: Tok, message: str) -> None:
         raise LocatedError(Diagnostic(self.path, tok.line, tok.column, message))
 
@@ -589,15 +631,29 @@ class Parser:
         return f"'{tok.value}'"
 
 
+def _parse_int_digits(digits: str) -> int:
+    value = 0
+    for char in digits:
+        value = value * 10 + (ord(char) - 48)
+    return value
+
+
 def _prescan_notation_arity(tokens: list[Tok]) -> dict[str, int]:
     func_arity: dict[str, int] = {}
     index = 0
     while index < len(tokens):
         tok = tokens[index]
-        if tok.kind == "fn" and index + 2 < len(tokens) and tokens[index + 1].kind == "ident":
+        if (
+            tok.kind == "fn"
+            and index + 2 < len(tokens)
+            and tokens[index + 1].kind == "ident"
+            and tokens[index + 2].kind == "("
+        ):
             name = tokens[index + 1].value
-            if tokens[index + 2].kind == "(":
-                func_arity[name] = _count_params(tokens, index + 2)
+            arity, next_index = _count_params(tokens, index + 2)
+            func_arity[name] = arity
+            index = next_index
+            continue
         index += 1
     arities: dict[str, int] = {}
     index = 0
@@ -618,25 +674,27 @@ def _prescan_notation_arity(tokens: list[Tok]) -> dict[str, int]:
     return arities
 
 
-def _count_params(tokens: list[Tok], open_index: int) -> int:
+def _count_params(tokens: list[Tok], open_index: int) -> tuple[int, int]:
     depth = 0
     commas = 0
     saw_param = False
     index = open_index
     while index < len(tokens):
         kind = tokens[index].kind
+        if kind in {"newline", "eof"}:
+            return 0, index
         if kind == "(":
             depth += 1
         elif kind == ")":
             depth -= 1
             if depth == 0:
-                return commas + 1 if saw_param else 0
+                return (commas + 1 if saw_param else 0), index + 1
         elif depth == 1:
             saw_param = True
             if kind == ",":
                 commas += 1
         index += 1
-    return 0
+    return 0, index
 
 
 def parse(text: str, path: str, interface: bool) -> Module:

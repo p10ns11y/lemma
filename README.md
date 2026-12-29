@@ -245,44 +245,44 @@ A lexer error writes one line to stderr and exits with status 1:
 
 `./lemma parse <file>` and `stage0/target/release/lemma0 parse <file>` write a stable tree dump to stdout. A `.lmi` file is parsed as an interface. Any other suffix is parsed as a source file. The two commands write byte-identical stdout and stderr.
 
-The dump is indented with two spaces per level. The first line is `module <name>`. After that the dump lists, in this order:
+The dump is indented with two spaces per level. A source location is written `@<line>:<column>`. The first line is `module <name> <path> @<line>:<column> name @<line>:<column>`. After that the dump lists, in this order:
 
-- `use <name>` for each import
-- `struct <name>` with `field <name> <type>` children
-- `enum <name>` with `variant <name>` children
-- `fn <name>` with `param <name> <type>` children, then `ret <type>`, then `body` and the statements when the function has a body
-- `notation <symbol> <target>`
-- `axiom <name>` or `invariant <name>`, then `quantifier forall` or `quantifier exists` when the spec has one, then `param` children, then `body` and the formula
+- `use <name> @<line>:<column>` for each import
+- `struct <name> @<line>:<column> name @<line>:<column>` with `field <name> <type> @<line>:<column> type @<line>:<column>` children
+- `enum <name> @<line>:<column> name @<line>:<column>` with `variant <name> @<line>:<column>` children
+- `fn <name> @<line>:<column> name @<line>:<column>` with `param <name> <type> @<line>:<column> type @<line>:<column>` children, then `ret <type> @<line>:<column>`, then `body` and the statements when the function has a body
+- `notation <symbol> <target> @<line>:<column> target @<line>:<column>`
+- `axiom <name> @<line>:<column> name @<line>:<column>` or `invariant <name> @<line>:<column> name @<line>:<column>`, then `quantifier forall` or `quantifier exists` when the spec has one, then `param` children, then `body` and the formula
 
-A type is written as `i32`, `[]T`, `Mod.T`, `[]Mod.T`, or `Nat`.
+A type is written as `i32`, `[]T`, `Mod.T`, `[]Mod.T`, or `Nat`. Checking later fills `ty` and `enum_variant`; those fields are omitted.
 
-Statements:
+Statements end with the statement location:
 
-- `let <name>` with optional `type <type>` and `init` plus the initialiser
-- `assign <name>` with the expression
-- `return` with the expression
-- `if` with `cond`, `then`, and optional `else`
-- `while` with `cond` and `body`
-- `expr` with the expression
+- `let <name> @<line>:<column>` with optional `type <type> @<line>:<column>` and `init` plus the initialiser
+- `assign <name> @<line>:<column>` with the expression
+- `return @<line>:<column>` with the expression
+- `if @<line>:<column>` with `cond`, `then`, and optional `else`
+- `while @<line>:<column>` with `cond` and `body`
+- `expr @<line>:<column>` with the expression
 
-Expressions:
+Expressions end with the node location:
 
-- `int <n>`, with leading zeros removed
-- `bool true` or `bool false`
-- `string "..."` using the token-dump escapes, and `\"` for a quote
-- `name <ident>`
-- `unary <op>` with the operand, where `<op>` is `!` or `-`
-- `binary <op>` with `left` and `right`, where `<op>` is the canonical ASCII operator
-- `call <name>` or `call <module>.<name>` with `arg` children
-- `field <name>` with the target as a child
-- `structlit <name>` or `structlit <module>.<name>` with `field <name>` children
-- `slicelit` with `elem` children
-- `index` with `target` and `index` children
-- `notation-atom <symbol>`
-- `notation-prefix <symbol>` with the operand
-- `notation-infix <symbol>` with `left` and `right`
+- `int <n> @<line>:<column>`, with leading zeros removed
+- `bool true @<line>:<column>` or `bool false @<line>:<column>`
+- `string "..." @<line>:<column>` using the token-dump escapes, and `\"` for a quote
+- `name <ident> @<line>:<column>`
+- `unary <op> @<line>:<column>` with the operand, where `<op>` is `!` or `-`
+- `binary <op> @<line>:<column>` with `left` and `right`, where `<op>` is the canonical ASCII operator
+- `call <name> @<line>:<column>` or `call <module>.<name> @<line>:<column>` with `arg` children
+- `field <name> @<line>:<column>` with the target as a child
+- `structlit <name> @<line>:<column>` or `structlit <module>.<name> @<line>:<column>` with `field <name> @<line>:<column>` children
+- `slicelit @<line>:<column>` with `elem` children
+- `index @<line>:<column>` with `target` and `index` children
+- `notation-atom <symbol> @<line>:<column>`
+- `notation-prefix <symbol> @<line>:<column>` with the operand
+- `notation-infix <symbol> @<line>:<column>` with `left` and `right`
 
-The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix.
+The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix. Each function-header scan stops at the end of that declaration. Integer literals of any length are accepted. Nesting deeper than 128, counting expressions, statements, and operator or postfix chains, reports `program is nested too deeply` at the token that crossed the limit.
 
 A lexer, parse, or notation error writes one line to stderr and exits with status 1:
 
@@ -295,19 +295,19 @@ For an interface file, after a successful parse, notation declarations are check
 `./lemma parse examples/hello.lm` prints:
 
 ```
-module hello
-  fn main
-    ret i32
+module hello examples/hello.lm @1:1 name @1:8
+  fn main @3:1 name @3:4
+    ret i32 @3:14
     body
-      expr
-        call print
+      expr @4:5
+        call print @4:5
           arg
-            string "hello"
-      return
-        int 0
+            string "hello" @4:11
+      return @5:5
+        int 0 @5:12
 ```
 
-`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, and parse-error fixtures, and for the same missing-file paths as the token differential.
+`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, precedence, associativity, deep nesting, long integers, and parse-error fixtures, and for the same missing-file paths as the token differential.
 
 ## Stage-0 status
 

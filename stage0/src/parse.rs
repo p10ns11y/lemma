@@ -26,6 +26,8 @@ const LOWEST_FIRST: [&[TokenKind]; 7] = [
     &[TokenKind::Star, TokenKind::Slash, TokenKind::Percent],
 ];
 const MUL_LEVEL: usize = LOWEST_FIRST.len() - 1;
+const MAX_PARSE_DEPTH: usize = 128;
+const DEPTH_ERROR: &str = "program is nested too deeply";
 
 pub fn parse(text: &str, path: &str, interface: bool) -> Result<Module, ParseError> {
     let tokens = lex(text, path).map_err(from_lex)?;
@@ -46,6 +48,7 @@ struct Parser<'a> {
     path: &'a str,
     interface: bool,
     index: usize,
+    depth: usize,
     notation_arity: HashMap<String, usize>,
 }
 
@@ -57,6 +60,7 @@ impl<'a> Parser<'a> {
             path,
             interface,
             index: 0,
+            depth: 0,
             notation_arity,
         }
     }
@@ -357,6 +361,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        self.enter()?;
+        let result = self.parse_stmt_inner();
+        self.leave();
+        result
+    }
+
+    fn parse_stmt_inner(&mut self) -> Result<Stmt, ParseError> {
         match self.peek().kind {
             TokenKind::Let => self.parse_let(),
             TokenKind::Return => self.parse_return(),
@@ -463,14 +474,24 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr(&mut self, level: usize) -> Result<Expr, ParseError> {
+        self.enter()?;
+        let result = self.parse_expr_inner(level);
+        self.leave();
+        result
+    }
+
+    fn parse_expr_inner(&mut self, level: usize) -> Result<Expr, ParseError> {
         if level >= LOWEST_FIRST.len() {
             return self.parse_unary();
         }
         let mut left = self.parse_expr(level + 1)?;
         let operators = LOWEST_FIRST[level];
+        let mut chain = 0usize;
         while operators.contains(&self.peek().kind)
             || (level == MUL_LEVEL && self.infix_notation(self.peek()))
         {
+            chain += 1;
+            self.check_depth(chain)?;
             let op = self.bump();
             if op.kind == TokenKind::Symbol && !self.interface {
                 return self.fail(&op, "notation is only allowed in an interface file");
@@ -496,6 +517,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        self.enter()?;
+        let result = self.parse_unary_inner();
+        self.leave();
+        result
+    }
+
+    fn parse_unary_inner(&mut self) -> Result<Expr, ParseError> {
         if matches!(self.peek().kind, TokenKind::Bang | TokenKind::Minus) {
             let op = self.bump();
             let expr = self.parse_unary()?;
@@ -557,7 +585,15 @@ impl<'a> Parser<'a> {
 
     fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_primary()?;
+        let mut chain = 0usize;
         loop {
+            if matches!(
+                self.peek().kind,
+                TokenKind::Dot | TokenKind::LParen | TokenKind::LBrace | TokenKind::LBracket
+            ) {
+                chain += 1;
+                self.check_depth(chain)?;
+            }
             if self.peek().kind == TokenKind::Dot {
                 self.bump();
                 let field = self.expect_ident()?;
@@ -821,6 +857,22 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn enter(&mut self) -> Result<(), ParseError> {
+        self.depth += 1;
+        self.check_depth(0)
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    fn check_depth(&self, extra: usize) -> Result<(), ParseError> {
+        if self.depth + extra > MAX_PARSE_DEPTH {
+            return self.fail(self.peek(), DEPTH_ERROR);
+        }
+        Ok(())
+    }
+
     fn fail<T>(&self, tok: &Token, message: &str) -> Result<T, ParseError> {
         Err(ParseError {
             path: self.path.to_string(),
@@ -903,7 +955,10 @@ fn prescan_notation_arity(tokens: &[Token]) -> HashMap<String, usize> {
             && tokens[index + 1].kind == TokenKind::Ident
             && tokens[index + 2].kind == TokenKind::LParen
         {
-            func_arity.insert(tokens[index + 1].lexeme.clone(), count_params(tokens, index + 2));
+            let (arity, next_index) = count_params(tokens, index + 2);
+            func_arity.insert(tokens[index + 1].lexeme.clone(), arity);
+            index = next_index;
+            continue;
         }
         index += 1;
     }
@@ -928,18 +983,19 @@ fn prescan_notation_arity(tokens: &[Token]) -> HashMap<String, usize> {
     arities
 }
 
-fn count_params(tokens: &[Token], open_index: usize) -> usize {
+fn count_params(tokens: &[Token], open_index: usize) -> (usize, usize) {
     let mut depth = 0usize;
     let mut commas = 0usize;
     let mut saw_param = false;
     let mut index = open_index;
     while index < tokens.len() {
         match tokens[index].kind {
+            TokenKind::Newline | TokenKind::Eof => return (0, index),
             TokenKind::LParen => depth += 1,
             TokenKind::RParen => {
                 depth -= 1;
                 if depth == 0 {
-                    return if saw_param { commas + 1 } else { 0 };
+                    return (if saw_param { commas + 1 } else { 0 }, index + 1);
                 }
             }
             _ if depth == 1 => {
@@ -952,5 +1008,5 @@ fn count_params(tokens: &[Token], open_index: usize) -> usize {
         }
         index += 1;
     }
-    0
+    (0, index)
 }

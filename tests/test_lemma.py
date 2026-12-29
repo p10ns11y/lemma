@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -268,8 +269,58 @@ def test_parse_dump_hello() -> None:
         text=True,
     )
     expect(proc.returncode == 0, proc.stderr)
-    expect(proc.stdout.startswith("module hello\n"), proc.stdout)
-    expect('string "hello"' in proc.stdout, proc.stdout)
+    expect(proc.stdout.startswith("module hello examples/hello.lm @1:1 name @1:8\n"), proc.stdout)
+    expect('string "hello" @4:11' in proc.stdout, proc.stdout)
+
+
+def test_parse_precedence_and_associativity() -> None:
+    prec = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_prec.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(prec.returncode == 0, prec.stderr)
+    expect("binary + @4:14" in prec.stdout, prec.stdout)
+    expect("binary * @4:18" in prec.stdout, prec.stdout)
+    assoc = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_assoc.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(assoc.returncode == 0, assoc.stderr)
+    expect("notation-infix ⊕ @7:20" in assoc.stdout, assoc.stdout)
+    expect("notation-infix ⊕ @7:16" in assoc.stdout, assoc.stdout)
+
+
+def test_parse_depth_bigint_and_unclosed() -> None:
+    deep = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_deep_parens.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(deep.returncode == 1, deep.stdout)
+    expect("program is nested too deeply" in deep.stderr, deep.stderr)
+    bigint = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_bigint.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(bigint.returncode == 0, bigint.stderr)
+    expect("int " + ("1" * 4301) in bigint.stdout, "bigint dump missing digits")
+    started = time.monotonic()
+    unclosed = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_unclosed.lm"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    elapsed = time.monotonic() - started
+    expect(unclosed.returncode == 1, unclosed.stdout)
+    expect(elapsed < 5, f"unclosed notation prescan took {elapsed:.2f}s")
 
 
 def test_parse_notation_diagnostics() -> None:
@@ -815,6 +866,8 @@ def main() -> int:
             lambda: test_notation_prefix_before_infix(),
             lambda: test_notation_adjacent_symbols(),
             lambda: test_parse_dump_hello(),
+            lambda: test_parse_precedence_and_associativity(),
+            lambda: test_parse_depth_bigint_and_unclosed(),
             lambda: test_parse_notation_diagnostics(),
             lambda: test_notation_errors(),
             lambda: test_fmt_crlf(tmp),
