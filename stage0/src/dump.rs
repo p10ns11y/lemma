@@ -1,5 +1,6 @@
 //! Stable token-dump and lexer-error text shared with the Python prototype.
 
+use crate::ast::ParseError;
 use crate::token::{LexError, Token};
 
 pub fn escape_lexeme(value: &str) -> String {
@@ -36,6 +37,13 @@ pub fn format_token_dump(tokens: &[Token]) -> String {
 }
 
 pub fn format_lex_error(error: &LexError) -> String {
+    format!(
+        "{}:{}:{}: error: {}",
+        error.path, error.line, error.column, error.message
+    )
+}
+
+pub fn format_parse_error(error: &ParseError) -> String {
     format!(
         "{}:{}:{}: error: {}",
         error.path, error.line, error.column, error.message

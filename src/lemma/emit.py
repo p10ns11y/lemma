@@ -157,29 +157,31 @@ def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
             seen.append(ty)
 
     def walk_expr(expr: Expr) -> None:
-        add(expr.ty)
-        if isinstance(expr, Unary):
-            walk_expr(expr.expr)
-        elif isinstance(expr, Binary):
-            walk_expr(expr.left)
-            walk_expr(expr.right)
-        elif isinstance(expr, Call):
-            for arg in expr.args:
-                walk_expr(arg)
-        elif isinstance(expr, FieldAccess):
-            walk_expr(expr.target)
-        elif isinstance(expr, StructLit):
-            for _fname, val, _span in expr.fields:
-                walk_expr(val)
-        elif isinstance(expr, SliceLit):
-            for elem in expr.elements:
-                walk_expr(elem)
-        elif isinstance(expr, Index):
-            walk_expr(expr.target)
-            walk_expr(expr.index)
+        stack = [expr]
+        while stack:
+            node = stack.pop()
+            add(node.ty)
+            if isinstance(node, Unary):
+                stack.append(node.expr)
+            elif isinstance(node, Binary):
+                stack.append(node.right)
+                stack.append(node.left)
+            elif isinstance(node, Call):
+                stack.extend(reversed(node.args))
+            elif isinstance(node, FieldAccess):
+                stack.append(node.target)
+            elif isinstance(node, StructLit):
+                stack.extend(value for _fname, value, _span in reversed(node.fields))
+            elif isinstance(node, SliceLit):
+                stack.extend(reversed(node.elements))
+            elif isinstance(node, Index):
+                stack.append(node.index)
+                stack.append(node.target)
 
     def walk_stmts(stmts: list[Stmt]) -> None:
-        for stmt in stmts:
+        stack: list[Stmt] = list(reversed(stmts))
+        while stack:
+            stmt = stack.pop()
             if isinstance(stmt, Let):
                 add(stmt.ty)
                 if stmt.init is not None:
@@ -190,14 +192,16 @@ def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
                 walk_expr(stmt.expr)
             elif isinstance(stmt, If):
                 walk_expr(stmt.cond)
-                walk_stmts(stmt.then_body)
                 if stmt.else_body is not None:
-                    walk_stmts(stmt.else_body)
+                    stack.extend(reversed(stmt.else_body))
+                stack.extend(reversed(stmt.then_body))
             elif isinstance(stmt, While):
                 walk_expr(stmt.cond)
-                walk_stmts(stmt.body)
+                stack.extend(reversed(stmt.body))
             elif isinstance(stmt, ExprStmt):
                 walk_expr(stmt.expr)
+            else:
+                raise AssertionError(type(stmt))
 
     for name in order:
         mod = program.modules[name].source
@@ -318,18 +322,223 @@ def _prototype(program: Program, module: str, func: Func) -> str:
     return f"static {ret_c} {_func(program, module, func.name)}({params})"
 
 
+class _Emitter:
+    def __init__(self, writer: Writer, program: Program, module: str) -> None:
+        self.writer = writer
+        self.program = program
+        self.module = module
+        self.temps = 0
+
+    def fresh(self, ty: str | None) -> str:
+        if ty is None:
+            raise AssertionError("unchecked expression")
+        self.temps += 1
+        name = f"t_{self.temps}"
+        self.writer.line(f"{_c_type(ty)} {name};")
+        return name
+
+    def emit_expr(self, expr: Expr) -> str:
+        values: list[str] = []
+        stack: list[tuple[object, ...]] = [("enter", expr)]
+        while stack:
+            item = stack.pop()
+            kind = item[0]
+            if kind == "enter":
+                node = item[1]
+                if not isinstance(
+                    node,
+                    (
+                        IntLit,
+                        BoolLit,
+                        StringLit,
+                        Name,
+                        Unary,
+                        Binary,
+                        Call,
+                        FieldAccess,
+                        StructLit,
+                        SliceLit,
+                        Index,
+                    ),
+                ):
+                    raise AssertionError(type(node))
+                leaf = _emit_leaf(node)
+                if leaf is not None:
+                    values.append(leaf)
+                    continue
+                if isinstance(node, Binary) and node.op in {"&&", "||", "=>"}:
+                    stack.append(("sc_left", node))
+                    stack.append(("enter", node.left))
+                    continue
+                stack.append(("combine", node))
+                for child in reversed(_emit_children(node)):
+                    stack.append(("enter", child))
+                continue
+            if kind == "sc_left":
+                node = item[1]
+                if not isinstance(node, Binary):
+                    raise AssertionError(type(node))
+                left_val = values.pop()
+                result = self.fresh("bool")
+                self.writer.line(f"{result} = {left_val};")
+                if node.op == "&&":
+                    self.writer.line(f"if ({result}) {{")
+                elif node.op == "||":
+                    self.writer.line(f"if (!{result}) {{")
+                else:
+                    self.writer.line(f"if (!{result}) {{")
+                    self.writer.level += 1
+                    self.writer.line(f"{result} = true;")
+                    self.writer.level -= 1
+                    self.writer.line("} else {")
+                self.writer.level += 1
+                stack.append(("sc_right", node, result))
+                stack.append(("enter", node.right))
+                continue
+            if kind == "sc_right":
+                node = item[1]
+                result = item[2]
+                if not isinstance(node, Binary) or not isinstance(result, str):
+                    raise AssertionError("short-circuit emit")
+                right_val = values.pop()
+                if node.op == "=>":
+                    self.writer.line(f"{result} = {right_val};")
+                    self.writer.level -= 1
+                    self.writer.line("}")
+                else:
+                    self.writer.line(f"{result} = {right_val};")
+                    self.writer.level -= 1
+                    self.writer.line("} else {")
+                    self.writer.level += 1
+                    fallback = "false" if node.op == "&&" else "true"
+                    self.writer.line(f"{result} = {fallback};")
+                    self.writer.level -= 1
+                    self.writer.line("}")
+                values.append(result)
+                continue
+            if kind == "combine":
+                node = item[1]
+                if not isinstance(
+                    node,
+                    (Unary, Binary, Call, FieldAccess, StructLit, SliceLit, Index),
+                ):
+                    raise AssertionError(type(node))
+                children = _emit_children(node)
+                rendered = [values.pop() for _ in children]
+                rendered.reverse()
+                combined = _combine_expr(self.program, self.module, node, rendered)
+                temp = self.fresh(node.ty)
+                self.writer.line(f"{temp} = {combined};")
+                values.append(temp)
+                continue
+            raise AssertionError(kind)
+        if len(values) != 1:
+            raise AssertionError("expression emit")
+        return values[0]
+
+
+def _emit_leaf(expr: Expr) -> str | None:
+    if isinstance(expr, IntLit):
+        return _i32(expr.value)
+    if isinstance(expr, BoolLit):
+        return "true" if expr.value else "false"
+    if isinstance(expr, StringLit):
+        return _c_string(expr.value)
+    if isinstance(expr, Name):
+        return _var(expr.name)
+    if isinstance(expr, Unary) and expr.op == "-" and isinstance(expr.expr, IntLit):
+        return _i32(-expr.expr.value)
+    if isinstance(expr, FieldAccess) and expr.enum_variant is not None:
+        emod, ename, variant = expr.enum_variant
+        return _enum_variant(emod, ename, variant)
+    if isinstance(expr, SliceLit) and not expr.elements:
+        if expr.ty is None:
+            raise AssertionError("unchecked slice literal")
+        return f"({_slice_c_name(expr.ty)}){{ NULL, INT32_C(0) }}"
+    return None
+
+
+def _emit_children(expr: Expr) -> list[Expr]:
+    if isinstance(expr, Unary):
+        return [expr.expr]
+    if isinstance(expr, Binary):
+        return [expr.left, expr.right]
+    if isinstance(expr, Call):
+        return list(expr.args)
+    if isinstance(expr, FieldAccess):
+        return [expr.target]
+    if isinstance(expr, StructLit):
+        return [value for _fname, value, _span in expr.fields]
+    if isinstance(expr, SliceLit):
+        return list(expr.elements)
+    if isinstance(expr, Index):
+        return [expr.target, expr.index]
+    return []
+
+
+def _combine_expr(
+    program: Program, module: str, expr: Expr, rendered: list[str]
+) -> str:
+    if isinstance(expr, Unary):
+        return f"({expr.op}({rendered[0]}))"
+    if isinstance(expr, Binary):
+        left, right = rendered
+        if expr.op == "<=>":
+            return f"(({left}) == ({right}))"
+        return f"({left} {expr.op} {right})"
+    if isinstance(expr, Call):
+        callee = expr.callee
+        if isinstance(callee, Name) and callee.name == "len":
+            return f"({rendered[0]}).len"
+        args = ", ".join(rendered)
+        if isinstance(callee, Name):
+            return f"{_func(program, module, callee.name)}({args})"
+        if isinstance(callee, Select):
+            return f"{_func(program, callee.module, callee.name)}({args})"
+        raise AssertionError(type(callee))
+    if isinstance(expr, FieldAccess):
+        return f"({rendered[0]}).{_field(expr.field)}"
+    if isinstance(expr, StructLit):
+        if expr.ty is None:
+            raise AssertionError("unchecked struct literal")
+        smod, sname = parse_named_type(expr.ty)
+        inits = ", ".join(
+            f".{_field(fname)} = {value}"
+            for (fname, _val, _span), value in zip(expr.fields, rendered)
+        )
+        return f"({_type_ident(smod, sname)}){{ {inits} }}"
+    if isinstance(expr, SliceLit):
+        if expr.ty is None:
+            raise AssertionError("unchecked slice literal")
+        sname = _slice_c_name(expr.ty)
+        c_elem = _c_type(slice_elem(expr.ty))
+        elems = ", ".join(rendered)
+        return (
+            f"({sname}){{ (const {c_elem}[]){{ {elems} }}, "
+            f"INT32_C({len(expr.elements)}) }}"
+        )
+    if isinstance(expr, Index):
+        if expr.target.ty is None:
+            raise AssertionError("unchecked index")
+        iname = _slice_idx_name(expr.target.ty)
+        return f"{iname}({rendered[0]}, {rendered[1]})"
+    raise AssertionError(type(expr))
+
+
 def _emit_function(writer: Writer, program: Program, module: str, func: Func) -> None:
     writer.line(_prototype(program, module, func) + " {")
     writer.level += 1
+    emitter = _Emitter(writer, program, module)
     for stmt in func.body or []:
-        _emit_stmt(writer, program, module, func, stmt)
+        _emit_stmt(emitter, func, stmt)
     writer.level -= 1
     writer.line("}")
 
 
-def _emit_stmt(
-    writer: Writer, program: Program, module: str, func: Func, stmt: Stmt
-) -> None:
+def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
+    writer = emitter.writer
+    program = emitter.program
+    module = emitter.module
     if isinstance(stmt, Let):
         if stmt.ty is None:
             raise AssertionError("unchecked let")
@@ -338,15 +547,13 @@ def _emit_stmt(
         if stmt.init is None:
             writer.line(f"{rendered} {name};")
         else:
-            writer.line(
-                f"{rendered} {name} = {_emit_expr(program, module, stmt.init)};"
-            )
+            writer.line(f"{rendered} {name} = {emitter.emit_expr(stmt.init)};")
         return
     if isinstance(stmt, Assign):
-        writer.line(f"{_var(stmt.name)} = {_emit_expr(program, module, stmt.expr)};")
+        writer.line(f"{_var(stmt.name)} = {emitter.emit_expr(stmt.expr)};")
         return
     if isinstance(stmt, Return):
-        expr = _emit_expr(program, module, stmt.expr)
+        expr = emitter.emit_expr(stmt.expr)
         if module == program.entry and func.name == "main":
             writer.line(f"return (int)({expr});")
             return
@@ -354,24 +561,29 @@ def _emit_stmt(
         writer.line(f"return ({ret_c})({expr});")
         return
     if isinstance(stmt, If):
-        writer.line(f"if ({_emit_expr(program, module, stmt.cond)}) {{")
+        writer.line(f"if ({emitter.emit_expr(stmt.cond)}) {{")
         writer.level += 1
         for child in stmt.then_body:
-            _emit_stmt(writer, program, module, func, child)
+            _emit_stmt(emitter, func, child)
         writer.level -= 1
         if stmt.else_body is not None:
             writer.line("} else {")
             writer.level += 1
             for child in stmt.else_body:
-                _emit_stmt(writer, program, module, func, child)
+                _emit_stmt(emitter, func, child)
             writer.level -= 1
         writer.line("}")
         return
     if isinstance(stmt, While):
-        writer.line(f"while ({_emit_expr(program, module, stmt.cond)}) {{")
+        writer.line("while (true) {")
         writer.level += 1
+        writer.line(f"if (!({emitter.emit_expr(stmt.cond)})) {{")
+        writer.level += 1
+        writer.line("break;")
+        writer.level -= 1
+        writer.line("}")
         for child in stmt.body:
-            _emit_stmt(writer, program, module, func, child)
+            _emit_stmt(emitter, func, child)
         writer.level -= 1
         writer.line("}")
         return
@@ -381,98 +593,26 @@ def _emit_stmt(
             and isinstance(stmt.expr.callee, Name)
             and stmt.expr.callee.name == "print"
         ):
-            _emit_print(writer, program, module, stmt.expr)
+            _emit_print(emitter, stmt.expr)
             return
-        writer.line(f"{_emit_expr(program, module, stmt.expr)};")
+        writer.line(f"{emitter.emit_expr(stmt.expr)};")
         return
     raise AssertionError(type(stmt))
 
 
-def _emit_print(writer: Writer, program: Program, module: str, call: Call) -> None:
+def _emit_print(emitter: _Emitter, call: Call) -> None:
     arg = call.args[0]
-    rendered = _emit_expr(program, module, arg)
+    rendered = emitter.emit_expr(arg)
     if arg.ty == "string":
-        writer.line(f'printf("%s\\n", {rendered});')
+        emitter.writer.line(f'printf("%s\\n", {rendered});')
         return
     if arg.ty == "i32":
-        writer.line(f'printf("%" PRId32 "\\n", {rendered});')
+        emitter.writer.line(f'printf("%" PRId32 "\\n", {rendered});')
         return
     if arg.ty == "bool":
-        writer.line(f'printf("%s\\n", ({rendered}) ? "true" : "false");')
+        emitter.writer.line(f'printf("%s\\n", ({rendered}) ? "true" : "false");')
         return
     raise AssertionError(arg.ty)
-
-
-def _emit_expr(program: Program, module: str, expr: Expr) -> str:
-    if isinstance(expr, IntLit):
-        return _i32(expr.value)
-    if isinstance(expr, BoolLit):
-        return "true" if expr.value else "false"
-    if isinstance(expr, StringLit):
-        return _c_string(expr.value)
-    if isinstance(expr, Name):
-        return _var(expr.name)
-    if isinstance(expr, Unary):
-        if expr.op == "-" and isinstance(expr.expr, IntLit):
-            return _i32(-expr.expr.value)
-        inner = _emit_expr(program, module, expr.expr)
-        return f"({expr.op}({inner}))"
-    if isinstance(expr, Binary):
-        left = _emit_expr(program, module, expr.left)
-        right = _emit_expr(program, module, expr.right)
-        if expr.op == "=>":
-            return f"((!({left})) || ({right}))"
-        if expr.op == "<=>":
-            return f"(({left}) == ({right}))"
-        return f"({left} {expr.op} {right})"
-    if isinstance(expr, Call):
-        callee = expr.callee
-        if isinstance(callee, Name) and callee.name == "len":
-            arg = _emit_expr(program, module, expr.args[0])
-            return f"({arg}).len"
-        args = ", ".join(_emit_expr(program, module, arg) for arg in expr.args)
-        if isinstance(callee, Name):
-            return f"{_func(program, module, callee.name)}({args})"
-        if isinstance(callee, Select):
-            return f"{_func(program, callee.module, callee.name)}({args})"
-        raise AssertionError(type(callee))
-    if isinstance(expr, FieldAccess):
-        if expr.enum_variant is not None:
-            emod, ename, variant = expr.enum_variant
-            return _enum_variant(emod, ename, variant)
-        target = _emit_expr(program, module, expr.target)
-        return f"({target}).{_field(expr.field)}"
-    if isinstance(expr, StructLit):
-        if expr.ty is None:
-            raise AssertionError("unchecked struct literal")
-        smod, sname = parse_named_type(expr.ty)
-        inits = ", ".join(
-            f".{_field(fname)} = {_emit_expr(program, module, val)}"
-            for fname, val, _span in expr.fields
-        )
-        return f"({_type_ident(smod, sname)}){{ {inits} }}"
-    if isinstance(expr, SliceLit):
-        if expr.ty is None:
-            raise AssertionError("unchecked slice literal")
-        sname = _slice_c_name(expr.ty)
-        c_elem = _c_type(slice_elem(expr.ty))
-        if not expr.elements:
-            return f"({sname}){{ NULL, INT32_C(0) }}"
-        elems = ", ".join(
-            _emit_expr(program, module, elem) for elem in expr.elements
-        )
-        return (
-            f"({sname}){{ (const {c_elem}[]){{ {elems} }}, "
-            f"INT32_C({len(expr.elements)}) }}"
-        )
-    if isinstance(expr, Index):
-        if expr.target.ty is None:
-            raise AssertionError("unchecked index")
-        iname = _slice_idx_name(expr.target.ty)
-        target = _emit_expr(program, module, expr.target)
-        idx = _emit_expr(program, module, expr.index)
-        return f"{iname}({target}, {idx})"
-    raise AssertionError(type(expr))
 
 
 def _i32(value: int) -> str:

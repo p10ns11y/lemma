@@ -10,7 +10,7 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
 
-A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name.
+A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name. Identifier classification uses the runtime's Unicode data, and stored tables are a later step.
 
 Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specification parameters may use the type `Nat` (`ℕ`, `\Nat`, `\mathbb{N}`). Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
 
@@ -241,19 +241,88 @@ A lexer error writes one line to stderr and exits with status 1:
 
 `tests/diff_tokens.sh` checks that the two commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, and for missing files addressed as `a//b/missing.lm`, `missing/`, `a/./missing.lm`, and `a\b\missing.lm`.
 
+## Tree dump
+
+`./lemma parse <file>` and `stage0/target/release/lemma0 parse <file>` write a stable tree dump to stdout. A `.lmi` file is parsed as an interface. Any other suffix is parsed as a source file. The two commands write byte-identical stdout and stderr.
+
+Each dump line is `<depth><tab><text>`. Depth starts at 0 and rises by 1 for each child. The format uses no indent padding, so a flat chain stays linear in size. A source location is written `@<line>:<column>`. The path is the same relative normalised path the token dump uses. The first line is `0<tab>module <name> <path> @<line>:<column> name @<line>:<column>`. After that the dump lists, in this order:
+
+- `use <name> @<line>:<column>` for each import
+- `struct <name> @<line>:<column> name @<line>:<column>` with `field <name> <type> @<line>:<column> type @<line>:<column>` children
+- `enum <name> @<line>:<column> name @<line>:<column>` with `variant <name> @<line>:<column>` children
+- `fn <name> @<line>:<column> name @<line>:<column>` with `param <name> <type> @<line>:<column> type @<line>:<column>` children, then `ret <type> @<line>:<column>`, then `body` and the statements when the function has a body
+- `notation <symbol> <target> @<line>:<column> target @<line>:<column>`
+- `axiom <name> @<line>:<column> name @<line>:<column>` or `invariant <name> @<line>:<column> name @<line>:<column>`, then `quantifier forall` or `quantifier exists` when the spec has one, then `param` children, then `body` and the formula
+
+A type is written as `i32`, `[]T`, `Mod.T`, `[]Mod.T`, or `Nat`. Checking later fills `ty` and `enum_variant`; those fields are omitted.
+
+Statements end with the statement location:
+
+- `let <name> @<line>:<column>` with optional `type <type> @<line>:<column>` and `init` plus the initialiser
+- `assign <name> @<line>:<column>` with the expression
+- `return @<line>:<column>` with the expression
+- `if @<line>:<column>` with `cond`, `then`, and optional `else`
+- `while @<line>:<column>` with `cond` and `body`
+- `expr @<line>:<column>` with the expression
+
+Expressions end with the node location:
+
+- `int <n> @<line>:<column>`, with leading zeros removed
+- `bool true @<line>:<column>` or `bool false @<line>:<column>`
+- `string "..." @<line>:<column>` using the token-dump escapes, and `\"` for a quote
+- `name <ident> @<line>:<column>`
+- `unary <op> @<line>:<column>` with the operand, where `<op>` is `!` or `-`
+- `binary <op> @<line>:<column>` with `left` and `right`, where `<op>` is the canonical ASCII operator
+- `call <name> @<line>:<column>` or `call <module>.<name> @<line>:<column>` with `arg` children
+- `field <name> @<line>:<column>` with the target as a child
+- `structlit <name> @<line>:<column>` or `structlit <module>.<name> @<line>:<column>` with `field <name> @<line>:<column>` children
+- `slicelit @<line>:<column>` with `elem` children
+- `index @<line>:<column>` with `target` and `index` children
+- `notation-atom <symbol> @<line>:<column>`
+- `notation-prefix <symbol> @<line>:<column>` with the operand
+- `notation-infix <symbol> @<line>:<column>` with `left` and `right`
+
+The parser reads declared notation arities before it parses spec bodies. A 0-parameter target is an atom, 1 is prefix, and 2 is infix. The arity prescan walks the token list once. An integer literal whose value is outside the `i32` range reports `integer does not fit in i32` at the literal. The literal `2147483648` is in range only when a unary minus token directly precedes it; whitespace between the minus and the literal is allowed. `-(2147483648)` is out of range, because the parentheses sit between the minus and the literal. Nesting deeper than 256 reports `program is nested too deeply` at the token that crossed the limit. Nesting counts parentheses, slice literals, calls, index brackets, blocks, struct literals, unary operators, quantifiers, and notation prefix forms. A flat chain of operators is parsed in a loop and does not add nesting.
+
+A lexer, parse, or notation error writes one line to stderr and exits with status 1:
+
+```
+<path>:<line>:<column>: error: <message>
+```
+
+For an interface file, after a successful parse, notation declarations are checked. An unsupported symbol reports `notation symbol <symbol> is not in the LaTeX allowlist` at the `notation` keyword. A target whose parameter count is not 0, 1, or 2 reports `notation <symbol> needs a target with 0, 1, or 2 parameters, found <n>` at the target name. Those messages, lines, and columns match `verify`.
+
+`./lemma parse examples/hello.lm` prints:
+
+```
+0	module hello examples/hello.lm @1:1 name @1:8
+1	fn main @3:1 name @3:4
+2	ret i32 @3:14
+2	body
+3	expr @4:5
+4	call print @4:5
+5	arg
+6	string "hello" @4:11
+3	return @5:5
+4	int 0 @5:12
+```
+
+`tests/diff_parse.sh` checks that the two parse commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file, including notation, `exists` and `Nat`, every ordered pair of builtin binary operators, associativity, nesting at the limit, `i32` bounds, and parse-error fixtures, plus generated 10,000-term chains in `.lm` and `.lmi` files, 5,000-digit literals, and 16,000 unclosed `fn a(` lines, and for the same missing-file paths as the token differential.
+
 ## Stage-0 status
 
-The Rust Stage-0 seed in `stage0/` is a lexer only. `lemma0 tokens` matches the Python prototype. The parser is next.
+The Rust Stage-0 seed in `stage0/` has lexer and parser parity with the Python prototype. `lemma0 tokens` matches `lemma tokens`. `lemma0 parse` matches `lemma parse`. `python3 tests/test_lemma.py` checks that the Rust `SYMBOL_LATEX` table equals the Python table, both symbols and commands. Checking and C emission are next.
 
 ```
 cd stage0
 cargo build --release
 ./target/release/lemma0 tokens ../examples/hello.lm
+./target/release/lemma0 parse ../examples/hello.lm
 ```
 
 ## Implementation
 
-The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer; see Stage-0 status above.
+The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer and parser; see Stage-0 status above.
 
 Parsing, checking, and lowering are separate. `src/lemma/check.py` defines `verify`. `verify` takes the parsed program and returns a list of errors. It typechecks the program, checks that each name is initialised before use, and checks that every `.lm` definition matches its `.lmi` signature. If `verify` returns any error, the build stops before it emits C and before it writes a binary. Each error names the file and the line. A later proof pass can sit beside `verify` and follow the same rule.
 
