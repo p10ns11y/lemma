@@ -170,6 +170,9 @@ def _blank_comments(text: str) -> str:
     chars: list[str] = []
     index = 0
     while index < len(text):
+        if _starts_text_group(text, index):
+            index = _copy_text_group(text, index, chars)
+            continue
         char = text[index]
         if char == "\\" and index + 1 < len(text):
             chars.append(char)
@@ -186,27 +189,176 @@ def _blank_comments(text: str) -> str:
     return "".join(chars)
 
 
-def _read_blocks(cursor: Cursor) -> list[tuple[str, str | None, str, Span, Span]]:
-    blocks: list[tuple[str, str | None, str, Span, Span]] = []
+def _starts_text_group(text: str, index: int) -> bool:
+    if not text.startswith("\\text", index):
+        return False
+    end = index + len("\\text")
+    if end < len(text) and text[end].isalpha():
+        return False
+    while end < len(text) and text[end] in " \t\r\n":
+        end += 1
+    return end < len(text) and text[end] == "{"
+
+
+def _copy_text_group(text: str, index: int, chars: list[str]) -> int:
+    chars.append("\\")
+    chars.append("t")
+    chars.append("e")
+    chars.append("x")
+    chars.append("t")
+    index += len("\\text")
+    while index < len(text) and text[index] in " \t\r\n":
+        chars.append(text[index])
+        index += 1
+    chars.append(text[index])
+    index += 1
+    while index < len(text) and text[index] != "}":
+        if text[index] == "\\":
+            index = _copy_text_escape(text, index, chars)
+            continue
+        chars.append(text[index])
+        index += 1
+    if index < len(text) and text[index] == "}":
+        chars.append("}")
+        index += 1
+    return index
+
+
+def _copy_text_escape(text: str, index: int, chars: list[str]) -> int:
+    chars.append("\\")
+    index += 1
+    if text.startswith("textbackslash{}", index):
+        chars.extend("textbackslash{}")
+        return index + len("textbackslash{}")
+    if text.startswith("textasciitilde{}", index):
+        chars.extend("textasciitilde{}")
+        return index + len("textasciitilde{}")
+    if text.startswith("^{}", index):
+        chars.extend("^{}")
+        return index + 3
+    if index < len(text):
+        chars.append(text[index])
+        return index + 1
+    return index
+
+
+def _skip_source_comment(cursor: Cursor) -> None:
+    while cursor.peek() and cursor.peek() != "\n":
+        cursor.advance()
+
+
+def _locate_environments(cursor: Cursor) -> list[tuple[int, int]]:
+    saved = (cursor.index, cursor.line, cursor.column)
+    ranges: list[tuple[int, int]] = []
+    try:
+        while cursor.peek():
+            if cursor.peek() == "%":
+                _skip_source_comment(cursor)
+                continue
+            if cursor.peek() == "\\" and cursor.index + 1 < len(cursor.text):
+                if cursor.startswith("\\begin{"):
+                    start = cursor.index
+                    begin_span = cursor.span()
+                    cursor.advance(len("\\begin{"))
+                    name = _read_until(cursor, "}", "unterminated environment name")
+                    if cursor.peek() != "}":
+                        cursor.fail("unterminated environment name", begin_span)
+                    cursor.advance()
+                    if name in ENVIRONMENTS:
+                        end = _find_environment_end(cursor, name, begin_span)
+                        ranges.append((start, end))
+                        continue
+                    continue
+                cursor.advance(2)
+                continue
+            cursor.advance()
+    finally:
+        cursor.index, cursor.line, cursor.column = saved
+    return ranges
+
+
+def _find_environment_end(cursor: Cursor, name: str, begin_span: Span) -> int:
     while cursor.peek():
-        if cursor.peek() and cursor.peek() in " \t\r\n":
+        if cursor.peek() == "%":
+            _skip_source_comment(cursor)
+            continue
+        if cursor.startswith("\\end{"):
+            end_span = cursor.span()
+            cursor.advance(len("\\end{"))
+            end_name = _read_until(cursor, "}", "unterminated environment name")
+            if cursor.peek() != "}":
+                cursor.fail("unterminated environment name", end_span)
+            cursor.advance()
+            if end_name == name:
+                return cursor.index
+            cursor.fail(f"expected \\end{{{name}}}, found \\end{{{end_name}}}", end_span)
+        if cursor.peek() == "\\" and cursor.index + 1 < len(cursor.text):
+            cursor.advance(2)
+            continue
+        cursor.advance()
+    cursor.fail(f"unterminated environment {name}", begin_span)
+    raise AssertionError("unreachable")
+
+
+def _read_blocks(
+    cursor: Cursor,
+) -> list[tuple[str, str | None, str, Span, Span, Span | None]]:
+    ranges = _locate_environments(cursor)
+    blocks: list[tuple[str, str | None, str, Span, Span, Span | None]] = []
+    next_env = 0
+    while cursor.peek() or next_env < len(ranges):
+        if next_env < len(ranges) and cursor.index == ranges[next_env][0]:
+            blocks.append(_read_environment(cursor))
+            next_env += 1
+            continue
+        limit = ranges[next_env][0] if next_env < len(ranges) else len(cursor.text)
+        if cursor.index >= limit:
+            if next_env < len(ranges) and cursor.index > ranges[next_env][0]:
+                cursor.fail("prose math crossed an environment boundary")
+            break
+        _read_prose(cursor, limit)
+    return blocks
+
+
+def _read_prose(cursor: Cursor, limit: int) -> None:
+    while cursor.index < limit and cursor.peek():
+        if cursor.peek() in " \t\r\n":
             cursor.advance()
             continue
-        if cursor.startswith("\\begin{"):
-            blocks.append(_read_environment(cursor))
+        if cursor.peek() == "%":
+            _skip_source_comment(cursor)
             continue
+        if cursor.startswith("\\begin{"):
+            cursor.advance(len("\\begin{"))
+            name = _read_until(cursor, "}", "unterminated environment name")
+            if cursor.peek() == "}":
+                cursor.advance()
+            if name in ENVIRONMENTS:
+                cursor.fail(f"prose math contains \\begin{{{name}}}")
+            cursor.fail(f"unknown environment {name}")
         if cursor.peek() == "$" or cursor.startswith("\\["):
-            _read_math(cursor)
+            math_span = cursor.span()
+            body, _body_span = _read_math(cursor, limit)
+            _reject_declaration_markup(body, math_span, cursor)
             continue
         if cursor.peek() == "\\":
             span = cursor.span()
             name = _read_command_name(cursor)
             cursor.fail(f"unsupported macro \\{name}", span)
         cursor.advance()
-    return blocks
 
 
-def _read_environment(cursor: Cursor) -> tuple[str, str | None, str, Span, Span]:
+def _reject_declaration_markup(body: str, span: Span, cursor: Cursor) -> None:
+    for name in ENVIRONMENTS:
+        if f"\\begin{{{name}}}" in body:
+            cursor.fail(f"prose math contains \\begin{{{name}}}", span)
+        if f"\\end{{{name}}}" in body:
+            cursor.fail(f"prose math contains \\end{{{name}}}", span)
+
+
+def _read_environment(
+    cursor: Cursor,
+) -> tuple[str, str | None, str, Span, Span, Span | None]:
     span = cursor.span()
     cursor.advance(len("\\begin{"))
     name = _read_until(cursor, "}", "unterminated environment name")
@@ -216,10 +368,14 @@ def _read_environment(cursor: Cursor) -> tuple[str, str | None, str, Span, Span]
     if name not in ENVIRONMENTS:
         cursor.fail(f"unknown environment {name}", span)
     label = None
+    label_span = None
     formula = None
     body_span = span
     while True:
         _skip_layout(cursor)
+        if cursor.peek() == "%":
+            _skip_source_comment(cursor)
+            continue
         if cursor.startswith("\\end{"):
             end_span = cursor.span()
             cursor.advance(len("\\end{"))
@@ -256,10 +412,10 @@ def _read_environment(cursor: Cursor) -> tuple[str, str | None, str, Span, Span]
         cursor.fail("unexpected text inside environment")
     if formula is None:
         cursor.fail(f"environment {name} needs a formula", span)
-    return ENVIRONMENTS[name], label, formula, span, body_span
+    return ENVIRONMENTS[name], label, formula, span, body_span, label_span
 
 
-def _read_math(cursor: Cursor) -> tuple[str, Span]:
+def _read_math(cursor: Cursor, limit: int | None = None) -> tuple[str, Span]:
     span = cursor.span()
     if cursor.peek() == "$":
         cursor.advance()
@@ -269,7 +425,10 @@ def _read_math(cursor: Cursor) -> tuple[str, Span]:
         closer = "\\]"
     body_span = cursor.span()
     start = cursor.index
-    while cursor.peek():
+    while cursor.peek() and (limit is None or cursor.index < limit):
+        if cursor.peek() == "%":
+            _skip_source_comment(cursor)
+            continue
         if closer == "$" and cursor.peek() == "$" and not _escaped(cursor):
             body = cursor.text[start : cursor.index]
             cursor.advance()
@@ -302,11 +461,23 @@ def _skip_text_group(cursor: Cursor) -> None:
         return
     cursor.advance()
     while cursor.peek() and cursor.peek() != "}":
+        if cursor.peek() == "%":
+            _skip_text_comment(cursor)
+            continue
         if cursor.peek() == "\\":
             _skip_text_escape(cursor)
             continue
         cursor.advance()
     if cursor.peek() == "}":
+        cursor.advance()
+
+
+def _skip_text_comment(cursor: Cursor) -> None:
+    while cursor.peek() and cursor.peek() != "\n":
+        cursor.advance()
+    if cursor.peek() == "\n":
+        cursor.advance()
+    while cursor.peek() and cursor.peek() in " \t":
         cursor.advance()
 
 
@@ -407,7 +578,7 @@ def _read_command_name(cursor: Cursor) -> str:
 
 
 def _build_module(
-    blocks: list[tuple[str, str | None, str, Span, Span]], path: str
+    blocks: list[tuple[str, str | None, str, Span, Span, Span | None]], path: str
 ) -> Module:
     module_name = None
     module_span = Span(path, 1, 1)
@@ -416,12 +587,12 @@ def _build_module(
     enums: list[EnumDecl] = []
     funcs: list[Func] = []
     notations: list[NotationDecl] = []
-    specs: list[tuple[str, str | None, str, Span, Span]] = []
+    specs: list[tuple[str, str | None, str, Span, Span, Span | None]] = []
     pending_notations: list[tuple[str | None, str, Span, Span]] = []
 
-    for kind, label, formula, span, body_span in blocks:
+    for kind, label, formula, span, body_span, label_span in blocks:
         if kind != "definition":
-            specs.append((kind, label, formula, span, body_span))
+            specs.append((kind, label, formula, span, body_span, label_span))
             continue
         parsed = _parse_definition(formula, path, body_span, label)
         tag = parsed[0]
@@ -451,8 +622,8 @@ def _build_module(
         notations.append(_parse_notation(formula, path, body_span, label))
 
     spec_decls = [
-        _parse_spec(kind, label, formula, path, body_span, span)
-        for kind, label, formula, span, body_span in specs
+        _parse_spec(kind, label, formula, path, body_span, span, label_span)
+        for kind, label, formula, span, body_span, label_span in specs
     ]
     return Module(
         module_name,
@@ -531,12 +702,13 @@ def _parse_spec(
     path: str,
     body_span: Span,
     span: Span,
+    label_span: Span | None,
 ) -> SpecDecl:
     if label is None:
         raise LocatedError(
             Diagnostic(span.path, span.line, span.column, f"{kind} needs a \\label")
         )
-    _check_spec_label(label, span)
+    _check_spec_label(label, label_span if label_span is not None else span)
     parser = FormulaParser(formula, path, body_span)
     parser.skip()
     quantifier = ""
@@ -1120,7 +1292,7 @@ class FormulaParser:
 
     def read_text(self) -> str:
         self.read_command()
-        value = self._read_braced_escaped("text")
+        value = self._read_braced_escaped("text", comments=True)
         span = self.span()
         for char in value:
             if char not in {
@@ -1175,13 +1347,16 @@ class FormulaParser:
         self.cursor.advance()
         return value
 
-    def _read_braced_escaped(self, command: str) -> str:
+    def _read_braced_escaped(self, command: str, comments: bool = False) -> str:
         self.skip()
         if self.peek() != "{":
             self.fail(f"expected '{{' after \\{command}")
         self.cursor.advance()
         chars: list[str] = []
         while self.peek() and self.peek() != "}":
+            if comments and self.peek() == "%":
+                self._skip_text_comment()
+                continue
             if self.peek() == "\\":
                 chars.append(self._read_kept_escape())
                 continue
@@ -1190,6 +1365,14 @@ class FormulaParser:
             self.fail("unbalanced delimiter")
         self.cursor.advance()
         return "".join(chars)
+
+    def _skip_text_comment(self) -> None:
+        while self.peek() and self.peek() != "\n":
+            self.cursor.advance()
+        if self.peek() == "\n":
+            self.cursor.advance()
+        while self.peek() and self.peek() in " \t":
+            self.cursor.advance()
 
     def _read_kept_escape(self) -> str:
         span = self.span()

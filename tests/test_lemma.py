@@ -1010,32 +1010,55 @@ def test_tex_roundtrip(tmp: Path) -> None:
         "tests/tex/comment_decl.tex",
     )
     expect([spec.name for spec in hidden.specs] == ["kept"], str(hidden.specs))
+    commented_text = parse_tex(
+        (ROOT / "tests/tex/text_comment.tex").read_text(encoding="utf-8"),
+        "tests/tex/text_comment.tex",
+    )
+    native_joined = parse(
+        'module text_comment\n\nfn tag(s: string) -> bool\n\n'
+        'axiom joined: tag("helloworld")\n',
+        "text_comment.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(commented_text, native_joined), str(span_free(commented_text)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/text_comment.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
 
 
 def test_tex_errors() -> None:
     cases = [
-        ("tests/tex/unsupported.tex", "unsupported macro \\operatorname"),
-        ("tests/tex/def.tex", "unsupported macro \\def"),
-        ("tests/tex/newcommand.tex", "unsupported macro \\newcommand"),
-        ("tests/tex/unbalanced.tex", "unbalanced delimiter"),
-        ("tests/tex/unknown_env.tex", "unknown environment proof"),
-        ("tests/tex/juxtaposition.tex", "ambiguous juxtaposition"),
-        ("tests/tex/nested_slice.tex", "expected ']', found '['"),
-        ("tests/tex/bad_label.tex", "invalid name a{b"),
-        ("tests/tex/unicode_digit.tex", "unexpected character '²'"),
-        ("tests/tex/digit_super.tex", "unexpected character '²'"),
-        ("tests/tex/digit_arabic.tex", "unexpected character '١'"),
-        ("tests/tex/empty_label.tex", "invalid name"),
-        ("tests/tex/label_brace.tex", "invalid name a{b"),
-        ("tests/tex/label_dollar.tex", "invalid name a$b"),
-        ("tests/tex/label_percent.tex", "unterminated \\label"),
-        ("tests/tex/comment_text.tex", "unbalanced math delimiter"),
-        ("tests/tex/display_text_bracket.tex", "unsupported macro \\]"),
-        ("tests/tex/slice_depth_255.tex", "expected ']', found '['"),
-        ("tests/tex/slice_depth_256.tex", "expected ']', found '['"),
-        ("tests/tex/slice_depth_257.tex", "program is nested too deeply"),
+        ("tests/tex/unsupported.tex", "unsupported macro \\operatorname", None),
+        ("tests/tex/def.tex", "unsupported macro \\def", None),
+        ("tests/tex/newcommand.tex", "unsupported macro \\newcommand", None),
+        ("tests/tex/unbalanced.tex", "unbalanced delimiter", None),
+        ("tests/tex/unknown_env.tex", "unknown environment proof", None),
+        ("tests/tex/juxtaposition.tex", "ambiguous juxtaposition", None),
+        ("tests/tex/nested_slice.tex", "expected ']', found '['", None),
+        ("tests/tex/bad_label.tex", "invalid name a{b", "5:1"),
+        ("tests/tex/unicode_digit.tex", "unexpected character '²'", None),
+        ("tests/tex/digit_super.tex", "unexpected character '²'", None),
+        ("tests/tex/digit_arabic.tex", "unexpected character '١'", None),
+        ("tests/tex/empty_label.tex", "invalid name", "5:1"),
+        ("tests/tex/label_brace.tex", "invalid name a{b", "5:1"),
+        ("tests/tex/label_dollar.tex", "invalid name a$b", "5:1"),
+        ("tests/tex/label_percent.tex", "unterminated \\label", None),
+        ("tests/tex/comment_text.tex", "unbalanced math delimiter", None),
+        ("tests/tex/display_text_bracket.tex", "unsupported macro \\]", None),
+        ("tests/tex/slice_depth_255.tex", "expected ']', found '['", None),
+        ("tests/tex/slice_depth_256.tex", "expected ']', found '['", None),
+        ("tests/tex/slice_depth_257.tex", "program is nested too deeply", None),
+        ("tests/tex/prose_dollar_before.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_dollar_after.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_wrap_inline.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_wrap_display.tex", "unbalanced math delimiter", None),
+        ("tests/tex/prose_text_unclosed.tex", "unbalanced math delimiter", None),
     ]
-    for path, text in cases:
+    for path, text, where in cases:
         proc = subprocess.run(
             ["./lemma", "load", path],
             cwd=ROOT,
@@ -1045,6 +1068,8 @@ def test_tex_errors() -> None:
         expect(proc.returncode == 1, proc.stdout)
         expect(text in proc.stderr, proc.stderr)
         expect(re.search(rf"{re.escape(path)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+        if where is not None:
+            expect(f"{path}:{where}: error:" in proc.stderr, proc.stderr)
 
 
 def _tex_module(name: str, body: str) -> str:
@@ -1195,18 +1220,21 @@ def test_tex_review_cases(tmp: Path) -> None:
     )
     expect(empty.returncode == 1, empty.stdout)
     expect("invalid name" in empty.stderr, empty.stderr)
+    expect(":5:1: error:" in empty.stderr, empty.stderr)
     dollar = load_text(
         "dollarlabel",
         _tex_module("dollarlabel", "1 = 1").replace("\\label{a}", "\\label{a$b}"),
     )
     expect(dollar.returncode == 1, dollar.stdout)
     expect("invalid name a$b" in dollar.stderr, dollar.stderr)
+    expect(":5:1: error:" in dollar.stderr, dollar.stderr)
     percent_label = load_text(
         "percentlabel",
         _tex_module("percentlabel", "1 = 1").replace("\\label{a}", "\\label{a\\%b}"),
     )
     expect(percent_label.returncode == 1, percent_label.stdout)
     expect("invalid name a%b" in percent_label.stderr, percent_label.stderr)
+    expect(":5:1: error:" in percent_label.stderr, percent_label.stderr)
     arabic = load_text("arabicdigit", _tex_module("arabicdigit", "١ = 1"))
     expect(arabic.returncode == 1, arabic.stdout)
     expect("unexpected character '١'" in arabic.stderr, arabic.stderr)
