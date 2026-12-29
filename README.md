@@ -8,7 +8,7 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 ## Syntax
 
-A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
+A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length. Call arguments and struct fields are evaluated left to right. This order is defined since #9; before #9 it depended on the C compiler.
 
 A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name. Identifier classification uses the runtime's Unicode data, and stored tables are a later step.
 

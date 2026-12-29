@@ -948,12 +948,50 @@ def test_tex_limits(tmp: Path) -> None:
             text=True,
         )
 
-    for depth, code in ((256, 0), (257, 1)):
-        proc = load_tex(f"texdepth{depth}", "(" * depth + "1" + ")" * depth + " = 1")
+    native_depth = subprocess.run(
+        ["./lemma", "parse", "tests/fixtures/parse_depth_257.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(native_depth.returncode == 1, native_depth.stdout)
+    expect("program is nested too deeply" in native_depth.stderr, native_depth.stderr)
+    for depth, code in ((255, 0), (256, 0), (257, 1)):
+        relative = f"tests/tex/tex_depth_{depth}.tex"
+        path = ROOT / relative
+        proc = subprocess.run(
+            ["./lemma", "load", relative],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
         expect(proc.returncode == code, proc.stderr)
-        if code == 1:
+        if code == 0:
+            imported = parse_tex(path.read_text(encoding="utf-8"), relative)
+            native = parse(
+                f"module tex_depth_{depth}\n\naxiom a: "
+                + "(" * depth
+                + "1"
+                + ")" * depth
+                + " == 1\n",
+                f"tex_depth_{depth}.lmi",
+                interface=True,
+            )
+            expect(
+                equal_span_free(imported, native),
+                f"tex_depth_{depth} changed the tree",
+            )
+        else:
             expect("program is nested too deeply" in proc.stderr, proc.stderr)
-            expect(re.search(r":\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
+            expect(
+                "program is nested too deeply" in native_depth.stderr,
+                native_depth.stderr,
+            )
+            expect(
+                re.search(rf"{re.escape(relative)}:\d+:\d+: error:", proc.stderr)
+                is not None,
+                proc.stderr,
+            )
         unary = load_tex(f"texunary{depth}", "-" * depth + "1 = 0")
         expect(unary.returncode == code, unary.stderr)
         if code == 1:
@@ -974,26 +1012,30 @@ def test_tex_limits(tmp: Path) -> None:
     huge = load_tex("textit5000", ("1" * 5000) + " = 0")
     expect(huge.returncode == 1, huge.stdout)
     expect("integer does not fit in i32" in huge.stderr, huge.stderr)
-    chain_path = ROOT / "tests/tex/chain_10k.tex"
+
+
+def test_tex_chain_10k(tmp: Path) -> None:
+    relative = "tests/tex/chain_10k.tex"
+    chain_path = ROOT / relative
     loaded = subprocess.run(
-        ["./lemma", "load", str(chain_path)],
+        ["./lemma", "load", relative],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
     expect(loaded.returncode == 0, loaded.stderr)
-    imported = parse_tex(chain_path.read_text(encoding="utf-8"), str(chain_path))
-    native = parse(
-        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n",
-        "chain_10k.lmi",
-        interface=True,
+    expect("RecursionError" not in loaded.stderr, loaded.stderr)
+    try:
+        imported = parse_tex(chain_path.read_text(encoding="utf-8"), relative)
+    except RecursionError as err:
+        raise Fail(f"10k importer chain raised RecursionError: {err}") from err
+    native_source = (
+        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n"
     )
+    native = parse(native_source, "chain_10k.lmi", interface=True)
     expect(equal_span_free(imported, native), "10k importer chain changed the tree")
     native_path = tmp / "chain_10k.lmi"
-    native_path.write_text(
-        "module chain_10k\n\naxiom sum: " + " + ".join(["1"] * 10000) + " == 10000\n",
-        encoding="utf-8",
-    )
+    native_path.write_text(native_source, encoding="utf-8")
     dumped = subprocess.run(
         ["./lemma", "parse", str(native_path)],
         cwd=ROOT,
@@ -1233,6 +1275,7 @@ def main() -> int:
             lambda: test_tex_roundtrip(tmp),
             lambda: test_tex_errors(),
             lambda: test_tex_limits(tmp),
+            lambda: test_tex_chain_10k(tmp),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
