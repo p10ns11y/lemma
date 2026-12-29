@@ -24,6 +24,9 @@ KEYWORDS = {
     "axiom",
     "invariant",
     "forall",
+    "exists",
+    "Nat",
+    "notation",
 }
 
 THREE_CHAR = {"<=>"}
@@ -41,6 +44,8 @@ UNICODE_OPS = {
     "⇔": "<=>",
     "≔": ":=",
     "∀": "forall",
+    "∃": "exists",
+    "ℕ": "Nat",
 }
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
 ASCII_DIGITS = set("0123456789")
@@ -194,6 +199,13 @@ def _tokenize_line(
             tokens.append(Tok(char, char, line_no, column))
             index += 1
             continue
+        if is_symbol_char(char):
+            end = index + 1
+            while end < length and is_symbol_char(code[end]):
+                end += 1
+            tokens.append(Tok("symbol", code[index:end], line_no, column))
+            index = end
+            continue
         raise LocatedError(
             Diagnostic(
                 path,
@@ -205,11 +217,26 @@ def _tokenize_line(
 
 
 def is_ident_start(char: str) -> bool:
-    return char == "_" or char == "∃" or char.isalpha()
+    return char == "_" or char.isalpha()
 
 
 def is_ident_continue(char: str) -> bool:
-    return char == "_" or char == "∃" or char.isalnum()
+    return char == "_" or char.isalnum()
+
+
+def is_symbol_char(char: str) -> bool:
+    if (
+        char.isspace()
+        or char in ASCII_DIGITS
+        or is_ident_start(char)
+        or is_ident_continue(char)
+    ):
+        return False
+    if char in ONE_CHAR or char in {'"', "\\", "#"}:
+        return False
+    if char in UNICODE_OPS:
+        return False
+    return is_printable_char(char)
 
 
 def _escape_name(text: str) -> str:
@@ -230,7 +257,10 @@ def _scan_input_escape(
     tokens: list[Tok],
 ) -> int:
     rest = code[index + 1 :]
-    name = _escape_name(rest)
+    if rest.startswith("mathbb{N}"):
+        name = "mathbb{N}"
+    else:
+        name = _escape_name(rest)
     kind = INPUT_ESCAPES.get(name) if name else None
     if kind is None:
         spelling = name if name else rest[:1]

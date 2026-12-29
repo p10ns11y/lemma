@@ -17,6 +17,9 @@ pub enum TokenKind {
     Axiom,
     Invariant,
     Forall,
+    Exists,
+    Nat,
+    Notation,
     Ident,
     Int,
     String,
@@ -52,6 +55,7 @@ pub enum TokenKind {
     RBracket,
     LBrace,
     RBrace,
+    Symbol,
 }
 
 impl TokenKind {
@@ -72,6 +76,9 @@ impl TokenKind {
             TokenKind::Axiom => "axiom",
             TokenKind::Invariant => "invariant",
             TokenKind::Forall => "forall",
+            TokenKind::Exists => "exists",
+            TokenKind::Nat => "Nat",
+            TokenKind::Notation => "notation",
             TokenKind::Ident => "ident",
             TokenKind::Int => "int",
             TokenKind::String => "string",
@@ -107,6 +114,7 @@ impl TokenKind {
             TokenKind::RBracket => "]",
             TokenKind::LBrace => "{",
             TokenKind::RBrace => "}",
+            TokenKind::Symbol => "symbol",
         }
     }
 
@@ -127,6 +135,9 @@ impl TokenKind {
             "axiom" => Some(TokenKind::Axiom),
             "invariant" => Some(TokenKind::Invariant),
             "forall" => Some(TokenKind::Forall),
+            "exists" => Some(TokenKind::Exists),
+            "Nat" => Some(TokenKind::Nat),
+            "notation" => Some(TokenKind::Notation),
             _ => None,
         }
     }

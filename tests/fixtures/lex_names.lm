@@ -1,4 +1,4 @@
 module lex_names
 
-fn exists(Nat: i32) -> i32
-    return Nat
+fn ident_names(value: i32) -> i32
+    return value

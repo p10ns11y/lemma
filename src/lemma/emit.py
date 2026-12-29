@@ -244,7 +244,7 @@ def _mangle_type(ty: str) -> str:
         return f"slice_{_mangle_type(slice_elem(ty))}"
     if is_struct_type(ty) or is_enum_type(ty):
         mod, name = parse_named_type(ty)
-        return f"{mod}_{name}"
+        return f"{c_ident(mod)}_{c_ident(name)}"
     raise AssertionError(ty)
 
 
@@ -256,16 +256,32 @@ def _slice_idx_name(slice_ty: str) -> str:
     return f"lm_idx_{_mangle_type(slice_elem(slice_ty))}"
 
 
+def c_ident(name: str) -> str:
+    """Encode a Lemma name as a C identifier.
+
+    ASCII letters and digits stay as written. Every other character, including
+    `_`, becomes `_u{hex}_` with lowercase hex. That encoding is injective, so a
+    plain ASCII name cannot collide with an encoded Unicode name.
+    """
+    parts: list[str] = []
+    for char in name:
+        if ("A" <= char <= "Z") or ("a" <= char <= "z") or ("0" <= char <= "9"):
+            parts.append(char)
+        else:
+            parts.append(f"_u{ord(char):x}_")
+    return "".join(parts)
+
+
 def _type_ident(module: str, name: str) -> str:
-    return f"lm_t_{module}_{name}"
+    return f"lm_t_{c_ident(module)}_{c_ident(name)}"
 
 
 def _enum_variant(module: str, enum_name: str, variant: str) -> str:
-    return f"lm_e_{module}_{enum_name}_{variant}"
+    return f"lm_e_{c_ident(module)}_{c_ident(enum_name)}_{c_ident(variant)}"
 
 
 def _field(name: str) -> str:
-    return f"f_{name}"
+    return f"f_{c_ident(name)}"
 
 
 def _order(program: Program) -> list[str]:
@@ -485,10 +501,10 @@ def _c_string(value: str) -> str:
 
 
 def _var(name: str) -> str:
-    return f"v_{name}"
+    return f"v_{c_ident(name)}"
 
 
 def _func(program: Program, module: str, name: str) -> str:
     if module == program.entry and name == "main":
         return "main"
-    return f"lm_{module}_{name}"
+    return f"lm_{c_ident(module)}_{c_ident(name)}"

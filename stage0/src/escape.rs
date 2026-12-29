@@ -9,6 +9,7 @@ pub(crate) const INPUT_ESCAPES: &[(&str, TokenKind)] = &[
     ("coloneqq", TokenKind::ColonEq),
     ("implies", TokenKind::FatArrow),
     ("forall", TokenKind::Forall),
+    ("exists", TokenKind::Exists),
     ("land", TokenKind::AndAnd),
     ("lor", TokenKind::OrOr),
     ("neg", TokenKind::Bang),
@@ -17,6 +18,8 @@ pub(crate) const INPUT_ESCAPES: &[(&str, TokenKind)] = &[
     ("ge", TokenKind::GtEq),
     ("ne", TokenKind::NotEq),
     ("to", TokenKind::Arrow),
+    ("Nat", TokenKind::Nat),
+    ("mathbb{N}", TokenKind::Nat),
 ];
 
 pub fn kind_for_escape(name: &str) -> Option<TokenKind> {

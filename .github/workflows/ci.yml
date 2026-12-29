@@ -16,6 +16,13 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+      - name: Install KaTeX
+        working-directory: tests
+        run: npm ci --ignore-scripts
+      - name: Regenerate LaTeX character table
+        run: node tests/gen_latex_chars.mjs && git diff --exit-code src/lemma/latex_chars.py
+      - name: Render every LaTeX character table entry
+        run: node tests/check_latex_chars.mjs
       - name: Run tests
         run: python3 tests/test_lemma.py
 

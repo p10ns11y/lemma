@@ -10,7 +10,15 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
 
-Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specifications are typechecked by `verify` and erased before C emission. `exists`, `∃`, `Nat`, and `ℕ` lex as identifiers. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
+A reserved Unicode operator is its own token at the start of a token. `∃ℕ` lexes as two tokens, `exists` then `Nat`. Identifier continuation still uses alphanumeric characters, so `xℕ` is one identifier. `∃` is not alphanumeric, so it cannot continue an identifier, and it cannot be a runtime name.
+
+Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specification parameters may use the type `Nat` (`ℕ`, `\Nat`, `\mathbb{N}`). Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
+
+Today `Nat` is only a specification type. `verify` treats `Nat` as `i32`. Negative integers are allowed. `Nat` is not a runtime type in `.lm` files.
+
+## Breaking changes
+
+`exists`, `Nat`, `ℕ`, `∃`, and `notation` are reserved. On `main`, pull request #6 still lexed `exists`, `Nat`, and `ℕ` as identifiers. Those names can no longer be used as function names, parameter names, or other identifiers. Rename them. `∃` is reserved as the exists operator. `notation` is reserved for notation declarations.
 
 ### Input escapes
 
@@ -19,6 +27,8 @@ Both lexers share one escape table. Each escape lexes to the same canonical kind
 | Escape | Also | Unicode | ASCII | Kind |
 | --- | --- | --- | --- | --- |
 | `\forall` | | `∀` | `forall` | `forall` |
+| `\exists` | | `∃` | `exists` | `exists` |
+| `\Nat` | `\mathbb{N}` | `ℕ` | `Nat` | `Nat` |
 | `\land` | | `∧` | `&&` | `&&` |
 | `\lor` | | `∨` | `\|\|` | `\|\|` |
 | `\neg` | | `¬` | `!` | `!` |
@@ -31,6 +41,8 @@ Both lexers share one escape table. Each escape lexes to the same canonical kind
 | `\coloneqq` | | `≔` | `:=` | `:=` |
 
 An escape name runs over all identifier characters after the backslash. `\forall2`, `\forall_x`, and `\forallé` are each one unknown escape, not `forall` followed by another token. An unknown escape is a lexer error. Both lexers write the same message and the same `line:col`, and both exit with status 1. In that message, a control or invisible character is written as `U+XXXX`, with uppercase hex and at least four digits.
+
+Source keeps escapes and ASCII words as written. Unicode is the stored syntax. `./lemma fmt <file>` rewrites escapes and ASCII words to that Unicode form. It leaves strings, comments, and the parsed tree unchanged. It keeps CRLF line endings. Running `fmt` twice gives the same text as running it once.
 
 ```
 module hello
@@ -50,6 +62,151 @@ fn add(a: i32, b: i32) -> i32
 
 `examples/calc.lm` imports `math` and does a little arithmetic. `examples/math.lmi` declares `add`, `sub`, and `both_positive`. `examples/math.lm` defines them, plus a helper that stays out of the interface. The surface syntax has no manual memory management.
 
+## Notation
+
+An interface file may declare a notation:
+
+```
+notation "⊕" => add
+notation "⋆" => succ
+```
+
+The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The symbol must be one entry in the LaTeX allowlist below. Any other symbol, including `↯`, `😀`, `$`, and the merged symbol `⊕⋆`, is a located `verify` error. The right side is a function name in the same interface.
+
+The target's parameter count chooses the form:
+
+- 0 parameters: an atom, written as the symbol alone
+- 1 parameter: a prefix operator, written `⋆ n`
+- 2 parameters: an infix operator, written `n ⊕ m`
+
+An infix notation is left-associative and binds at the same level as `*`, `/`, and `%`. A prefix notation binds like unary `-`. An atom is the symbol alone, so `◇ ⊕ 1` is the infix `⊕` applied to the atom `◇` and `1`.
+
+`verify` checks each notation. The target must resolve to a function in that interface. The parameter count must be 0, 1, or 2. A use of the symbol must match that form. A symbol outside the LaTeX allowlist is a located error. Each of those failures is a located error.
+
+The LaTeX allowlist is the only notation table. Each symbol has one command, and each command reads back as that one symbol:
+
+| Symbol | Command |
+| --- | --- |
+| `⊕` | `\oplus` |
+| `⋆` | `\star` |
+| `◇` | `\diamond` |
+| `⊗` | `\otimes` |
+| `⊙` | `\odot` |
+| `⊖` | `\ominus` |
+| `⊘` | `\oslash` |
+| `∘` | `\circ` |
+| `•` | `\bullet` |
+| `⊎` | `\uplus` |
+| `⊓` | `\sqcap` |
+| `⊔` | `\sqcup` |
+| `△` | `\triangle` |
+| `†` | `\dagger` |
+| `‡` | `\ddagger` |
+| `⊛` | `\circledast` |
+
+The parser uses the declared arity to choose atom, prefix, or infix. `◇ ⊕ 1` is the infix `⊕` applied to the atom `◇` and `1`. `⋆ 1 ⊕ 1` is the infix `⊕` applied to the prefix `⋆ 1` and `1`.
+
+## LaTeX output
+
+`./lemma latex <file.lmi>` parses the interface, runs `verify`, and prints the same tree as KaTeX-ready text. That text is the subset the later `.tex` importer will read. Unicode, ASCII, and escape spellings of one formula print the same text.
+
+`./lemma latex --json <file.lmi>` prints the same formulas as a JSON list of strings, one formula for each printed block, without the surrounding `$` delimiters.
+
+One rule per node:
+
+- module `M`: `\begin{definition}` `\label{module}` `$\mathrm{module}\;\mathtt{M}$`
+- `struct S` with fields: `\begin{definition}` `\label{S}` with `\mathrm{struct}`
+- `enum E` with variants: `\begin{definition}` `\label{E}` with `\mathrm{enum}`
+- `fn f(a: T, b: U) -> R`: `\begin{definition}` `\label{f}` `$\mathit{f} : T \times U \to R$`
+- `notation "⊕" => add`: `\begin{definition}` `\label{notation:⊕}` `$\mathbin{\oplus} \mapsto \mathit{add}$`
+- `axiom`: `\begin{axiom}` with `\label` and the formula in `$...$`
+- `invariant`: `\begin{lemma}` with `\label` and the formula in `$...$`
+- `forall` / `exists`: `\forall` / `\exists`, then `\mathit{name} : type`, then `.\;`
+- `Nat`: `\mathbb{N}`
+- `i32`, `bool`, `string`: `\mathtt{i32}`, `\mathtt{bool}`, `\mathtt{string}`
+- slice `[]T`: `[T]`
+- identifiers: `\mathit{sum\_manhattan}`, escaping `_`, `{`, `}`, `\`, `$`, `%`, `&`, `#`, `^`, and `~`
+- calls: `\mathit{name}(args)`
+- `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`: `\land`, `\lor`, `\neg`, `\Rightarrow`, `\iff`, `\le`, `\ge`, `\ne`
+- `==`: `=`
+- `*`: `\cdot`
+- `%`: `\bmod`
+- notation infix: `\mathbin{\oplus}` for `⊕`
+- notation prefix: `\mathop{\star}` for `⋆`
+- notation atom: `\mathord{\diamond}` for `◇`
+- other allowlisted symbols: the same arity tag around that symbol's command, so `⊗` prints as `\mathbin{\otimes}`
+- `\label{...}`: the node name, with `$`, `^`, `~`, and the other LaTeX special characters escaped; `_` stays as written
+- string literals: `\text{...}` with the same special-character escapes as identifiers, including `\^{}` and `\textasciitilde{}`
+
+KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer writes `\star` and `\diamond` inside the arity tag. `⊕` is accepted as Unicode, and the printer still writes `\oplus` so each allowlisted symbol has one command spelling.
+
+A program may use a non-ASCII name such as `漢字`. `lemma latex` prints a name only when every character renders in KaTeX 0.19.4 strict mode inside both `\mathit` and `\mathtt`. `α` and `ℕ` are in that set. `漢字` and `é` are not. A name KaTeX cannot render is a located error that names the character as `U+XXXX`, with the line and column of that character. A string prints through `\text{...}` only when every character renders there after the special-character escapes. `漢字` and `é` can appear in a string. `α`, `😀`, and a combining mark cannot. Those characters are the same kind of located error.
+
+`lemma latex` reads the checked-in table in `src/lemma/latex_chars.py` and does not call Node. Regenerate that table from the pinned KaTeX with:
+
+```
+npm ci --ignore-scripts --prefix tests
+node tests/gen_latex_chars.mjs
+```
+
+`./lemma latex examples/math.lmi` prints:
+
+```
+\begin{definition}
+\label{module}
+$\mathrm{module}\;\mathtt{math}$
+\end{definition}
+\begin{definition}
+\label{add}
+$\mathit{add} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{i32}$
+\end{definition}
+\begin{definition}
+\label{sub}
+$\mathit{sub} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{i32}$
+\end{definition}
+\begin{definition}
+\label{both_positive}
+$\mathit{both\_positive} : \mathtt{i32} \times \mathtt{i32} \to \mathtt{bool}$
+\end{definition}
+```
+
+`./lemma latex examples/geom.lmi` prints:
+
+```
+\begin{definition}
+\label{module}
+$\mathrm{module}\;\mathtt{geom}$
+\end{definition}
+\begin{definition}
+\label{Point}
+$\mathrm{struct}\;\mathit{Point}\;(\mathit{x}: \mathtt{i32},\;\mathit{y}: \mathtt{i32})$
+\end{definition}
+\begin{definition}
+\label{Quadrant}
+$\mathrm{enum}\;\mathit{Quadrant}\;(\mathit{Origin},\;\mathit{First},\;\mathit{Other})$
+\end{definition}
+\begin{definition}
+\label{manhattan}
+$\mathit{manhattan} : \mathit{Point} \to \mathtt{i32}$
+\end{definition}
+\begin{definition}
+\label{classify}
+$\mathit{classify} : \mathit{Point} \to \mathit{Quadrant}$
+\end{definition}
+\begin{definition}
+\label{sum_manhattan}
+$\mathit{sum\_manhattan} : [\mathit{Point}] \to \mathtt{i32}$
+\end{definition}
+\begin{axiom}
+\label{manhattan_nonneg}
+$\forall \mathit{p} : \mathit{Point}.\; \mathit{manhattan}(\mathit{p}) \ge 0$
+\end{axiom}
+\begin{lemma}
+\label{first_quadrant}
+$\forall \mathit{p} : \mathit{Point}.\; \mathit{classify}(\mathit{p}) = \mathit{Quadrant}.\mathit{First} \iff \mathit{p}.\mathit{x} > 0 \land \mathit{p}.\mathit{y} > 0$
+\end{lemma}
+```
+
 ## Build and run
 
 The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
@@ -60,11 +217,15 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 ./lemma build examples/calc.lm -o calc
 ./calc
+
+./lemma latex examples/math.lmi
+./lemma latex --json examples/math.lmi
+./lemma fmt path/to/file.lmi
 ```
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
 
-Run the tests with `python3 tests/test_lemma.py`.
+Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex --json` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer reads the JSON list and renders each formula separately. Install KaTeX with `npm ci --ignore-scripts` in `tests/`. CI regenerates `src/lemma/latex_chars.py` with `node tests/gen_latex_chars.mjs` and fails if the file changes, then renders every table entry with the same strict KaTeX settings.
 
 ## Token dump
 
@@ -95,6 +256,8 @@ cargo build --release
 The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer; see Stage-0 status above.
 
 Parsing, checking, and lowering are separate. `src/lemma/check.py` defines `verify`. `verify` takes the parsed program and returns a list of errors. It typechecks the program, checks that each name is initialised before use, and checks that every `.lm` definition matches its `.lmi` signature. If `verify` returns any error, the build stops before it emits C and before it writes a binary. Each error names the file and the line. A later proof pass can sit beside `verify` and follow the same rule.
+
+The C emitter encodes every Lemma name that is not made only of ASCII letters and digits. Each other character, including `_`, becomes `_u{hex}_` with lowercase hex. `α` becomes `_u3b1_`. The ASCII name `_u3b1_` becomes `_u5f_u3b1_u5f_`, so the two names cannot collide. `tests/fixtures/unicode_name.lm` uses both names.
 
 ## Open / future work
 
