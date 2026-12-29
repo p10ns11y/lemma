@@ -46,9 +46,25 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 Run the tests with `python3 tests/test_lemma.py`.
 
+## Token dump
+
+`./lemma tokens <file>` and `stage0/target/release/lemma0 tokens <file>` write one token per line to stdout. Each line has three tab-separated fields: kind, `line:col`, and lexeme. Line and column are 1-based. The kind is the ASCII name (`&&`, `forall`, `->`, and so on). A Unicode operator keeps its original lexeme, so `∀` dumps as kind `forall` with lexeme `∀`. Empty lexemes stay empty. In a lexeme, `\`, tab, newline, and carriage return are written as `\\`, `\t`, `\n`, and `\r`.
+
+A lexer error writes one line to stderr and exits with status 1:
+
+```
+<path>:<line>:<column>: error: <message>
+```
+
+`tests/diff_tokens.sh` checks that the two commands write byte-identical stdout and stderr for every `examples/*.lm`, `examples/*.lmi`, and `tests/fixtures/*` file.
+
+## Stage-0 status
+
+The Rust Stage-0 seed in `stage0/` is a lexer only. `lemma0 tokens` matches the Python prototype. The parser is next.
+
 ## Implementation
 
-The compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code.
+The prototype compiler is written in Python. It parses the program, runs static checks, emits C, and calls the system C compiler. A Python frontend that emits C is the fastest way to a working compiler. Python keeps the parser and the checks easy to change. The C compiler produces the machine code. The Stage-0 seed is a separate Rust lexer; see Stage-0 status above.
 
 Parsing, checking, and lowering are separate. `src/lemma/check.py` defines `verify`. `verify` takes the parsed program and returns a list of errors. It typechecks the program, checks that each name is initialised before use, and checks that every `.lm` definition matches its `.lmi` signature. If `verify` returns any error, the build stops before it emits C and before it writes a binary. Each error names the file and the line. A later proof pass can sit beside `verify` and follow the same rule.
 

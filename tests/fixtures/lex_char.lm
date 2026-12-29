@@ -1,0 +1,4 @@
+module lex_char
+
+fn main() -> i32
+    return @
