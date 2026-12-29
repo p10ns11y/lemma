@@ -49,7 +49,7 @@ PREC_UNARY = 8
 PREC_POSTFIX = 9
 PREC_PRIMARY = 10
 
-# Notation symbols that KaTeX should print as commands.
+# User symbols that KaTeX does not accept as raw Unicode.
 SYMBOL_LATEX = {
     "⊕": r"\oplus",
     "⋆": r"\star",
@@ -116,6 +116,7 @@ def emit_latex(path: str) -> int:
 
 
 def print_module(module: Module) -> str:
+    arity = {func.name: len(func.params) for func in module.funcs}
     blocks = [_module_block(module)]
     for decl in module.structs:
         blocks.append(_struct_block(decl))
@@ -124,31 +125,28 @@ def print_module(module: Module) -> str:
     for func in module.funcs:
         blocks.append(_func_block(func))
     for decl in module.notations:
-        blocks.append(_notation_block(decl))
+        blocks.append(_notation_block(decl, arity.get(decl.target, 0)))
     for spec in module.specs:
         blocks.append(_spec_block(spec))
     return "\n".join(blocks) + "\n"
 
 
 def _module_block(module: Module) -> str:
-    name = _latex_ident(module.name)
+    name = _escape_chars(module.name)
     return _environment("definition", "module", rf"\mathrm{{module}}\;\mathtt{{{name}}}")
 
 
 def _struct_block(decl: StructDecl) -> str:
     fields = r",\;".join(
-        rf"\mathrm{{{_latex_ident(field.name)}}}: {_type_latex(field.type)}"
-        for field in decl.fields
+        rf"{_latex_ident(field.name)}: {_type_latex(field.type)}" for field in decl.fields
     )
-    body = rf"\mathrm{{struct}}\;\mathrm{{{_latex_ident(decl.name)}}}\;({fields})"
+    body = rf"\mathrm{{struct}}\;{_latex_ident(decl.name)}\;({fields})"
     return _environment("definition", decl.name, body)
 
 
 def _enum_block(decl: EnumDecl) -> str:
-    variants = r",\;".join(
-        rf"\mathrm{{{_latex_ident(variant.name)}}}" for variant in decl.variants
-    )
-    body = rf"\mathrm{{enum}}\;\mathrm{{{_latex_ident(decl.name)}}}\;({variants})"
+    variants = r",\;".join(_latex_ident(variant.name) for variant in decl.variants)
+    body = rf"\mathrm{{enum}}\;{_latex_ident(decl.name)}\;({variants})"
     return _environment("definition", decl.name, body)
 
 
@@ -156,13 +154,12 @@ def _func_block(func: Func) -> str:
     params = r" \times ".join(_type_latex(param.type) for param in func.params)
     if not params:
         params = r"()"
-    name = _latex_ident(func.name)
-    body = rf"\operatorname{{{name}}} : {params} \to {_type_latex(func.ret)}"
+    body = rf"{_latex_ident(func.name)} : {params} \to {_type_latex(func.ret)}"
     return _environment("definition", func.name, body)
 
 
-def _notation_block(decl: NotationDecl) -> str:
-    body = rf"{_symbol_latex(decl.symbol)} \mapsto \operatorname{{{_latex_ident(decl.target)}}}"
+def _notation_block(decl: NotationDecl, arity: int) -> str:
+    body = rf"{_symbol_latex(decl.symbol, arity)} \mapsto {_latex_ident(decl.target)}"
     return _environment("definition", f"notation:{decl.symbol}", body)
 
 
@@ -195,14 +192,11 @@ def _type_latex(type_ref: TypeRef) -> str:
     if type_ref.name == "Nat" and type_ref.module is None:
         base = r"\mathbb{N}"
     elif type_ref.module:
-        base = (
-            rf"\mathrm{{{_latex_ident(type_ref.module)}}}"
-            rf".\mathrm{{{_latex_ident(type_ref.name)}}}"
-        )
+        base = rf"{_latex_ident(type_ref.module)}.{_latex_ident(type_ref.name)}"
     elif type_ref.name in {"i32", "bool", "string"}:
         base = rf"\mathtt{{{type_ref.name}}}"
     else:
-        base = rf"\mathrm{{{_latex_ident(type_ref.name)}}}"
+        base = _latex_ident(type_ref.name)
     if type_ref.is_slice:
         return rf"[{base}]"
     return base
@@ -222,7 +216,7 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
         name = "true" if expr.value else "false"
         return (rf"\mathrm{{{name}}}", PREC_PRIMARY)
     if isinstance(expr, StringLit):
-        return (rf"\text{{{_escape_text(expr.value)}}}", PREC_PRIMARY)
+        return (rf"\text{{{_escape_chars(expr.value)}}}", PREC_PRIMARY)
     if isinstance(expr, Name):
         return (_latex_ident(expr.name), PREC_PRIMARY)
     if isinstance(expr, Unary):
@@ -236,29 +230,26 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
     if isinstance(expr, Call):
         callee = expr.callee
         if isinstance(callee, Name):
-            head = rf"\operatorname{{{_latex_ident(callee.name)}}}"
+            head = _latex_ident(callee.name)
         elif isinstance(callee, Select):
-            head = (
-                rf"\operatorname{{{_latex_ident(callee.module)}."
-                rf"{_latex_ident(callee.name)}}}"
-            )
+            head = rf"{_latex_ident(callee.module)}.{_latex_ident(callee.name)}"
         else:
             raise AssertionError(type(callee))
         args = ", ".join(_expr(arg, 0) for arg in expr.args)
         return (f"{head}({args})", PREC_POSTFIX)
     if isinstance(expr, FieldAccess):
         return (
-            rf"{_expr(expr.target, PREC_POSTFIX)}.\mathrm{{{_latex_ident(expr.field)}}}",
+            rf"{_expr(expr.target, PREC_POSTFIX)}.{_latex_ident(expr.field)}",
             PREC_POSTFIX,
         )
     if isinstance(expr, StructLit):
         name = (
-            rf"\mathrm{{{_latex_ident(expr.module)}}}.\mathrm{{{_latex_ident(expr.name)}}}"
+            rf"{_latex_ident(expr.module)}.{_latex_ident(expr.name)}"
             if expr.module
-            else rf"\mathrm{{{_latex_ident(expr.name)}}}"
+            else _latex_ident(expr.name)
         )
         fields = ", ".join(
-            rf"\mathrm{{{_latex_ident(field)}}}: {_expr(value, 0)}"
+            rf"{_latex_ident(field)}: {_expr(value, 0)}"
             for field, value, _span in expr.fields
         )
         return (rf"{name}\{{{fields}\}}", PREC_POSTFIX)
@@ -271,21 +262,21 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
             PREC_POSTFIX,
         )
     if isinstance(expr, NotationAtom):
-        return (_symbol_latex(expr.symbol), PREC_PRIMARY)
+        return (_symbol_latex(expr.symbol, 0), PREC_PRIMARY)
     if isinstance(expr, NotationPrefix):
         return (
-            rf"{_symbol_latex(expr.symbol)} {_expr(expr.expr, PREC_UNARY)}",
+            rf"{_symbol_latex(expr.symbol, 1)} {_expr(expr.expr, PREC_UNARY)}",
             PREC_UNARY,
         )
     if isinstance(expr, NotationInfix):
         left = _expr(expr.left, PREC_MUL)
         right = _expr(expr.right, PREC_MUL + 1)
-        return (f"{left} {_symbol_latex(expr.symbol)} {right}", PREC_MUL)
+        return (f"{left} {_symbol_latex(expr.symbol, 2)} {right}", PREC_MUL)
     raise AssertionError(type(expr))
 
 
 def _latex_ident(name: str) -> str:
-    return name.replace("_", r"\_")
+    return rf"\mathit{{{_escape_chars(name)}}}"
 
 
 def _label_latex(label: str) -> str:
@@ -294,12 +285,16 @@ def _label_latex(label: str) -> str:
     )
 
 
-def _symbol_latex(symbol: str) -> str:
-    mapped = SYMBOL_LATEX.get(symbol)
-    if mapped is not None:
-        return mapped
-    return "".join(LATEX_SPECIAL.get(char, char) for char in symbol)
+def _symbol_latex(symbol: str, arity: int) -> str:
+    body = SYMBOL_LATEX.get(symbol, symbol)
+    if arity == 2:
+        return rf"\mathbin{{{body}}}"
+    if arity == 1:
+        return rf"\mathop{{{body}}}"
+    if arity == 0:
+        return rf"\mathord{{{body}}}"
+    raise AssertionError(arity)
 
 
-def _escape_text(value: str) -> str:
+def _escape_chars(value: str) -> str:
     return "".join(LATEX_SPECIAL.get(char, char) for char in value)

@@ -3,3 +3,4 @@ __pycache__/
 *.tmp
 .lemma-build/
 stage0/target/
+tests/node_modules/

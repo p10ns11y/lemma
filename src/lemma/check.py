@@ -49,6 +49,7 @@ from lemma.ast import (
 from lemma.lex import lex
 
 PRIMITIVES = {"i32", "bool", "string"}
+LATEX_SPECIAL_NOTATION = set("$^_{}\\%&#~")
 ERROR = "error"
 I32_MIN = -2147483648
 I32_MAX = 2147483647
@@ -277,6 +278,12 @@ class Checker:
                 self._report(
                     decl.span,
                     f"notation symbol {decl.symbol} is not a single operator symbol",
+                )
+                continue
+            if any(char in LATEX_SPECIAL_NOTATION for char in decl.symbol):
+                self._report(
+                    decl.span,
+                    f"notation symbol {decl.symbol} uses a LaTeX special character",
                 )
                 continue
             sig = sigs.get(decl.target)

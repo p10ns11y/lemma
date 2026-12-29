@@ -42,7 +42,8 @@ CANONICAL: dict[str, str] = {
 def emit_fmt(path: str) -> int:
     display = normalize(Path(path))
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        with Path(path).open("r", encoding="utf-8", newline="") as handle:
+            text = handle.read()
     except (OSError, UnicodeError):
         diagnostic = Diagnostic(display, 1, 1, f"cannot read {display}")
         print(format_diagnostic(diagnostic, {}), file=sys.stderr)
@@ -54,7 +55,8 @@ def emit_fmt(path: str) -> int:
     except LocatedError as err:
         print(format_diagnostic(err.diagnostic, {display: text}), file=sys.stderr)
         return 1
-    Path(path).write_text(formatted, encoding="utf-8")
+    with Path(path).open("w", encoding="utf-8", newline="") as handle:
+        handle.write(formatted)
     return 0
 
 

@@ -3,6 +3,7 @@
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -153,8 +154,8 @@ def test_latex_roundtrip(tmp: Path) -> None:
     expect("\\forall" in outputs[0], outputs[0])
     expect("\\exists" in outputs[0], outputs[0])
     expect("\\mathbb{N}" in outputs[0], outputs[0])
-    expect("\\oplus" in outputs[0], outputs[0])
-    expect("\\star" in outputs[0], outputs[0])
+    expect("\\mathbin{\\oplus}" in outputs[0], outputs[0])
+    expect("\\mathop{\\star}" in outputs[0], outputs[0])
 
 
 def test_latex_escapes() -> None:
@@ -165,7 +166,7 @@ def test_latex_escapes() -> None:
         text=True,
     )
     expect(proc.returncode == 0, proc.stderr)
-    expect(r"\operatorname{sum\_manhattan}" in proc.stdout, proc.stdout)
+    expect(r"\mathit{sum\_manhattan}" in proc.stdout, proc.stdout)
     expect(r"\label{sum_manhattan}" in proc.stdout, proc.stdout)
     proc = subprocess.run(
         ["./lemma", "latex", "tests/fixtures/latex_escape.lmi"],
@@ -174,12 +175,11 @@ def test_latex_escapes() -> None:
         text=True,
     )
     expect(proc.returncode == 0, proc.stderr)
-    expect(r"\operatorname{sum\_x}" in proc.stdout, proc.stdout)
-    expect(r"\text{a\^{}b\textasciitilde{}c}" in proc.stdout, proc.stdout)
-    expect(r"\$" in proc.stdout, proc.stdout)
-    expect(r"\^{}" in proc.stdout, proc.stdout)
-    expect(r"\label{notation:\$}" in proc.stdout, proc.stdout)
-    expect(r"\label{notation:\^{}}" in proc.stdout, proc.stdout)
+    expect(r"\mathit{sum\_x}" in proc.stdout, proc.stdout)
+    expect(
+        r"\text{a\^{}b\textasciitilde{}c\_\{\}\textbackslash{}\$\%\&\#}" in proc.stdout,
+        proc.stdout,
+    )
 
 
 def test_notation_atom_before_infix(tmp: Path) -> None:
@@ -204,8 +204,35 @@ def test_notation_atom_before_infix(tmp: Path) -> None:
         text=True,
     )
     expect(proc.returncode == 0, proc.stderr)
-    expect(r"\diamond" in proc.stdout, proc.stdout)
-    expect(r"\oplus" in proc.stdout, proc.stdout)
+    expect(r"\mathord{\diamond}" in proc.stdout, proc.stdout)
+    expect(r"\mathbin{\oplus}" in proc.stdout, proc.stdout)
+
+
+def test_notation_prefix_before_infix() -> None:
+    source = (ROOT / "tests/fixtures/notation_prefix_infix.lmi").read_text(encoding="utf-8")
+    module = parse(source, "notation_prefix_infix.lmi", interface=True)
+    diagnostics = verify_interface(module)
+    expect(diagnostics == [], str(diagnostics))
+    body = module.specs[0].body
+    expect(body.__class__.__name__ == "Binary", type(body).__name__)
+    left = body.left
+    expect(left.__class__.__name__ == "NotationInfix", type(left).__name__)
+    expect(left.symbol == "⊕", left.symbol)
+    expect(left.left.__class__.__name__ == "NotationPrefix", type(left.left).__name__)
+    expect(left.left.symbol == "⋆", left.left.symbol)
+
+
+def test_notation_adjacent_symbols() -> None:
+    source = (ROOT / "tests/fixtures/notation_adjacent.lmi").read_text(encoding="utf-8")
+    module = parse(source, "notation_adjacent.lmi", interface=True)
+    diagnostics = verify_interface(module)
+    expect(diagnostics == [], str(diagnostics))
+    body = module.specs[0].body
+    expect(body.__class__.__name__ == "Binary", type(body).__name__)
+    left = body.left
+    expect(left.__class__.__name__ == "NotationInfix", type(left).__name__)
+    expect(left.left.__class__.__name__ == "NotationAtom", type(left.left).__name__)
+    expect(left.right.__class__.__name__ == "NotationAtom", type(left.right).__name__)
 
 
 def test_notation_errors() -> None:
@@ -217,6 +244,10 @@ def test_notation_errors() -> None:
         (
             "tests/fixtures/notation_arity.lmi",
             "needs a target with 0, 1, or 2 parameters, found 3",
+        ),
+        (
+            "tests/fixtures/notation_special.lmi",
+            "uses a LaTeX special character",
         ),
     ]
     for path, text in cases:
@@ -283,6 +314,75 @@ def test_fmt_unicode(tmp: Path) -> None:
     expect(format_source(formatted) == formatted, format_source(formatted))
     kept = 'print("forall ->") # forall\n'
     expect(format_source(kept) == kept, format_source(kept))
+
+
+def test_fmt_crlf(tmp: Path) -> None:
+    source = (ROOT / "tests/fixtures/fmt_crlf.lm").read_bytes()
+    expect(b"\r\n" in source, "fmt_crlf fixture must use CRLF")
+    expect(b"\n" not in source.replace(b"\r\n", b""), "fmt_crlf fixture mixed endings")
+    dest = tmp / "fmt_crlf.lm"
+    dest.write_bytes(source)
+    proc = subprocess.run(
+        ["./lemma", "fmt", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    formatted = dest.read_bytes()
+    expect(b"\r\n" in formatted, repr(formatted))
+    expect(b"\n" not in formatted.replace(b"\r\n", b""), repr(formatted))
+    expect(formatted == source.replace(b"->", "→".encode("utf-8")), repr(formatted))
+
+
+def test_katex_examples() -> None:
+    node = shutil.which("node")
+    if node is None:
+        if os.environ.get("CI"):
+            raise Fail("node is required to render lemma latex output")
+        return
+    katex = ROOT / "tests/node_modules/katex"
+    if not katex.exists():
+        if os.environ.get("CI"):
+            raise Fail("katex is required to render lemma latex output")
+        return
+    script = ROOT / "tests/render_katex.mjs"
+    paths = sorted((ROOT / "examples").glob("*.lmi"))
+    expect(paths, "no example interface files")
+    for path in paths:
+        proc = subprocess.run(
+            ["./lemma", "latex", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 0, proc.stderr)
+        rendered = subprocess.run(
+            [node, str(script)],
+            cwd=ROOT,
+            input=proc.stdout,
+            capture_output=True,
+            text=True,
+        )
+        expect(rendered.returncode == 0, rendered.stderr or rendered.stdout)
+    star = subprocess.run(
+        [node, str(script)],
+        cwd=ROOT,
+        input="$\\mathop{\\star} \\mathit{n}$\n",
+        capture_output=True,
+        text=True,
+    )
+    expect(star.returncode == 0, star.stderr or star.stdout)
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for path in paths:
+        proc = subprocess.run(
+            ["./lemma", "latex", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 0, proc.stderr)
+        expect(proc.stdout in readme, f"README is missing latex output for {path}")
 
 
 def test_verify_seam() -> None:
@@ -478,7 +578,11 @@ def main() -> int:
             lambda: test_latex_roundtrip(tmp),
             lambda: test_latex_escapes(),
             lambda: test_notation_atom_before_infix(tmp),
+            lambda: test_notation_prefix_before_infix(),
+            lambda: test_notation_adjacent_symbols(),
             lambda: test_notation_errors(),
+            lambda: test_fmt_crlf(tmp),
+            lambda: test_katex_examples(),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
