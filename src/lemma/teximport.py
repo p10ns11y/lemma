@@ -39,7 +39,13 @@ from lemma.ast import (
 )
 from lemma.check import verify_interface
 from lemma.latex_chars import math_name_char, text_char
-from lemma.lex import is_ident_continue, is_ident_start
+from lemma.lex import (
+    ASCII_DIGITS,
+    KEYWORDS,
+    is_ident_continue,
+    is_ident_start,
+    unexpected_char_repr,
+)
 from lemma.load import normalize
 from lemma.parse import (
     DEPTH_ERROR,
@@ -155,9 +161,29 @@ def parse_tex(text: str, path: str) -> Module:
     old_limit = sys.getrecursionlimit()
     sys.setrecursionlimit(max(old_limit, 20000))
     try:
-        return _build_module(_read_blocks(Cursor(text, path)), path)
+        return _build_module(_read_blocks(Cursor(_blank_comments(text), path)), path)
     finally:
         sys.setrecursionlimit(old_limit)
+
+
+def _blank_comments(text: str) -> str:
+    chars: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\" and index + 1 < len(text):
+            chars.append(char)
+            chars.append(text[index + 1])
+            index += 2
+            continue
+        if char == "%":
+            while index < len(text) and text[index] != "\n":
+                chars.append(" ")
+                index += 1
+            continue
+        chars.append(char)
+        index += 1
+    return "".join(chars)
 
 
 def _read_blocks(cursor: Cursor) -> list[tuple[str, str | None, str, Span, Span]]:
@@ -468,6 +494,7 @@ def _parse_spec(
         raise LocatedError(
             Diagnostic(span.path, span.line, span.column, f"{kind} needs a \\label")
         )
+    _check_spec_label(label, span)
     parser = FormulaParser(formula, path, body_span)
     parser.skip()
     quantifier = ""
@@ -487,6 +514,18 @@ def _parse_spec(
         body = parser.parse_expr(0)
     parser.expect_end()
     return SpecDecl(kind, label, params, body, span, span, quantifier)
+
+
+def _check_spec_label(label: str, span: Span) -> None:
+    if (
+        not label
+        or not is_ident_start(label[0])
+        or not all(is_ident_continue(char) for char in label)
+        or label in KEYWORDS
+    ):
+        raise LocatedError(
+            Diagnostic(span.path, span.line, span.column, f"invalid name {label}")
+        )
 
 
 def _check_label(label: str | None, expected: str, span: Span) -> None:
@@ -521,15 +560,17 @@ class FormulaParser:
         self.depth -= 1
 
     def span(self) -> Span:
-        line = self.origin.line
-        column = self.origin.column
-        for char in self.cursor.text[: self.cursor.index]:
-            if char == "\n":
-                line += 1
-                column = 1
-            else:
-                column += 1
-        return Span(self.origin.path, line, column)
+        if self.cursor.line == 1:
+            return Span(
+                self.origin.path,
+                self.origin.line,
+                self.origin.column + self.cursor.column - 1,
+            )
+        return Span(
+            self.origin.path,
+            self.origin.line + self.cursor.line - 1,
+            self.cursor.column,
+        )
 
     def fail(self, message: str, span: Span | None = None) -> None:
         self.cursor.fail(message, span if span is not None else self.span())
@@ -714,8 +755,10 @@ class FormulaParser:
     def parse_primary(self) -> Expr:
         self.skip()
         span = self.span()
-        if self.peek().isdigit():
+        if self.peek() in ASCII_DIGITS:
             return self._parse_int_literal()
+        if self.peek().isdigit():
+            self.fail(f"unexpected character {unexpected_char_repr(self.peek())}", span)
         if self.startswith_command("mathrm"):
             value = self.read_mathrm()
             if value == "true":
@@ -781,11 +824,11 @@ class FormulaParser:
     def _is_i32_min_literal(self) -> bool:
         saved = (self.cursor.index, self.cursor.line, self.cursor.column)
         self.skip()
-        if not self.peek().isdigit():
+        if self.peek() not in ASCII_DIGITS:
             self.cursor.index, self.cursor.line, self.cursor.column = saved
             return False
         start = self.cursor.index
-        while self.peek().isdigit():
+        while self.peek() in ASCII_DIGITS:
             self.cursor.advance()
         digits = self.cursor.text[start : self.cursor.index].lstrip("0") or "0"
         self.cursor.index, self.cursor.line, self.cursor.column = saved
@@ -795,7 +838,7 @@ class FormulaParser:
         self.skip()
         span = self.span()
         start = self.cursor.index
-        while self.peek().isdigit():
+        while self.peek() in ASCII_DIGITS:
             self.cursor.advance()
         digits = self.cursor.text[start : self.cursor.index].lstrip("0") or "0"
         if allow_min_magnitude and digits == I32_MIN_MAGNITUDE_DIGITS:
@@ -899,10 +942,12 @@ class FormulaParser:
 
     def read_type(self) -> TypeRef:
         self.skip()
-        span = self.span()
         if self.peek() == "[":
             self.cursor.advance()
-            inner = self.read_type()
+            self.skip()
+            if self.peek() == "[":
+                self.fail("expected ']', found '['")
+            inner = self._read_base_type()
             self.skip()
             if self.peek() != "]":
                 self.fail("unbalanced delimiter")
@@ -910,6 +955,11 @@ class FormulaParser:
             return TypeRef(
                 inner.name, inner.span, is_slice=True, module=inner.module
             )
+        return self._read_base_type()
+
+    def _read_base_type(self) -> TypeRef:
+        self.skip()
+        span = self.span()
         if self.startswith_command("Nat"):
             self.read_command()
             return TypeRef("Nat", span)
@@ -1126,7 +1176,7 @@ class FormulaParser:
         self.cursor.advance()
 
     def _starts_primary(self) -> bool:
-        if self.peek().isdigit() or self.peek() in {"(", "["}:
+        if self.peek() in ASCII_DIGITS or self.peek() in {"(", "["}:
             return True
         if self.cursor.startswith("\\left"):
             return True

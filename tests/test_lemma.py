@@ -902,6 +902,35 @@ def test_tex_roundtrip(tmp: Path) -> None:
         text=True,
     )
     expect(loaded.returncode == 0, loaded.stderr)
+    commented = parse_tex(
+        (ROOT / "tests/tex/commented_axiom.tex").read_text(encoding="utf-8"),
+        "tests/tex/commented_axiom.tex",
+    )
+    expect([spec.name for spec in commented.specs] == ["kept"], str(commented.specs))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/commented_axiom.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    percent = parse_tex(
+        (ROOT / "tests/tex/percent_text.tex").read_text(encoding="utf-8"),
+        "tests/tex/percent_text.tex",
+    )
+    native_percent = parse(
+        'module percent_text\n\nfn tag(s: string) -> bool\n\naxiom tagged: tag("100%")\n',
+        "percent_text.lmi",
+        interface=True,
+    )
+    expect(equal_span_free(percent, native_percent), str(span_free(percent)))
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/percent_text.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
 
 
 def test_tex_errors() -> None:
@@ -912,6 +941,9 @@ def test_tex_errors() -> None:
         ("tests/tex/unbalanced.tex", "unbalanced delimiter"),
         ("tests/tex/unknown_env.tex", "unknown environment proof"),
         ("tests/tex/juxtaposition.tex", "ambiguous juxtaposition"),
+        ("tests/tex/nested_slice.tex", "expected ']', found '['"),
+        ("tests/tex/bad_label.tex", "invalid name a{b"),
+        ("tests/tex/unicode_digit.tex", "unexpected character '²'"),
     ]
     for path, text in cases:
         proc = subprocess.run(
@@ -1044,6 +1076,84 @@ def test_tex_chain_10k(tmp: Path) -> None:
     )
     expect(dumped.returncode == 0, dumped.stderr)
     expect(dumped.stdout.count("binary +") == 9999, "10k native dump is incomplete")
+    started = time.perf_counter()
+    timed = subprocess.run(
+        ["./lemma", "load", relative],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    elapsed = time.perf_counter() - started
+    expect(timed.returncode == 0, timed.stderr)
+    expect(elapsed < 5, f"10k importer chain took {elapsed:.3f}s")
+
+
+def test_tex_review_cases(tmp: Path) -> None:
+    def load_text(name: str, text: str) -> subprocess.CompletedProcess[str]:
+        path = tmp / f"{name}.tex"
+        path.write_text(text, encoding="utf-8")
+        return subprocess.run(
+            ["./lemma", "load", str(path)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    empty = load_text(
+        "emptylabel",
+        _tex_module("emptylabel", "1 = 1").replace("\\label{a}", "\\label{}"),
+    )
+    expect(empty.returncode == 1, empty.stdout)
+    expect("invalid name" in empty.stderr, empty.stderr)
+    dollar = load_text(
+        "dollarlabel",
+        _tex_module("dollarlabel", "1 = 1").replace("\\label{a}", "\\label{a$b}"),
+    )
+    expect(dollar.returncode == 1, dollar.stdout)
+    expect("invalid name a$b" in dollar.stderr, dollar.stderr)
+    percent_label = load_text(
+        "percentlabel",
+        _tex_module("percentlabel", "1 = 1").replace("\\label{a}", "\\label{a\\%b}"),
+    )
+    expect(percent_label.returncode == 1, percent_label.stdout)
+    expect("invalid name a%b" in percent_label.stderr, percent_label.stderr)
+    arabic = load_text("arabicdigit", _tex_module("arabicdigit", "١ = 1"))
+    expect(arabic.returncode == 1, arabic.stdout)
+    expect("unexpected character '١'" in arabic.stderr, arabic.stderr)
+    raw_percent = load_text(
+        "rawpercent",
+        "\\begin{definition}\n"
+        "$\\mathrm{module}\\;\\mathtt{rawpercent}$\n"
+        "\\end{definition}\n"
+        "\\begin{definition}\n"
+        "\\label{tag}\n"
+        "$\\mathit{tag}(\\mathit{s}: \\mathtt{string}) \\to \\mathtt{bool}$\n"
+        "\\end{definition}\n"
+        "\\begin{axiom}\n"
+        "\\label{tagged}\n"
+        "$\\mathit{tag}(\\text{100%})$\n"
+        "\\end{axiom}\n",
+    )
+    expect(raw_percent.returncode == 1, raw_percent.stdout)
+    expect(re.search(r":\d+:\d+: error:", raw_percent.stderr) is not None, raw_percent.stderr)
+    nested = load_text(
+        "deepslice",
+        "\\begin{definition}\n"
+        "$\\mathrm{module}\\;\\mathtt{deepslice}$\n"
+        "\\end{definition}\n"
+        "\\begin{definition}\n"
+        "\\label{f}\n"
+        "$\\mathit{f}(\\mathit{x}: "
+        + "[" * 30000
+        + "\\mathtt{i32}"
+        + "]" * 30000
+        + ") \\to \\mathtt{i32}$\n"
+        "\\end{definition}\n",
+    )
+    expect(nested.returncode == 1, nested.stdout)
+    expect("RecursionError" not in nested.stderr, nested.stderr)
+    expect("expected ']', found '['" in nested.stderr, nested.stderr)
+    expect(re.search(r":\d+:\d+: error:", nested.stderr) is not None, nested.stderr)
 
 
 def test_verify_seam() -> None:
@@ -1276,6 +1386,7 @@ def main() -> int:
             lambda: test_tex_errors(),
             lambda: test_tex_limits(tmp),
             lambda: test_tex_chain_10k(tmp),
+            lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),

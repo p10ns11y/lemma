@@ -217,14 +217,15 @@ The importer reads `$...$`, `\[...\]`, and these environments, each with an opti
 - `\begin{axiom}...\end{axiom}` becomes an `axiom`
 - `\begin{lemma}...\end{lemma}` and `\begin{theorem}...\end{theorem}` become the same proof obligation, an `invariant`
 
-An `axiom`, `lemma`, or `theorem` takes its name from `\label`. The importer unescapes `\_` in that label. A definition label, when present, must match the declaration name, or `notation:` plus the symbol. `\mathit{...}` followed by `(` is a call. The same form without `(` is a name. Notation symbols come from the `SYMBOL_LATEX` table in `symbols.py`. `\mathbin`, `\mathop`, and `\mathord` give the arity. Inline math ends at an unescaped `$`. An escaped `\$` stays inside the formula. Name and string escapes decode to the same characters the printer writes. Text outside math and these environments is ignored when it contains no command. A `$...$` or `\[...\]` formula outside an environment is a located error, because it is not a declaration. A definition that is not one of the forms above is a located error.
+An `axiom`, `lemma`, or `theorem` takes its name from `\label`. The importer unescapes `\_` in that label. A spec label must be the same kind of identifier a native spec allows: it starts with a letter or `_`, continues with letters, digits, or `_`, and is not a reserved word. An empty label, or a label such as `a{b`, is a located error. A definition label, when present, must match the declaration name, or `notation:` plus the symbol. `\mathit{...}` followed by `(` is a call. The same form without `(` is a name. Notation symbols come from the `SYMBOL_LATEX` table in `symbols.py`. `\mathbin`, `\mathop`, and `\mathord` give the arity. Inline math ends at an unescaped `$`. An escaped `\$` stays inside the formula. Name and string escapes decode to the same characters the printer writes. An unescaped `%` starts a comment that runs to the end of the line and is ignored, including a commented-out declaration. An escaped `\%` stays a literal percent in a name, a label, or `\text{...}`. Text outside math and these environments is ignored when it contains no command. A `$...$` or `\[...\]` formula outside an environment is a located error, because it is not a declaration. A definition that is not one of the forms above is a located error.
 
 The accepted subset is one grammar. It is exactly what `lemma latex` prints, plus the input escapes from the table above, plus the spacing and sizing commands listed in the grammar:
 
 ```
 file        ::= item*
 item        ::= environment | ignored
-ignored     ::= any text that contains no command, "$", or "\["
+ignored     ::= comment | any text that contains no command, "$", or "\["
+comment     ::= "%" then any text up to the end of the line
 environment ::= "\begin{" env "}" label? math "\end{" env "}"
 env         ::= "definition" | "axiom" | "lemma" | "theorem"
 label       ::= "\label{" label-text "}"
@@ -244,10 +245,10 @@ param       ::= "\mathit{" name "}" spacing ":" type
 fields      ::= field ("," spacing field)*
 field       ::= "\mathit{" name "}" spacing ":" type
 variants    ::= "\mathit{" name "}" ("," spacing "\mathit{" name "}")*
-type        ::= "\mathtt{i32}" | "\mathtt{bool}" | "\mathtt{string}"
+type        ::= base-type | "[" base-type "]"
+base-type   ::= "\mathtt{i32}" | "\mathtt{bool}" | "\mathtt{string}"
               | "\mathbb{N}" | "\Nat" | "\mathit{" name "}"
               | "\mathit{" name "}." "\mathit{" name "}"
-              | "[" type "]"
 expr        ::= iff
 iff         ::= implies ("\iff" implies)*
 implies     ::= or (("\Rightarrow" | "\implies") or)*
@@ -260,7 +261,7 @@ infix       ::= "\mathbin{" symbol "}"
 unary       ::= ("\neg" | "-") unary | prefix | postfix
 prefix      ::= "\mathop{" symbol "}" spacing unary
 postfix     ::= primary ("." "\mathit{" name "}" | "\{" lit-fields "\}" | "[" expr "]")*
-primary     ::= digits | "\mathrm{true}" | "\mathrm{false}" | call | "\mathit{" name "}"
+primary     ::= ascii-digits | "\mathrm{true}" | "\mathrm{false}" | call | "\mathit{" name "}"
               | "\text{" text "}" | "(" expr ")" | "\left(" expr "\right)"
               | "[" elements? "]" | "\mathord{" symbol "}"
 call        ::= "\mathit{" name "}" "(" args? ")"
@@ -276,7 +277,7 @@ name        ::= identifier characters, with the printer escapes for
 spacing     ::= (" " | tab | newline | "~" | "\," | "\;" | "\quad")*
 ```
 
-`\,`, `\;`, `\quad`, and `~` are dropped as whitespace. `\left(` and `\right)` parse as plain parentheses. `\implies` is the same operator as `\Rightarrow`. `\Nat` is the same type as `\mathbb{N}`. Juxtaposition such as `f x`, `2x`, or `ab` is a located error. The importer does not treat it as application or multiplication.
+`\,`, `\;`, `\quad`, and `~` are dropped as whitespace. `\left(` and `\right)` parse as plain parentheses. `\implies` is the same operator as `\Rightarrow`. `\Nat` is the same type as `\mathbb{N}`. A slice type takes one pair of brackets, as `lemma latex` prints and the native parser reads. `[[\mathtt{i32}]]` is a located error. Integer literals use ASCII digits `0` to `9` only. A digit such as `²` or `١` is a located error. Juxtaposition such as `f x`, `2x`, or `ab` is a located error. The importer does not treat it as application or multiplication.
 
 Any other macro, or an unbalanced delimiter, is a located error at `file:line:col` in the `.tex` source. That includes an unsupported macro, `\def`, `\newcommand`, an unknown environment, and ambiguous juxtaposition. The importer never drops a command, a delimiter, or a formula silently.
 
