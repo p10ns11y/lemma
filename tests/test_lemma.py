@@ -23,7 +23,7 @@ from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
 from lemma.teximport import parse_tex
-from lemma.tree import module_key
+from lemma.tree import module_key, span_free
 
 
 class Fail(Exception):
@@ -618,7 +618,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         imported = parse_tex(tex_path.read_text(encoding="utf-8"), str(tex_path))
         original = parse(text, str(source_path), interface=True)
         expect(
-            module_key(imported) == module_key(original),
+            span_free(imported) == span_free(original),
             f"{path} round trip changed the tree",
         )
         accepted += 1
@@ -632,7 +632,7 @@ def test_tex_roundtrip(tmp: Path) -> None:
         "forms.lmi",
         interface=True,
     )
-    expect(module_key(imported) == module_key(native), str(module_key(imported)))
+    expect(span_free(imported) == span_free(native), str(span_free(imported)))
     expect(verify_interface(imported) == [], str(verify_interface(imported)))
     loaded = subprocess.run(
         ["./lemma", "load", "tests/tex/forms.tex"],
@@ -649,8 +649,17 @@ def test_tex_roundtrip(tmp: Path) -> None:
         interface=True,
     )
     expect(
-        module_key(imported_dollar) == module_key(native_dollar),
-        str(module_key(imported_dollar)),
+        span_free(imported_dollar) == span_free(native_dollar),
+        str(span_free(imported_dollar)),
+    )
+    shifted = parse(
+        (ROOT / "tests/fixtures/latex_dollar.lmi").read_text(encoding="utf-8"),
+        "other/latex_dollar.lmi",
+        interface=True,
+    )
+    expect(
+        span_free(native_dollar) == span_free(shifted),
+        "span-free comparison still depends on path or spans",
     )
     loaded = subprocess.run(
         ["./lemma", "load", "tests/tex/latex_dollar.tex"],

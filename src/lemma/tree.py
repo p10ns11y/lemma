@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import fields, is_dataclass
+
 from lemma.ast import (
     Binary,
     BoolLit,
@@ -24,9 +26,33 @@ from lemma.ast import (
     StringLit,
     StructDecl,
     StructLit,
+    Span,
     TypeRef,
     Unary,
 )
+
+
+SPAN_FIELDS = {"span", "name_span", "target_span"}
+
+
+def span_free(value: object) -> object:
+    """Return a tree with span fields, Span values, and Module.path removed."""
+    if isinstance(value, Span):
+        return None
+    if is_dataclass(value) and not isinstance(value, type):
+        kept: list[tuple[str, object]] = []
+        for field in fields(value):
+            if field.name in SPAN_FIELDS:
+                continue
+            if field.name == "path" and isinstance(value, Module):
+                continue
+            kept.append((field.name, span_free(getattr(value, field.name))))
+        return (type(value).__name__, tuple(kept))
+    if isinstance(value, list):
+        return [span_free(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(span_free(item) for item in value if not isinstance(item, Span))
+    return value
 
 
 def module_key(module: Module) -> tuple[object, ...]:
