@@ -217,7 +217,7 @@ The importer reads `$...$`, `\[...\]`, and these environments, each with an opti
 - `\begin{axiom}...\end{axiom}` becomes an `axiom`
 - `\begin{lemma}...\end{lemma}` and `\begin{theorem}...\end{theorem}` become the same proof obligation, an `invariant`
 
-An `axiom`, `lemma`, or `theorem` needs a `\label`. A definition label, when present, must match the declaration name, or `notation:` plus the symbol. Text outside math and these environments is ignored when it contains no command. A `$...$` or `\[...\]` formula outside an environment is a located error, because it is not a declaration. A definition that is not one of the forms above is a located error.
+An `axiom`, `lemma`, or `theorem` takes its name from `\label`. The importer unescapes `\_` in that label. A definition label, when present, must match the declaration name, or `notation:` plus the symbol. `\mathit{...}` followed by `(` is a call. The same form without `(` is a name. Notation symbols come from the `SYMBOL_LATEX` table in `symbols.py`. `\mathbin`, `\mathop`, and `\mathord` give the arity. Inline math ends at an unescaped `$`. An escaped `\$` stays inside the formula. Name and string escapes decode to the same characters the printer writes. Text outside math and these environments is ignored when it contains no command. A `$...$` or `\[...\]` formula outside an environment is a located error, because it is not a declaration. A definition that is not one of the forms above is a located error.
 
 The accepted subset is one grammar. It is exactly what `lemma latex` prints, plus the input escapes from the table above, plus the spacing and sizing commands listed in the grammar:
 
@@ -256,18 +256,21 @@ and         ::= cmp ("\land" cmp)*
 cmp         ::= add (("=" | "\ne" | "<" | ">" | "\le" | "\ge") add)*
 add         ::= mul (("+" | "-") mul)*
 mul         ::= unary (("\cdot" | "/" | "\bmod" | infix) unary)*
+infix       ::= "\mathbin{" symbol "}"
 unary       ::= ("\neg" | "-") unary | prefix | postfix
 prefix      ::= "\mathop{" symbol "}" spacing unary
-postfix     ::= primary ("." "\mathit{" name "}" | "(" args? ")" | "\{" lit-fields "\}" | "[" expr "]")*
-primary     ::= digits | "\mathrm{true}" | "\mathrm{false}" | "\mathit{" name "}"
+postfix     ::= primary ("." "\mathit{" name "}" | "\{" lit-fields "\}" | "[" expr "]")*
+primary     ::= digits | "\mathrm{true}" | "\mathrm{false}" | call | "\mathit{" name "}"
               | "\text{" text "}" | "(" expr ")" | "\left(" expr "\right)"
               | "[" elements? "]" | "\mathord{" symbol "}"
+call        ::= "\mathit{" name "}" "(" args? ")"
+              | "\mathit{" name "}." "\mathit{" name "}" "(" args? ")"
 args        ::= expr ("," spacing expr)*
 elements    ::= expr ("," spacing expr)*
 lit-fields  ::= lit-field ("," spacing lit-field)*
 lit-field   ::= "\mathit{" name "}" spacing ":" expr
 arity-symbol ::= ("\mathbin" | "\mathop" | "\mathord") "{" symbol "}"
-symbol      ::= one command from the notation table
+symbol      ::= one command from the SYMBOL_LATEX table
 name        ::= identifier characters, with the printer escapes for
                 "\", "{", "}", "$", "%", "&", "#", "_", "^", and "~"
 spacing     ::= (" " | tab | newline | "~" | "\," | "\;" | "\quad")*
@@ -275,7 +278,7 @@ spacing     ::= (" " | tab | newline | "~" | "\," | "\;" | "\quad")*
 
 `\,`, `\;`, `\quad`, and `~` are dropped as whitespace. `\left(` and `\right)` parse as plain parentheses. `\implies` is the same operator as `\Rightarrow`. `\Nat` is the same type as `\mathbb{N}`. Juxtaposition such as `f x`, `2x`, or `ab` is a located error. The importer does not treat it as application or multiplication.
 
-Anything else is a located error at `file:line:col` in the `.tex` source. That includes an unsupported macro, `\def`, `\newcommand`, an unbalanced delimiter, an unknown environment, and ambiguous juxtaposition. The importer never drops a command, a delimiter, or a formula silently.
+Any other macro, or an unbalanced delimiter, is a located error at `file:line:col` in the `.tex` source. That includes an unsupported macro, `\def`, `\newcommand`, an unknown environment, and ambiguous juxtaposition. The importer never drops a command, a delimiter, or a formula silently.
 
 ```
 ./lemma load path/to/file.tex

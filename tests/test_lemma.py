@@ -571,12 +571,29 @@ def _accepted_latex(path: Path) -> str | None:
     return proc.stdout
 
 
+# Interface files lemma latex cannot print. latex_cjk.lmi is excluded because
+# the name 漢字 cannot be rendered. The other files are refused before printing.
+TEX_ROUNDTRIP_EXCLUSIONS = (
+    "tests/fixtures/latex_cjk.lmi",
+    "tests/fixtures/lex_latex.lmi",
+    "tests/fixtures/notation_arity.lmi",
+    "tests/fixtures/notation_emoji.lmi",
+    "tests/fixtures/notation_merged.lmi",
+    "tests/fixtures/notation_scope.lmi",
+    "tests/fixtures/notation_special.lmi",
+    "tests/fixtures/notation_unknown.lmi",
+)
+
+
 def test_tex_roundtrip(tmp: Path) -> None:
     accepted = 0
     paths = sorted((ROOT / "examples").glob("*.lmi")) + sorted(
         (ROOT / "tests/fixtures").glob("*.lmi")
     )
+    expect(paths, "no interface files")
+    seen_exclusions: list[str] = []
     for path in paths:
+        relative = str(path.relative_to(ROOT))
         source_path = path
         text = path.read_text(encoding="utf-8")
         if path.name.startswith("roundtrip_"):
@@ -584,8 +601,11 @@ def test_tex_roundtrip(tmp: Path) -> None:
             text = text.replace(f"module {path.stem}", "module roundtrip")
             source_path.write_text(text, encoding="utf-8")
         latex = _accepted_latex(source_path)
-        if latex is None:
+        if relative in TEX_ROUNDTRIP_EXCLUSIONS:
+            expect(latex is None, f"{relative} was expected to stay unprinted")
+            seen_exclusions.append(relative)
             continue
+        expect(latex is not None, f"{relative} could not be printed")
         tex_path = tmp / f"{source_path.stem}.tex"
         tex_path.write_text(latex, encoding="utf-8")
         loaded = subprocess.run(
@@ -594,14 +614,15 @@ def test_tex_roundtrip(tmp: Path) -> None:
             capture_output=True,
             text=True,
         )
-        expect(loaded.returncode == 0, loaded.stderr)
-        imported = parse_tex(latex, str(tex_path))
+        expect(loaded.returncode == 0, f"{relative}\n{loaded.stderr}")
+        imported = parse_tex(tex_path.read_text(encoding="utf-8"), str(tex_path))
         original = parse(text, str(source_path), interface=True)
         expect(
             module_key(imported) == module_key(original),
             f"{path} round trip changed the tree",
         )
         accepted += 1
+    expect(tuple(seen_exclusions) == TEX_ROUNDTRIP_EXCLUSIONS, str(seen_exclusions))
     expect(accepted > 0, "no interface accepted by lemma latex")
     forms = (ROOT / "tests/tex/forms.tex").read_text(encoding="utf-8")
     imported = parse_tex(forms, "tests/tex/forms.tex")
@@ -615,6 +636,24 @@ def test_tex_roundtrip(tmp: Path) -> None:
     expect(verify_interface(imported) == [], str(verify_interface(imported)))
     loaded = subprocess.run(
         ["./lemma", "load", "tests/tex/forms.tex"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(loaded.returncode == 0, loaded.stderr)
+    dollar = (ROOT / "tests/tex/latex_dollar.tex").read_text(encoding="utf-8")
+    imported_dollar = parse_tex(dollar, "tests/tex/latex_dollar.tex")
+    native_dollar = parse(
+        (ROOT / "tests/fixtures/latex_dollar.lmi").read_text(encoding="utf-8"),
+        "latex_dollar.lmi",
+        interface=True,
+    )
+    expect(
+        module_key(imported_dollar) == module_key(native_dollar),
+        str(module_key(imported_dollar)),
+    )
+    loaded = subprocess.run(
+        ["./lemma", "load", "tests/tex/latex_dollar.tex"],
         cwd=ROOT,
         capture_output=True,
         text=True,

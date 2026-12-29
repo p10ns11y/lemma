@@ -49,8 +49,8 @@ ENVIRONMENTS = {
     "lemma": "invariant",
     "theorem": "invariant",
 }
-COMMAND_SYMBOL = {command[1:]: symbol for symbol, command in SYMBOL_LATEX.items()}
 SPACING = {",", ";", "quad"}
+ARITY_TAG = {"mathord": 0, "mathop": 1, "mathbin": 2}
 BINARY_COMMANDS = {
     "iff": ("<=>", 1),
     "Rightarrow": ("=>", 2),
@@ -367,15 +367,11 @@ def _build_module(
     if module_name is None:
         raise LocatedError(Diagnostic(path, 1, 1, "missing module definition"))
 
-    arity = {func.name: len(func.params) for func in funcs}
-    notation_arity: dict[str, int] = {}
     for label, formula, span, body_span in pending_notations:
-        decl = _parse_notation(formula, path, body_span, label, arity)
-        notations.append(decl)
-        notation_arity[decl.symbol] = arity.get(decl.target, -1)
+        notations.append(_parse_notation(formula, path, body_span, label))
 
     spec_decls = [
-        _parse_spec(kind, label, formula, path, body_span, span, notation_arity)
+        _parse_spec(kind, label, formula, path, body_span, span)
         for kind, label, formula, span, body_span in specs
     ]
     return Module(
@@ -395,7 +391,7 @@ def _build_module(
 def _parse_definition(
     formula: str, path: str, span: Span, label: str | None
 ) -> tuple[object, ...]:
-    parser = FormulaParser(formula, path, span, {})
+    parser = FormulaParser(formula, path, span)
     parser.skip()
     if parser.startswith_command("mathrm"):
         head = parser.read_mathrm()
@@ -429,14 +425,12 @@ def _parse_notation(
     path: str,
     span: Span,
     label: str | None,
-    arity: dict[str, int],
 ) -> NotationDecl:
-    parser = FormulaParser(formula, path, span, {})
+    parser = FormulaParser(formula, path, span)
     parser.skip()
     command = parser.peek_command()
-    if command not in {"mathbin", "mathop", "mathord"}:
+    if command not in ARITY_TAG:
         parser.fail("expected a notation declaration")
-    tag_span = parser.span()
     symbol = parser.read_arity_symbol()
     parser.skip()
     if not parser.startswith_command("mapsto"):
@@ -445,13 +439,6 @@ def _parse_notation(
     parser.skip()
     target, target_span = parser.read_mathit_name()
     parser.expect_end()
-    expected = {"mathord": 0, "mathop": 1, "mathbin": 2}[command]
-    if target in arity and arity[target] != expected:
-        parser.fail(
-            f"notation {symbol} is printed as \\{command} but {target} has "
-            f"{arity[target]} parameters",
-            tag_span,
-        )
     if label is not None and label != f"notation:{symbol}":
         parser.fail(f"label {label} does not match notation:{symbol}", span)
     return NotationDecl(symbol, target, span, target_span)
@@ -464,13 +451,12 @@ def _parse_spec(
     path: str,
     body_span: Span,
     span: Span,
-    notation_arity: dict[str, int],
 ) -> SpecDecl:
     if label is None:
         raise LocatedError(
             Diagnostic(span.path, span.line, span.column, f"{kind} needs a \\label")
         )
-    parser = FormulaParser(formula, path, body_span, notation_arity)
+    parser = FormulaParser(formula, path, body_span)
     parser.skip()
     quantifier = ""
     params: list[Param] = []
@@ -500,11 +486,9 @@ class FormulaParser:
         formula: str,
         path: str,
         origin: Span,
-        notation_arity: dict[str, int],
     ) -> None:
         self.cursor = Cursor(formula, path)
         self.origin = origin
-        self.notation_arity = notation_arity
 
     def span(self) -> Span:
         line = self.origin.line
@@ -602,14 +586,9 @@ class FormulaParser:
         span = self.span()
         command = self.peek_command()
         symbol = self.read_arity_symbol()
-        arity = self.notation_arity.get(symbol)
-        if command == "mathord":
-            if arity not in {None, 0}:
-                self.fail(f"notation {symbol} is not an atom", span)
+        if ARITY_TAG[command] == 0:
             return NotationAtom(symbol, span)
-        if command == "mathop":
-            if arity not in {None, 1}:
-                self.fail(f"notation {symbol} is not a prefix operator", span)
+        if ARITY_TAG[command] == 1:
             return NotationPrefix(symbol, self.parse_unary(), span)
         self.fail(f"infix notation {symbol} needs a left operand", span)
         raise AssertionError("unreachable")
@@ -683,6 +662,11 @@ class FormulaParser:
             self.fail(f"unsupported macro \\mathrm{{{value}}}", span)
         if self.startswith_command("mathit"):
             name, name_span = self.read_mathit_name()
+            self.skip()
+            if self.peek() == "(":
+                self.cursor.advance()
+                args = self._parse_args()
+                return Call(Name(name, name_span), args, name_span)
             return Name(name, name_span)
         if self.startswith_command("text"):
             return StringLit(self.read_text(), span)
@@ -954,7 +938,7 @@ class FormulaParser:
         if self.peek() != "\\":
             self.fail("expected a notation command")
         symbol_command = self.read_command()
-        symbol = COMMAND_SYMBOL.get(symbol_command)
+        symbol = _symbol_for_command(symbol_command)
         if symbol is None:
             self.fail(f"unsupported macro \\{symbol_command}")
         self.skip()
@@ -1019,9 +1003,6 @@ class FormulaParser:
             saved = (self.cursor.index, self.cursor.line, self.cursor.column)
             symbol = self.read_arity_symbol()
             self.cursor.index, self.cursor.line, self.cursor.column = saved
-            arity = self.notation_arity.get(symbol)
-            if arity not in {None, 2}:
-                self.fail(f"notation {symbol} is not an infix operator")
             return (f"notation:{symbol}", 7)
         command = self.peek_command()
         if command in BINARY_COMMANDS and BINARY_COMMANDS[command][1] == level:
@@ -1064,6 +1045,14 @@ class FormulaParser:
             self.cursor.advance()
             return True
         return False
+
+
+def _symbol_for_command(command: str) -> str | None:
+    spelled = "\\" + command
+    for symbol, latex in SYMBOL_LATEX.items():
+        if latex == spelled:
+            return symbol
+    return None
 
 
 def _check_rendered_name(name: str, span: Span, parser: FormulaParser) -> None:
