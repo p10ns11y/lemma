@@ -132,7 +132,7 @@ def print_module(module: Module) -> str:
 
 
 def _module_block(module: Module) -> str:
-    name = _escape_chars(module.name)
+    name = _escape_math(module.name)
     return _environment("definition", "module", rf"\mathrm{{module}}\;\mathtt{{{name}}}")
 
 
@@ -216,7 +216,7 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
         name = "true" if expr.value else "false"
         return (rf"\mathrm{{{name}}}", PREC_PRIMARY)
     if isinstance(expr, StringLit):
-        return (rf"\text{{{_escape_chars(expr.value)}}}", PREC_PRIMARY)
+        return (rf"\text{{{_escape_text(expr.value)}}}", PREC_PRIMARY)
     if isinstance(expr, Name):
         return (_latex_ident(expr.name), PREC_PRIMARY)
     if isinstance(expr, Unary):
@@ -276,7 +276,7 @@ def _expr_prec(expr: Expr) -> tuple[str, int]:
 
 
 def _latex_ident(name: str) -> str:
-    return rf"\mathit{{{_escape_chars(name)}}}"
+    return rf"\mathit{{{_escape_math(name)}}}"
 
 
 def _label_latex(label: str) -> str:
@@ -286,7 +286,7 @@ def _label_latex(label: str) -> str:
 
 
 def _symbol_latex(symbol: str, arity: int) -> str:
-    body = SYMBOL_LATEX.get(symbol, symbol)
+    body = "".join(_symbol_char(char) for char in symbol)
     if arity == 2:
         return rf"\mathbin{{{body}}}"
     if arity == 1:
@@ -296,5 +296,35 @@ def _symbol_latex(symbol: str, arity: int) -> str:
     raise AssertionError(arity)
 
 
-def _escape_chars(value: str) -> str:
-    return "".join(LATEX_SPECIAL.get(char, char) for char in value)
+def _symbol_char(char: str) -> str:
+    mapped = SYMBOL_LATEX.get(char)
+    if mapped is not None:
+        return mapped
+    return rf"\mathrm{{u{ord(char):x}}}"
+
+
+def _escape_math(value: str) -> str:
+    return "".join(_math_char(char) for char in value)
+
+
+def _math_char(char: str) -> str:
+    escaped = LATEX_SPECIAL.get(char)
+    if escaped is not None:
+        return escaped
+    if char.isascii():
+        return char
+    return rf"\mathrm{{u{ord(char):x}}}"
+
+
+def _escape_text(value: str) -> str:
+    return "".join(_text_char(char) for char in value)
+
+
+def _text_char(char: str) -> str:
+    escaped = LATEX_SPECIAL.get(char)
+    if escaped is not None:
+        return escaped
+    code = ord(char)
+    if 0x20 <= code <= 0x7E:
+        return char
+    return rf"\texttt{{u{code:x}}}"

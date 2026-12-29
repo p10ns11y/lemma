@@ -180,6 +180,24 @@ def test_latex_escapes() -> None:
         r"\text{a\^{}b\textasciitilde{}c\_\{\}\textbackslash{}\$\%\&\#}" in proc.stdout,
         proc.stdout,
     )
+    encoded = subprocess.run(
+        ["./lemma", "latex", "tests/fixtures/notation_encoded.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(encoded.returncode == 0, encoded.stderr)
+    expect(r"\mathbin{\mathrm{u21af}}" in encoded.stdout, encoded.stdout)
+    expect(r"\mathbin{\oplus\star}" in encoded.stdout, encoded.stdout)
+    unicode = subprocess.run(
+        ["./lemma", "latex", "tests/fixtures/latex_unicode.lmi"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(unicode.returncode == 0, unicode.stderr)
+    expect(r"\mathit{\mathrm{u6f22}\mathrm{u5b57}}" in unicode.stdout, unicode.stdout)
+    expect(r"\text{\texttt{u1f600}\texttt{u3b1}}" in unicode.stdout, unicode.stdout)
 
 
 def test_notation_atom_before_infix(tmp: Path) -> None:
@@ -350,21 +368,39 @@ def test_katex_examples() -> None:
     paths = sorted((ROOT / "examples").glob("*.lmi"))
     expect(paths, "no example interface files")
     for path in paths:
+        _render_latex(node, script, path)
+    fixtures = sorted((ROOT / "tests/fixtures").glob("*.lmi"))
+    rendered_fixtures = 0
+    for path in fixtures:
         proc = subprocess.run(
             ["./lemma", "latex", str(path)],
             cwd=ROOT,
             capture_output=True,
             text=True,
         )
-        expect(proc.returncode == 0, proc.stderr)
-        rendered = subprocess.run(
-            [node, str(script)],
+        if proc.returncode != 0:
+            continue
+        _render_text(node, script, proc.stdout)
+        rendered_fixtures += 1
+    expect(rendered_fixtures > 0, "no LaTeX fixture rendered")
+    for name in ("latex_escape", "latex_unicode", "notation_encoded", "notation_atom"):
+        proc = subprocess.run(
+            ["./lemma", "latex", f"tests/fixtures/{name}.lmi"],
             cwd=ROOT,
-            input=proc.stdout,
             capture_output=True,
             text=True,
         )
-        expect(rendered.returncode == 0, rendered.stderr or rendered.stdout)
+        expect(proc.returncode == 0, proc.stderr)
+        _render_text(node, script, proc.stdout)
+    with tempfile.TemporaryDirectory(prefix="lemma-latex-") as directory:
+        dest = Path(directory) / "roundtrip.lmi"
+        for name in ("roundtrip_unicode", "roundtrip_ascii", "roundtrip_escape"):
+            source = (ROOT / "tests/fixtures" / f"{name}.lmi").read_text(encoding="utf-8")
+            dest.write_text(
+                source.replace(f"module {name}", "module roundtrip"),
+                encoding="utf-8",
+            )
+            _render_latex(node, script, dest)
     star = subprocess.run(
         [node, str(script)],
         cwd=ROOT,
@@ -373,6 +409,14 @@ def test_katex_examples() -> None:
         text=True,
     )
     expect(star.returncode == 0, star.stderr or star.stdout)
+    dollar = subprocess.run(
+        [node, str(script)],
+        cwd=ROOT,
+        input="$\\mathit{f}(\\text{\\$})$\n",
+        capture_output=True,
+        text=True,
+    )
+    expect(dollar.returncode == 0, dollar.stderr or dollar.stdout)
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     for path in paths:
         proc = subprocess.run(
@@ -383,6 +427,28 @@ def test_katex_examples() -> None:
         )
         expect(proc.returncode == 0, proc.stderr)
         expect(proc.stdout in readme, f"README is missing latex output for {path}")
+
+
+def _render_latex(node: str, script: Path, path: Path) -> None:
+    proc = subprocess.run(
+        ["./lemma", "latex", str(path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    _render_text(node, script, proc.stdout)
+
+
+def _render_text(node: str, script: Path, text: str) -> None:
+    rendered = subprocess.run(
+        [node, str(script)],
+        cwd=ROOT,
+        input=text,
+        capture_output=True,
+        text=True,
+    )
+    expect(rendered.returncode == 0, rendered.stderr or rendered.stdout)
 
 
 def test_verify_seam() -> None:

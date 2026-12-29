@@ -71,7 +71,7 @@ notation "⊕" => add
 notation "⋆" => succ
 ```
 
-The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The symbol must not contain a LaTeX special character: `$`, `^`, `_`, `{`, `}`, `\`, `%`, `&`, `#`, or `~`. The right side is a function name in the same interface.
+The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The symbol must not contain a LaTeX special character: `$`, `^`, `_`, `{`, `}`, `\`, `%`, `&`, `#`, or `~`. A symbol may contain more than one character, so `"⊕⋆"` is one operator. The right side is a function name in the same interface.
 
 The target's parameter count chooses the form:
 
@@ -102,7 +102,7 @@ One rule per node:
 - `Nat`: `\mathbb{N}`
 - `i32`, `bool`, `string`: `\mathtt{i32}`, `\mathtt{bool}`, `\mathtt{string}`
 - slice `[]T`: `[T]`
-- identifiers: `\mathit{sum\_manhattan}`, escaping `_`, `{`, `}`, `\`, `$`, `%`, `&`, `#`, `^`, and `~`
+- identifiers: `\mathit{sum\_manhattan}`, escaping `_`, `{`, `}`, `\`, `$`, `%`, `&`, `#`, `^`, and `~`. Other identifier characters use the hex spelling below
 - calls: `\mathit{name}(args)`
 - `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`: `\land`, `\lor`, `\neg`, `\Rightarrow`, `\iff`, `\le`, `\ge`, `\ne`
 - `==`: `=`
@@ -111,11 +111,12 @@ One rule per node:
 - notation infix: `\mathbin{\oplus}` for `⊕`
 - notation prefix: `\mathop{\star}` for `⋆`
 - notation atom: `\mathord{\diamond}` for `◇`
-- other user symbols: the same arity tag around the symbol
+- other notation characters: `\mathrm{u}` followed by the code point in lowercase hex, with no leading zeros. `↯` is U+21AF, so it prints as `\mathbin{\mathrm{u21af}}`. A combined symbol prints each character in order, so `⊕⋆` prints as `\mathbin{\oplus\star}`
+- identifiers and module names: ASCII letters and digits stay as written, `_` prints as `\_`, and every other character prints as `\mathrm{u}` plus that same hex. `漢字` prints as `\mathit{\mathrm{u6f22}\mathrm{u5b57}}`
 - `\label{...}`: the node name, with `$`, `^`, `~`, and the other LaTeX special characters escaped; `_` stays as written
-- string literals: `\text{...}` with the same special-character escapes as identifiers, including `\^{}` and `\textasciitilde{}`
+- string literals: `\text{...}` with the same special-character escapes as identifiers, including `\^{}` and `\textasciitilde{}`. A character outside printable ASCII prints as `\texttt{u}` plus the lowercase hex code point. `😀` prints as `\text{\texttt{u1f600}}`
 
-KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer writes `\star` and `\diamond` inside the arity tag. `⊕` is accepted as Unicode, and the printer still writes `\oplus` so each of those three symbols has one command spelling.
+KaTeX in strict mode rejects the raw characters `⋆` and `◇`, so the printer writes `\star` and `\diamond` inside the arity tag. `⊕` is accepted as Unicode, and the printer still writes `\oplus` so each of those three symbols has one command spelling. The hex forms are the one spelling for every other notation character, identifier character, and string character that strict KaTeX 0.19.4 cannot render as written. Each spelling reverses to the source character.
 
 `./lemma latex examples/math.lmi` prints:
 
@@ -192,7 +193,7 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.
 
-Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex` output with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). Install KaTeX with `npm ci` in `tests/`.
+Run the tests with `python3 tests/test_lemma.py`. When Node is available, that suite also renders every example's `lemma latex` output, and every LaTeX fixture that `lemma latex` accepts, with KaTeX 0.19.4 in strict mode (`throwOnError: true`, `strict: 'error'`). The renderer splits math on `$` delimiters that are not escaped. Install KaTeX with `npm ci` in `tests/`.
 
 ## Token dump
 
