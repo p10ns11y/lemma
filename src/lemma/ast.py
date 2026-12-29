@@ -79,6 +79,15 @@ class SpecDecl:
     params: list[Param]
     body: Expr
     span: Span
+    quantifier: str = ""  # "", "forall", or "exists"
+
+
+@dataclass(frozen=True)
+class NotationDecl:
+    symbol: str
+    target: str
+    span: Span
+    target_span: Span
 
 
 @dataclass
@@ -174,6 +183,30 @@ class Index:
     ty: str | None = None
 
 
+@dataclass
+class NotationAtom:
+    symbol: str
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
+class NotationPrefix:
+    symbol: str
+    expr: Expr
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
+class NotationInfix:
+    symbol: str
+    left: Expr
+    right: Expr
+    span: Span
+    ty: str | None = None
+
+
 Expr = (
     IntLit
     | BoolLit
@@ -186,6 +219,9 @@ Expr = (
     | StructLit
     | SliceLit
     | Index
+    | NotationAtom
+    | NotationPrefix
+    | NotationInfix
 )
 
 
@@ -255,6 +291,7 @@ class Module:
     structs: list[StructDecl]
     enums: list[EnumDecl]
     specs: list[SpecDecl]
+    notations: list[NotationDecl]
 
 
 @dataclass

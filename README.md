@@ -10,7 +10,7 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, and bounds-checked slices `[]T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else` and `while` loops. `print` writes one value and a newline; `len` returns a slice's `i32` length.
 
-Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specifications are typechecked by `verify` and erased before C emission. `exists`, `∃`, `Nat`, and `ℕ` lex as identifiers. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
+Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.com/thecuriousts/ensembly/blob/1fc8ced18a2c2db5d9c4e88810ab99f45d2bd43a/prototype/arch-design/formal_problem_definition.AppGenMathPhyLang.md)-inspired `axiom` and `invariant` specifications using ASCII (`forall`, `exists`, `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`, `->`, `:=`), Unicode math operators (`∀`, `∃`, `∧`, `∨`, `¬`, `⇒`, `⇔`, `≤`, `≥`, `≠`, `→`, `≔`), or the matching LaTeX-style input escapes. Specification parameters may use the type `Nat` (`ℕ`, `\Nat`, `\mathbb{N}`). Specifications are typechecked by `verify` and erased before C emission. See [issue #2](https://github.com/p10ns11y/lemma/issues/2) for the staged compiler roadmap.
 
 ### Input escapes
 
@@ -19,6 +19,8 @@ Both lexers share one escape table. Each escape lexes to the same canonical kind
 | Escape | Also | Unicode | ASCII | Kind |
 | --- | --- | --- | --- | --- |
 | `\forall` | | `∀` | `forall` | `forall` |
+| `\exists` | | `∃` | `exists` | `exists` |
+| `\Nat` | `\mathbb{N}` | `ℕ` | `Nat` | `Nat` |
 | `\land` | | `∧` | `&&` | `&&` |
 | `\lor` | | `∨` | `\|\|` | `\|\|` |
 | `\neg` | | `¬` | `!` | `!` |
@@ -50,6 +52,52 @@ fn add(a: i32, b: i32) -> i32
 
 `examples/calc.lm` imports `math` and does a little arithmetic. `examples/math.lmi` declares `add`, `sub`, and `both_positive`. `examples/math.lm` defines them, plus a helper that stays out of the interface. The surface syntax has no manual memory management.
 
+## Notation
+
+An interface file may declare a notation:
+
+```
+notation "⊕" => add
+notation "⋆" => succ
+```
+
+The left side is a string. That string must lex as one operator symbol: a printable character that is not a letter, digit, ASCII operator, or reserved Unicode operator. The right side is a function name in the same interface.
+
+The target's parameter count chooses the form:
+
+- 0 parameters: an atom, written as the symbol alone
+- 1 parameter: a prefix operator, written `⋆ n`
+- 2 parameters: an infix operator, written `n ⊕ m`
+
+An infix notation is left-associative and binds at the same level as `*`, `/`, and `%`. A prefix notation binds like unary `-`.
+
+`verify` checks each notation. The target must resolve to a function in that interface. The parameter count must be 0, 1, or 2. A use of the symbol must match that form. Each of those failures is a located error.
+
+## LaTeX output
+
+`./lemma latex <file.lmi>` parses the interface, runs `verify`, and prints the same tree as KaTeX-ready text. That text is the subset the later `.tex` importer will read. Unicode, ASCII, and escape spellings of one formula print the same text.
+
+One rule per node:
+
+- module `M`: `\begin{definition}` `\label{module}` `$\mathrm{module}\;\mathtt{M}$`
+- `struct S` with fields: `\begin{definition}` `\label{S}` with `\mathrm{struct}`
+- `enum E` with variants: `\begin{definition}` `\label{E}` with `\mathrm{enum}`
+- `fn f(a: T, b: U) -> R`: `\begin{definition}` `\label{f}` `$\operatorname{f} : T \times U \to R$`
+- `notation "⊕" => add`: `\begin{definition}` `\label{notation:⊕}` `$\oplus \mapsto \operatorname{add}$`
+- `axiom`: `\begin{axiom}` with `\label` and the formula in `$...$`
+- `invariant`: `\begin{lemma}` with `\label` and the formula in `$...$`
+- `forall` / `exists`: `\forall` / `\exists`, then `name : type`, then `.\;`
+- `Nat`: `\mathbb{N}`
+- `i32`, `bool`, `string`: `\mathtt{i32}`, `\mathtt{bool}`, `\mathtt{string}`
+- slice `[]T`: `[T]`
+- names: the identifier
+- calls: `\operatorname{name}(args)`
+- `&&`, `||`, `!`, `=>`, `<=>`, `<=`, `>=`, `!=`: `\land`, `\lor`, `\neg`, `\Rightarrow`, `\iff`, `\le`, `\ge`, `\ne`
+- `==`: `=`
+- `*`: `\cdot`
+- `%`: `\bmod`
+- notation atom, prefix, and infix: the declared symbol
+
 ## Build and run
 
 The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
@@ -60,6 +108,8 @@ The compiler needs Python 3 and a C compiler named `cc` or `gcc`.
 
 ./lemma build examples/calc.lm -o calc
 ./calc
+
+./lemma latex examples/math.lmi
 ```
 
 `./lemma build examples/bad.lm -o bad` stops with an error and writes no binary. `examples/bad.lm` assigns a boolean to an `i32`.

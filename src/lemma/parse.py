@@ -22,6 +22,10 @@ from lemma.ast import (
     LocatedError,
     Module,
     Name,
+    NotationAtom,
+    NotationDecl,
+    NotationInfix,
+    NotationPrefix,
     Param,
     Return,
     Select,
@@ -47,6 +51,19 @@ LOWEST_FIRST = [
     {"+", "-"},
     {"*", "/", "%"},
 ]
+MUL_LEVEL = len(LOWEST_FIRST) - 1
+EXPR_START = {
+    "int",
+    "string",
+    "true",
+    "false",
+    "ident",
+    "(",
+    "[",
+    "!",
+    "-",
+    "symbol",
+}
 
 
 class Parser:
@@ -69,7 +86,15 @@ class Parser:
         structs: list[StructDecl] = []
         enums: list[EnumDecl] = []
         specs: list[SpecDecl] = []
-        while self._peek().kind in {"fn", "struct", "enum", "axiom", "invariant"}:
+        notations: list[NotationDecl] = []
+        while self._peek().kind in {
+            "fn",
+            "struct",
+            "enum",
+            "axiom",
+            "invariant",
+            "notation",
+        }:
             kind = self._peek().kind
             if kind == "fn":
                 funcs.append(self._parse_fn())
@@ -77,6 +102,8 @@ class Parser:
                 structs.append(self._parse_struct())
             elif kind == "enum":
                 enums.append(self._parse_enum())
+            elif kind == "notation":
+                notations.append(self._parse_notation())
             else:
                 specs.append(self._parse_spec())
         if self._peek().kind == "use":
@@ -84,7 +111,7 @@ class Parser:
         if self._peek().kind != "eof":
             self._fail(
                 self._peek(),
-                f"expected a function, found {self._describe(self._peek())}",
+                f"expected a declaration, found {self._describe(self._peek())}",
             )
         return Module(
             name.value,
@@ -96,6 +123,22 @@ class Parser:
             structs,
             enums,
             specs,
+            notations,
+        )
+
+    def _parse_notation(self) -> NotationDecl:
+        notation_tok = self._expect("notation")
+        if not self.interface:
+            self._fail(notation_tok, "notation is only allowed in an interface file")
+        symbol = self._expect("string")
+        self._expect("=>")
+        target = self._expect_ident()
+        self._expect("newline")
+        return NotationDecl(
+            symbol.value,
+            target.value,
+            self._span(notation_tok),
+            self._span(target),
         )
 
     def _parse_struct(self) -> StructDecl:
@@ -141,8 +184,9 @@ class Parser:
                 f"expected ':' or ':=', found {self._describe(self._peek())}",
             )
         params: list[Param] = []
-        if self._peek().kind == "forall":
-            self._bump()
+        quantifier = ""
+        if self._peek().kind in {"forall", "exists"}:
+            quantifier = self._bump().kind
             params.append(self._parse_param())
             while self._peek().kind == ",":
                 self._bump()
@@ -150,7 +194,14 @@ class Parser:
             self._expect(".")
         body = self._parse_expr()
         self._expect("newline")
-        return SpecDecl(kind_tok.kind, name.value, params, body, self._span(kind_tok))
+        return SpecDecl(
+            kind_tok.kind,
+            name.value,
+            params,
+            body,
+            self._span(kind_tok),
+            quantifier,
+        )
 
     def _parse_use(self) -> tuple[str, Span]:
         self._expect("use")
@@ -203,22 +254,22 @@ class Parser:
             self._bump()
             self._expect("]")
             is_slice = True
-        name = self._expect_ident()
+        name = self._expect_type_name()
         if (
             self._peek().kind == "."
-            and self._lookahead(1).kind == "ident"
+            and self._lookahead(1).kind in {"ident", "Nat"}
             and self._lookahead(1).line == self._peek().line
             and self._lookahead(1).column == self._peek().column + 1
         ):
             self._bump()
-            member = self._expect_ident()
+            member = self._expect_type_name()
             return TypeRef(
-                member.value,
+                self._type_name(member),
                 self._span(member),
                 is_slice=is_slice,
-                module=name.value,
+                module=self._type_name(name),
             )
-        return TypeRef(name.value, self._span(name), is_slice=is_slice)
+        return TypeRef(self._type_name(name), self._span(name), is_slice=is_slice)
 
     def _parse_stmts(self) -> list[Stmt]:
         stmts: list[Stmt] = []
@@ -307,10 +358,17 @@ class Parser:
             return self._parse_unary()
         left = self._parse_expr(level + 1)
         operators = LOWEST_FIRST[level]
-        while self._peek().kind in operators:
+        while self._peek().kind in operators or (
+            level == MUL_LEVEL and self._peek().kind == "symbol"
+        ):
             op = self._bump()
+            if op.kind == "symbol" and not self.interface:
+                self._fail(op, "notation is only allowed in an interface file")
             right = self._parse_expr(level + 1)
-            left = Binary(op.kind, left, right, self._span(op))
+            if op.kind == "symbol":
+                left = NotationInfix(op.value, left, right, self._span(op))
+            else:
+                left = Binary(op.kind, left, right, self._span(op))
         return left
 
     def _parse_unary(self) -> Expr:
@@ -318,6 +376,13 @@ class Parser:
             op = self._bump()
             expr = self._parse_unary()
             return Unary(op.kind, expr, self._span(op))
+        if self._peek().kind == "symbol":
+            op = self._bump()
+            if not self.interface:
+                self._fail(op, "notation is only allowed in an interface file")
+            if self._peek().kind in EXPR_START:
+                return NotationPrefix(op.value, self._parse_unary(), self._span(op))
+            return NotationAtom(op.value, self._span(op))
         return self._parse_postfix()
 
     def _parse_postfix(self) -> Expr:
@@ -409,6 +474,11 @@ class Parser:
         if tok.kind == "ident":
             self._bump()
             return Name(tok.value, self._span(tok))
+        if tok.kind == "symbol":
+            self._bump()
+            if not self.interface:
+                self._fail(tok, "notation is only allowed in an interface file")
+            return NotationAtom(tok.value, self._span(tok))
         if tok.kind == "(":
             self._bump()
             expr = self._parse_expr()
@@ -455,6 +525,17 @@ class Parser:
             self._fail(tok, f"expected a name, found {self._describe(tok)}")
         return self._bump()
 
+    def _expect_type_name(self) -> Tok:
+        tok = self._peek()
+        if tok.kind not in {"ident", "Nat"}:
+            self._fail(tok, f"expected a name, found {self._describe(tok)}")
+        return self._bump()
+
+    def _type_name(self, tok: Tok) -> str:
+        if tok.kind == "Nat":
+            return "Nat"
+        return tok.value
+
     def _span(self, tok: Tok) -> Span:
         return Span(self.path, tok.line, tok.column)
 
@@ -488,6 +569,8 @@ class Parser:
             return f"integer {tok.value}"
         if tok.kind == "string":
             return "string"
+        if tok.kind == "symbol":
+            return f"symbol {tok.value}"
         return f"'{tok.value}'"
 
 

@@ -7,6 +7,7 @@ from lemma.printable import is_printable_char
 # One table: escape spelling after the backslash -> canonical token kind.
 INPUT_ESCAPES: dict[str, str] = {
     "forall": "forall",
+    "exists": "exists",
     "land": "&&",
     "lor": "||",
     "neg": "!",
@@ -18,6 +19,8 @@ INPUT_ESCAPES: dict[str, str] = {
     "ne": "!=",
     "to": "->",
     "coloneqq": ":=",
+    "Nat": "Nat",
+    "mathbb{N}": "Nat",
 }
 
 

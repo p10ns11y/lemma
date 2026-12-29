@@ -24,8 +24,14 @@ from lemma.ast import (
     Index,
     IntLit,
     Let,
+    LocatedError,
     Module,
+    ModulePair,
     Name,
+    NotationAtom,
+    NotationDecl,
+    NotationInfix,
+    NotationPrefix,
     Program,
     Return,
     Select,
@@ -40,6 +46,7 @@ from lemma.ast import (
     Unary,
     While,
 )
+from lemma.lex import lex
 
 PRIMITIVES = {"i32", "bool", "string"}
 ERROR = "error"
@@ -114,6 +121,14 @@ def verify(program: Program) -> list[Diagnostic]:
     return checker.diagnostics
 
 
+def verify_interface(module: Module) -> list[Diagnostic]:
+    program = Program(module.name, {module.name: ModulePair(module, module)})
+    checker = Checker(program)
+    checker.check_structure()
+    checker.check_specs()
+    return checker.diagnostics
+
+
 class Checker:
     def __init__(self, program: Program) -> None:
         self.program = program
@@ -132,6 +147,8 @@ class Checker:
         self.ret = ERROR
         self.in_spec = False
         self.in_interface_spec = False
+        self.notations: dict[str, NotationDecl] = {}
+        self.notation_arity: dict[str, int] = {}
 
     def check_structure(self) -> None:
         # Pass 1a: module names, uses, and type declarations (names only)
@@ -212,13 +229,73 @@ class Checker:
                 self.module = pair.interface
                 self.in_interface_spec = True
                 self.func_names = set(self.interface_sigs[name])
+                self._check_module_notations(pair.interface)
                 self._check_module_specs(pair.interface.specs)
+            if pair.source is pair.interface:
+                continue
             self.module = pair.source
             self.in_interface_spec = False
             self.func_names = set(self.source_sigs[name])
+            self.notations = {}
+            self.notation_arity = {}
             self._check_module_specs(pair.source.specs)
         self.in_spec = False
         self.in_interface_spec = False
+
+    def _interface_only(self, module: Module) -> bool:
+        pair = self.program.modules.get(self.module_name)
+        return (
+            pair is not None
+            and pair.source is module
+            and pair.interface is module
+        )
+
+    def _check_module_notations(self, module: Module) -> None:
+        self.notations = {}
+        self.notation_arity = {}
+        sigs = self.interface_sigs.get(self.module_name, {})
+        for decl in module.notations:
+            if not decl.symbol:
+                self._report(decl.span, "notation symbol is empty")
+                continue
+            if decl.symbol in self.notations:
+                self._report(decl.span, f"notation {decl.symbol} is already defined")
+                continue
+            try:
+                tokens = [
+                    token
+                    for token in lex(decl.symbol, module.path)
+                    if token.kind not in {"newline", "eof", "indent", "dedent"}
+                ]
+            except LocatedError:
+                tokens = []
+            if (
+                len(tokens) != 1
+                or tokens[0].kind != "symbol"
+                or tokens[0].value != decl.symbol
+            ):
+                self._report(
+                    decl.span,
+                    f"notation symbol {decl.symbol} is not a single operator symbol",
+                )
+                continue
+            sig = sigs.get(decl.target)
+            if sig is None:
+                self._report(
+                    decl.target_span,
+                    f"unknown function {decl.target}",
+                )
+                continue
+            arity = len(sig.params)
+            if arity not in {0, 1, 2}:
+                self._report(
+                    decl.target_span,
+                    f"notation {decl.symbol} needs a target with 0, 1, or 2 parameters, "
+                    f"found {arity}",
+                )
+                continue
+            self.notations[decl.symbol] = decl
+            self.notation_arity[decl.symbol] = arity
 
     def _check_module_specs(self, specs: list[SpecDecl]) -> None:
         seen: set[str] = set()
@@ -406,8 +483,8 @@ class Checker:
 
     def _check_main(self, module_name: str, module: Module) -> None:
         mains = [func for func in module.funcs if func.name == "main"]
-        if module_name != self.program.entry:
-            if mains:
+        if module_name != self.program.entry or self._interface_only(module):
+            if mains and module_name != self.program.entry:
                 self._report(mains[0].span, "only the entry module can define main")
             return
         if not mains:
@@ -568,6 +645,12 @@ class Checker:
             return self._check_slice_lit(expr, expected=expected)
         if isinstance(expr, Index):
             return self._check_index(expr)
+        if isinstance(expr, NotationAtom):
+            return self._check_notation(expr, [], 0)
+        if isinstance(expr, NotationPrefix):
+            return self._check_notation(expr, [expr.expr], 1)
+        if isinstance(expr, NotationInfix):
+            return self._check_notation(expr, [expr.left, expr.right], 2)
         raise AssertionError(type(expr))
 
     def _check_int(self, expr: IntLit) -> str:
@@ -952,6 +1035,45 @@ class Checker:
         expr.ty = sig.ret if ok and sig.ret != ERROR else ERROR
         return expr.ty
 
+    def _check_notation(
+        self,
+        expr: NotationAtom | NotationPrefix | NotationInfix,
+        args: list[Expr],
+        form_arity: int,
+    ) -> str:
+        if not self.in_spec:
+            self._report(expr.span, "notation is only allowed in a specification")
+            self._check_each(args)
+            expr.ty = ERROR
+            return ERROR
+        decl = self.notations.get(expr.symbol)
+        if decl is None:
+            self._report(expr.span, f"unknown notation {expr.symbol}")
+            self._check_each(args)
+            expr.ty = ERROR
+            return ERROR
+        wanted = self.notation_arity[expr.symbol]
+        if form_arity != wanted:
+            self._report(
+                expr.span,
+                f"notation {expr.symbol} expects {_parameters(wanted)}, "
+                f"found {_form_name(form_arity)}",
+            )
+            self._check_each(args)
+            expr.ty = ERROR
+            return ERROR
+        sigs = self.interface_sigs.get(self.module_name, {})
+        sig = sigs.get(decl.target)
+        if sig is None:
+            self._report(expr.span, f"unknown function {decl.target}")
+            self._check_each(args)
+            expr.ty = ERROR
+            return ERROR
+        call = Call(Name(decl.target, expr.span), args, expr.span)
+        ty = self._check_resolved(call, sig, decl.target)
+        expr.ty = ty
+        return ty
+
     def _check_each(self, exprs: list[Expr]) -> None:
         for expr in exprs:
             self._check_expr(expr)
@@ -997,6 +1119,11 @@ class Checker:
                 return ERROR
         elif type_ref.name in PRIMITIVES:
             base = type_ref.name
+        elif type_ref.name == "Nat" and type_ref.module is None:
+            if not self.in_spec:
+                self._report(type_ref.span, "Nat is only a specification type")
+                return ERROR
+            base = "i32"
         else:
             structs = (
                 self.interface_structs[self.module_name]
@@ -1062,6 +1189,21 @@ class Checker:
 def _arguments(count: int) -> str:
     noun = "argument" if count == 1 else "arguments"
     return f"{count} {noun}"
+
+
+def _parameters(count: int) -> str:
+    noun = "parameter" if count == 1 else "parameters"
+    return f"{count} {noun}"
+
+
+def _form_name(arity: int) -> str:
+    if arity == 0:
+        return "an atom"
+    if arity == 1:
+        return "a prefix form"
+    if arity == 2:
+        return "an infix form"
+    raise AssertionError(arity)
 
 
 def _same_written(source: Func, interface: Func) -> bool:

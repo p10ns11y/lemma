@@ -13,10 +13,13 @@ sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)
 
 from lemma.ast import LocatedError
-from lemma.check import verify
+from lemma.check import verify, verify_interface
 from lemma.escape import INPUT_ESCAPES
+from lemma.latex import print_module
 from lemma.lex import lex
 from lemma.load import load_program
+from lemma.parse import parse
+from lemma.tree import module_key
 
 
 class Fail(Exception):
@@ -66,6 +69,9 @@ def test_lexer_escapes() -> None:
         ("\\ne", "≠", "!=", "!="),
         ("\\to", "→", "->", "->"),
         ("\\coloneqq", "≔", ":=", ":="),
+        ("\\exists", "∃", "exists", "exists"),
+        ("\\Nat", "ℕ", "Nat", "Nat"),
+        ("\\mathbb{N}", "ℕ", "Nat", "Nat"),
     ]
     for escape, unicode, ascii_src, kind in pairs:
         escape_tokens = _content_tokens(escape)
@@ -75,8 +81,6 @@ def test_lexer_escapes() -> None:
         expect(unicode_tokens == [(kind, unicode)], str(unicode_tokens))
         expect(ascii_tokens == [(kind, ascii_src)], str(ascii_tokens))
     expect(set(INPUT_ESCAPES) == {escape[1:] for escape, _, _, _ in pairs}, str(INPUT_ESCAPES))
-    for name in ("exists", "Nat", "∃", "ℕ"):
-        expect(_content_tokens(name) == [("ident", name)], name)
     try:
         lex("\\nope", "bad.lm")
     except LocatedError as err:
@@ -92,9 +96,6 @@ def test_lexer_escapes() -> None:
         ("\\forall2", "\\forall2"),
         ("\\forall_x", "\\forall_x"),
         ("\\forallé", "\\forallé"),
-        ("\\exists", "\\exists"),
-        ("\\Nat", "\\Nat"),
-        ("\\mathbb{N}", "\\mathbb"),
     ):
         try:
             lex(source, "bad.lm")
@@ -116,6 +117,66 @@ def test_lexer_escapes() -> None:
         )
     else:
         raise Fail("invisible escape lexed")
+
+
+def _load_interface(path: Path, display: str) -> tuple[object, str]:
+    text = path.read_text(encoding="utf-8")
+    module = parse(text, display, interface=True)
+    diagnostics = verify_interface(module)
+    expect(diagnostics == [], str(diagnostics))
+    return module, print_module(module)
+
+
+def test_latex_roundtrip(tmp: Path) -> None:
+    keys: list[object] = []
+    outputs: list[str] = []
+    for name in ("roundtrip_unicode", "roundtrip_ascii", "roundtrip_escape"):
+        source = ROOT / "tests/fixtures" / f"{name}.lmi"
+        dest = tmp / "roundtrip.lmi"
+        dest.write_text(source.read_text(encoding="utf-8").replace(
+            f"module {name}", "module roundtrip"
+        ), encoding="utf-8")
+        module, latex = _load_interface(dest, "roundtrip.lmi")
+        keys.append(module_key(module))
+        proc = subprocess.run(
+            ["./lemma", "latex", str(dest)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 0, proc.stderr)
+        expect(proc.stdout == latex, proc.stdout)
+        outputs.append(proc.stdout)
+    expect(keys[0] == keys[1] == keys[2], str(keys))
+    expect(outputs[0] == outputs[1] == outputs[2], "\n---\n".join(outputs))
+    expect("\\forall" in outputs[0], outputs[0])
+    expect("\\exists" in outputs[0], outputs[0])
+    expect("\\mathbb{N}" in outputs[0], outputs[0])
+    expect("⊕" in outputs[0], outputs[0])
+    expect("⋆" in outputs[0], outputs[0])
+
+
+def test_notation_errors() -> None:
+    cases = [
+        (
+            "tests/fixtures/notation_scope.lmi",
+            "unknown function missing",
+        ),
+        (
+            "tests/fixtures/notation_arity.lmi",
+            "needs a target with 0, 1, or 2 parameters, found 3",
+        ),
+    ]
+    for path, text in cases:
+        proc = subprocess.run(
+            ["./lemma", "latex", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout)
+        expect(text in proc.stderr, proc.stderr)
+        expect(re.search(r":\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
 
 
 def test_verify_seam() -> None:
@@ -278,7 +339,7 @@ def test_other_checks_refuse(tmp: Path) -> None:
         ("tests/fixtures/mismatch.lm", "does not match mismatch.lmi"),
         ("tests/fixtures/missing.lm", "does not define it"),
         ("tests/fixtures/peek.lm", "box.lmi does not declare hidden"),
-        ("tests/fixtures/syntax.lm", "expected a function"),
+        ("tests/fixtures/syntax.lm", "expected a declaration"),
         ("tests/fixtures/arity.lm", "expects 1 argument, found 2 arguments"),
         ("tests/fixtures/nolmi.lm", "needs an interface file"),
         ("tests/fixtures/loop.lm", "import cycle"),
@@ -305,6 +366,8 @@ def main() -> int:
         tmp = Path(directory)
         tests = [
             lambda: test_lexer_escapes(),
+            lambda: test_latex_roundtrip(tmp),
+            lambda: test_notation_errors(),
             lambda: test_verify_seam(),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
