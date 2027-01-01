@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 
 from lemma.build import build_program
-from lemma.check_bin import run_check_bin
 from lemma.escapes import emit_escapes
 from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
@@ -70,5 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "test":
         return run_tests(args.paths, args.filter_pattern)
     if args.command == "check-bin":
+        from lemma.check_bin import run_check_bin
+
         return run_check_bin(args.binary)
     return 1
