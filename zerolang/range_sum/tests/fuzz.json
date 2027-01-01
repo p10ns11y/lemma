@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-fuzz-v1",
+  "seed": 1,
+  "iterations": 200,
+  "max_input": 4096,
+  "argv": [],
+  "allow_syscalls": "leaf"
+}

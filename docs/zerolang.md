@@ -149,6 +149,7 @@ These runs used Lemma `e935cb2`, `cc` as Ubuntu clang 18.1.3, and zerolang `v0.2
 | `zero run-elf --unverified --elf-mode dynamic-pie` | Ran, exit 0, stdout hex `3130303030300a` (`100000\n`), `"verified": false` |
 | `cc -static` rebuild of the emitted C | Host run printed `100000`. `inspect-elf` classed it `static-exec`. Default `strict` `run-elf` still refused `elf-relocation` because the image still has `.rela.plt`. `--elf-mode static-pie --unverified` ran and printed `100000`, still `"verified": false` |
 | Static `main` under `verify-leaf` | Same call-table refusal as the dynamic image |
+| CI `verify-leaf --symbol main` on the `cc` binary (x86_64 runner) | Refused: `elf-reloc-unsupported`, "unsupported linux-x86_64 relocation type 5" (`R_X86_64_COPY`). `inspect-elf` gives the same refusal. The report step records it and exits 0 |
 | Checked-in x86-64 byte-sum leaf from [`targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md) | `zero verify-leaf` accepted it: 25 bytes, profile `zerolang-leaf-v1` |
 
 The published `run-elf` flag table lists `--elf-mode` as `strict` or `static-pie` ([host execution](https://zerolang.ai/docs/cli/host-execution)). The `v0.21.1` binary also accepted `dynamic-pie` on this machine. Treat that flag as observed CLI behavior until the docs list it. <!-- pre-push-allow -->
