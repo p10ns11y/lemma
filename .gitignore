@@ -10,4 +10,5 @@ bench/work/
 .zerolang-bin/
 .zerolang-work/
 .check-bin-work/
+.minizinc-bin/
 .liturgy-work/

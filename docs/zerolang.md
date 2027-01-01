@@ -177,7 +177,7 @@ Current corpus jobs and the results already named in the Lemma README or sources
 | `calc` | stdout `42`, `40`, `true` |
 | `range_sum` | stdout `100000` |
 | `shapes` | stdout `14`, `true`, `true` |
-| `mix_points` | stdout `36294824` at `-O0` and `-O2` ([README](../README.md)) |
+| `mix_points` | stdout `36294824` at `-O0` and `-O2` ([bench.md](bench.md)) |
 
 A mismatch is a real failure. A match does **not** prove that `cc` compiled the Lemma semantics. It only shows that these binaries agreed on these runs.
 
@@ -213,7 +213,7 @@ That leaves three ways to involve AArch64:
 | Cross-compile Lemma C with an `aarch64` `cc`, then run under the zerolang emulator or `qemu-user` | An AArch64 Lemma binary on an `x86_64` runner | Extra toolchain. This research machine had neither `aarch64-linux-gnu-gcc` nor `qemu-aarch64`. QEMU user-mode slowdown for Lemma is **Unknown**. One Debian 13 report measured about 3.9× to 8.0× on small user-mode tests; that is not a Lemma number ([hvr.biz, 21 Oct 2026](https://hvr.biz/articles/topic.php?slug=binfmt-misc-qemu-user-arm64-on-x86-debian)) |
 | Add GitHub ARM64 Linux runners (`ubuntu-24.04-arm` and kin) | Native AArch64 `cc` and native AArch64 zerolang runs | Public repos: standard ARM64 runners are free, 4 vCPU / 16 GB. Private repos: 2 vCPU / 8 GB at [$0.005/min](https://docs.github.com/en/billing/reference/actions-runner-pricing), versus $0.006/min for 2-core x64. `p10ns11y/lemma` is public today |
 
-Native AArch64 execution of Lemma binaries still needs an AArch64 `cc` or a cross compiler. Lemma's build looks up `cc` or `gcc` on the host ([`src/lemma/build.py`](../src/lemma/build.py)). A freestanding static target is still planned ([README](../README.md)).
+Native AArch64 execution of Lemma binaries still needs an AArch64 `cc` or a cross compiler. Lemma's build looks up `cc` or `gcc` on the host ([`src/lemma/build.py`](../src/lemma/build.py)). A freestanding static target is still planned ([overview.md](overview.md)).
 
 **Unknown:** whether GitHub's `ubuntu-latest` image will keep reporting `x86_64` after a future image change. The workflow file does not pin the architecture.
 
@@ -246,7 +246,7 @@ This report is the leaf table. A later `lemma check-bin` can sit beside it and i
 
 ## Sources
 
-Lemma: [`README.md`](../README.md), [`docs/REFERENCE.md`](REFERENCE.md), [`src/lemma/build.py`](../src/lemma/build.py), [`src/lemma/emit.py`](../src/lemma/emit.py), [`bench/corpus/range_sum.lm`](../bench/corpus/range_sum.lm), [`bench/corpus/range_sum.c`](../bench/corpus/range_sum.c), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`docs/reading/wheeler-ddc-chapter4.md`](reading/wheeler-ddc-chapter4.md), [issue #11](https://github.com/p10ns11y/lemma/issues/11), [issue #2](https://github.com/p10ns11y/lemma/issues/2).
+Lemma: [`README.md`](../README.md), [`docs/overview.md`](overview.md), [`docs/bench.md`](bench.md), [`docs/REFERENCE.md`](REFERENCE.md), [`src/lemma/build.py`](../src/lemma/build.py), [`src/lemma/emit.py`](../src/lemma/emit.py), [`bench/corpus/range_sum.lm`](../bench/corpus/range_sum.lm), [`bench/corpus/range_sum.c`](../bench/corpus/range_sum.c), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`docs/reading/wheeler-ddc-chapter4.md`](reading/wheeler-ddc-chapter4.md), [issue #11](https://github.com/p10ns11y/lemma/issues/11), [issue #2](https://github.com/p10ns11y/lemma/issues/2).
 
 zerolang: [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [`AGENTS.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/AGENTS.md), [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md), [`docs/assurance-model.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/assurance-model.md), the repository benchmark protocol behind [benchmarks](https://zerolang.ai/docs/benchmarks), [`formal/hol4/README.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/formal/hol4/README.md), [`skills/zerolang/references/targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md), [`examples/seq/intent.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/examples/seq/intent.md), [docs overview](https://zerolang.ai/docs), [install](https://zerolang.ai/docs/install), [getting started](https://zerolang.ai/docs/getting-started), [program format](https://zerolang.ai/docs/program-format), [verifier](https://zerolang.ai/docs/verifier), [prove](https://zerolang.ai/docs/prove), [host execution](https://zerolang.ai/docs/cli/host-execution), [verify-elf and inspect-elf](https://zerolang.ai/docs/cli/verifier-and-catalog), [whole programs](https://zerolang.ai/docs/runtime/whole-programs), [benchmarks](https://zerolang.ai/docs/benchmarks), [release v0.21.1](https://github.com/vercel-labs/zerolang/releases/tag/v0.21.1). <!-- pre-push-allow -->
 
