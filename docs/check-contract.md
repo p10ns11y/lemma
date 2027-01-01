@@ -34,3 +34,19 @@ The extractor handles these transition sources: `on`, `always`, `after`, `invoke
 ```sh
 ./lemma check-flow contracts/examples/fetch.machine.json
 ```
+
+## Layout boxes
+
+`contracts/bbox.lmi` checks layout facts. This is facts mode only. MiniZinc is not used.
+
+The domain is `Element`. Each element has `x`, `y`, `w`, and `h` as `Nat`. `parent(child, ancestor)` is true when `child` sits directly inside `ancestor`. A layout prover emits one row for every element and every pair, because a missing fact exits 2.
+
+`contained` requires every child box to stay inside its parent: `x_c >= x_p`, `y_c >= y_p`, `x_c + w_c <= x_p + w_p`, and `y_c + h_c <= y_p + h_p`. A child may share an edge with the parent.
+
+`no_overlap` compares distinct elements that share a parent. Two boxes do not overlap when one is left, right, above, or below the other: `x_a + w_a <= x_b`, `x_b + w_b <= x_a`, `y_a + h_a <= y_b`, or `y_b + h_b <= y_a`. Touching edges count as no overlap. A box with `w == 0` or `h == 0` counts as no overlap, including when that box shares a point with another box.
+
+Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain values, so this contract needs no checker extension.
+
+```sh
+./lemma check-contract contracts/bbox.lmi --facts contracts/examples/bbox.facts.json
+```
