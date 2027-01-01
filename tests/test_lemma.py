@@ -1403,7 +1403,7 @@ def test_bench_uniform_slowdown_passes() -> None:
             _bench_program("mix_points", 1.1, 80.0, 79.0, scale=1.5),
         ],
     )
-    found = bench_run.profile_regressions(slowed, baseline, threshold)
+    found = bench_run.profile_regressions(slowed, baseline, threshold, config)
     expect(found == [], str(found))
     expect(bench_run.flags_for("O0") == bench_run.C_FLAGS, "O0 flags changed")
     expect("-O2" in bench_run.flags_for("O2"), "O2 flags missing -O2")
@@ -1413,26 +1413,26 @@ def test_bench_uniform_slowdown_passes() -> None:
 def test_bench_lemma_to_c_ratio_rise_fails() -> None:
     config = bench_run.load_config()
     threshold = float(config["threshold"])
-    programs = [_bench_program("hello", 1.0, 2.0, 1.5)]
+    programs = [_bench_program("mix_points", 1.0, 150.0, 120.0)]
     baseline = _bench_ratio_baseline(programs, 20.0)
     grown = _bench_run_snapshot(
-        [_bench_program("hello", 1.0, 2.0 * 1.15, 1.5)],
+        [_bench_program("mix_points", 1.0, 150.0 * 1.15, 120.0)],
         20.0,
     )
-    found = bench_run.profile_regressions(grown, baseline, threshold)
+    found = bench_run.profile_regressions(grown, baseline, threshold, config)
     expect(found != [], "15% rise in the Lemma-to-C ratio passed")
     expect(
-        any(item.startswith("hello.lemma_over_c:") for item in found),
+        any(item.startswith("mix_points.lemma_over_c:") for item in found),
         str(found),
     )
     o2_grown = _bench_run_snapshot(
         programs,
         20.0,
-        [_bench_program("hello", 1.0, 2.0 * 1.15, 1.5)],
+        [_bench_program("mix_points", 1.0, 150.0 * 1.15, 120.0)],
     )
-    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold)
+    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold, config)
     expect(
-        any(item.startswith("O2.hello.lemma_over_c:") for item in o2_found),
+        any(item.startswith("O2.mix_points.lemma_over_c:") for item in o2_found),
         str(o2_found),
     )
 
@@ -1446,7 +1446,7 @@ def test_bench_front_end_ratio_rise_fails() -> None:
         [_bench_program("hello", 1.0 * 1.15, 2.0, 1.5)],
         20.0,
     )
-    found = bench_run.profile_regressions(grown, baseline, threshold)
+    found = bench_run.profile_regressions(grown, baseline, threshold, config)
     expect(found != [], "15% rise in the front-end ratio passed")
     expect(
         any(item.startswith("hello.front_end_over_calibration:") for item in found),
@@ -1457,7 +1457,7 @@ def test_bench_front_end_ratio_rise_fails() -> None:
         20.0,
         [_bench_program("hello", 1.0 * 1.15, 2.0, 1.5)],
     )
-    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold)
+    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold, config)
     expect(
         any(
             item.startswith("O2.hello.front_end_over_calibration:")
@@ -1466,6 +1466,22 @@ def test_bench_front_end_ratio_rise_fails() -> None:
         str(o2_found),
     )
 
+
+
+def test_bench_short_program_ratio_is_report_only() -> None:
+    config = bench_run.load_config()
+    threshold = float(config["threshold"])
+    floor = float(config["ratio_min_c_runtime_ms"])
+    expect(floor > 1.5, "short-program floor must exceed a sub-ms start-up run")
+    programs = [_bench_program("hello", 1.0, 2.0, 1.5)]
+    baseline = _bench_ratio_baseline(programs, 20.0, programs)
+    grown = _bench_run_snapshot(
+        [_bench_program("hello", 1.0, 2.0 * 1.3, 1.5)],
+        20.0,
+        [_bench_program("hello", 1.0, 2.0 * 1.3, 1.5)],
+    )
+    found = bench_run.profile_regressions(grown, baseline, threshold, config)
+    expect(found == [], str(found))
 
 def test_mix_points_o2_keeps_checksum(tmp: Path) -> None:
     compiler = shutil.which("cc") or shutil.which("gcc")
@@ -2090,6 +2106,7 @@ def main() -> int:
             lambda: test_bench_uniform_slowdown_passes(),
             lambda: test_bench_lemma_to_c_ratio_rise_fails(),
             lambda: test_bench_front_end_ratio_rise_fails(),
+            lambda: test_bench_short_program_ratio_is_report_only(),
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),
