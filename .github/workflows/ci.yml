@@ -54,7 +54,7 @@ jobs:
           cc --version
       - name: Install pinned MiniZinc 2.11.1
         run: scripts/install_minizinc.sh
-      - name: Run README command blocks
+      - name: Run README and docs command blocks
         run: python3 tests/run_readme.py
 
   stage0:
