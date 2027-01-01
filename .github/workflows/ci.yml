@@ -124,6 +124,8 @@ jobs:
         run: scripts/install_zerolang.sh
       - name: Record inspect-elf and verify-leaf report
         run: python3 scripts/zerolang_ci.py report
+      - name: Record unlinked-object verify-leaf table
+        run: python3 scripts/zerolang_ci.py objects
       - name: Compare range_sum outputs
         run: python3 scripts/zerolang_ci.py compare
       - name: Upload zerolang report
