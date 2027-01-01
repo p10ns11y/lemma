@@ -1,7 +1,11 @@
 mod ast;
+mod build;
+mod check;
 mod dump;
+mod emit;
 mod escape;
 mod lex;
+mod load;
 mod notation;
 mod parse;
 mod printable;
@@ -15,6 +19,7 @@ use std::io::{self, Write};
 use std::process;
 use std::thread;
 
+use build::build_program;
 use dump::{format_lex_error, format_parse_error, format_token_dump};
 use lex::lex;
 use notation::check_parse_notations;
@@ -38,14 +43,55 @@ fn run() -> i32 {
     let _program = args.next();
     let command = args.next();
     let file = args.next();
-    match (command.as_deref(), file.as_deref(), args.next()) {
-        (Some("tokens"), Some(path), None) => dump_tokens(path),
-        (Some("parse"), Some(path), None) => dump_parse(path),
-        _ => {
-            let _ = writeln!(io::stderr(), "usage: lemma0 tokens <file> | lemma0 parse <file>");
-            1
+    match command.as_deref() {
+        Some("tokens") => match (file.as_deref(), args.next()) {
+            (Some(path), None) => dump_tokens(path),
+            _ => usage(),
+        },
+        Some("parse") => match (file.as_deref(), args.next()) {
+            (Some(path), None) => dump_parse(path),
+            _ => usage(),
+        },
+        Some("build") => build_from_args(file, args),
+        _ => usage(),
+    }
+}
+
+fn usage() -> i32 {
+    let _ = writeln!(
+        io::stderr(),
+        "usage: lemma0 tokens <file> | lemma0 parse <file> | lemma0 build <file> -o <output> [--emit-c PATH]"
+    );
+    1
+}
+
+fn build_from_args(file: Option<String>, mut args: impl Iterator<Item = String>) -> i32 {
+    let Some(path) = file else {
+        return usage();
+    };
+    let mut output = None;
+    let mut emit_c_path = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "-o" | "--output" => {
+                let Some(value) = args.next() else {
+                    return usage();
+                };
+                output = Some(value);
+            }
+            "--emit-c" => {
+                let Some(value) = args.next() else {
+                    return usage();
+                };
+                emit_c_path = Some(value);
+            }
+            _ => return usage(),
         }
     }
+    let Some(output) = output else {
+        return usage();
+    };
+    build_program(&path, &output, emit_c_path.as_deref())
 }
 
 fn dump_tokens(path: &str) -> i32 {
