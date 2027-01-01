@@ -2,6 +2,7 @@
 
 import importlib.machinery
 import importlib.util
+import inspect
 import os
 import re
 import shlex
@@ -11,18 +12,30 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import get_args
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 os.chdir(ROOT)
 
-from lemma.ast import LocatedError
+from lemma.ast import (
+    Assign,
+    Escape,
+    ExprStmt,
+    Forever,
+    If,
+    Let,
+    LocatedError,
+    Return,
+    Stmt,
+    While,
+)
 from lemma.check import verify, verify_interface
 from lemma.escape import INPUT_ESCAPES
 from lemma.fmt import format_source
 from lemma.latex import print_module
 from lemma.symbols import SYMBOL_LATEX
-from lemma.emit import emit_c
+from lemma.emit import _assigned_names, emit_c
 from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
@@ -2189,6 +2202,155 @@ def test_range_python_and_lemma0_agree(tmp: Path) -> None:
     expect(rs_ran.stdout == py_ran.stdout, repr(rs_ran.stdout))
 
 
+def test_identical_comparison_folds(tmp: Path) -> None:
+    cases = {
+        "==": "true",
+        "!=": "false",
+        "<": "false",
+        "<=": "true",
+        ">": "false",
+        ">=": "true",
+        "<=>": "true",
+    }
+    names = {
+        "==": "cmp_eq",
+        "!=": "cmp_ne",
+        "<": "cmp_lt",
+        "<=": "cmp_le",
+        ">": "cmp_gt",
+        ">=": "cmp_ge",
+        "<=>": "cmp_eqeq",
+    }
+    for op, folded in cases.items():
+        name = names[op]
+        path = tmp / f"{name}.lm"
+        binding = "    let x: bool = true\n" if op == "<=>" else "    let x: i32 = 1\n"
+        path.write_text(
+            "module " + name + "\n\nfn main() -> i32\n"
+            + binding
+            + f"    if x {op} x\n"
+            "        print(1)\n"
+            "    else\n"
+            "        print(0)\n"
+            "    return 0\n",
+            encoding="utf-8",
+        )
+        emitted = _emit_c_text(path, tmp / name)
+        expect(f"if ({folded})" in emitted, emitted)
+        expect("v_x > v_x" not in emitted and "v_x < v_x" not in emitted, emitted)
+        expect("v_x == v_x" not in emitted, emitted)
+        ran = run_binary(tmp / name)
+        expect(ran.returncode == 0, ran.stderr)
+        want = "1\n" if folded == "true" else "0\n"
+        expect(ran.stdout == want, repr(ran.stdout))
+
+    side = tmp / "cmp_side.lm"
+    side.write_text(
+        "module cmp_side\n\nfn bump(n: i32) -> i32\n    return n\n\n"
+        "fn main() -> i32\n    if bump(1) > bump(1)\n        return 1\n    return 0\n",
+        encoding="utf-8",
+    )
+    side_c = _emit_c_text(side, tmp / "cmp_side")
+    expect(side_c.count("lm_cmp_u5f_side_bump") >= 2, side_c)
+    ran = run_binary(tmp / "cmp_side")
+    expect(ran.returncode == 0, ran.stderr)
+
+    nested = tmp / "cmp_nested.lm"
+    nested.write_text(
+        "module cmp_nested\n\nfn main() -> i32\n"
+        "    let b: bool = true\n"
+        "    print(!b == !b)\n"
+        "    print(-1 == -1)\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    nested_c = _emit_c_text(nested, tmp / "cmp_nested")
+    expect("true" in nested_c, nested_c)
+    nested_ran = run_binary(tmp / "cmp_nested")
+    expect(nested_ran.returncode == 0, nested_ran.stderr)
+    expect(nested_ran.stdout == "true\ntrue\n", repr(nested_ran.stdout))
+
+
+def test_identical_comparison_python_and_lemma0_agree(tmp: Path) -> None:
+    source = tmp / "self_cmp.lm"
+    source.write_text(
+        "module self_cmp\n\nfn main() -> i32\n    let x: i32 = 1\n"
+        "    if x > x\n        return 1\n    return 0\n",
+        encoding="utf-8",
+    )
+    py_c = tmp / "self_cmp.python.c"
+    py_bin = tmp / "self_cmp_py"
+    proc = subprocess.run(
+        ["./lemma", "build", str(source), "-o", str(py_bin), "--emit-c", str(py_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    emitted = py_c.read_text(encoding="utf-8")
+    expect("false" in emitted and "v_x > v_x" not in emitted, emitted)
+    lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
+    if not lemma0.is_file():
+        if shutil.which("cargo") is None:
+            expect(not os.environ.get("CI"), "cargo is required in CI to build lemma0")
+            return
+        built = subprocess.run(
+            ["cargo", "build", "--release"],
+            cwd=ROOT / "stage0",
+            capture_output=True,
+            text=True,
+        )
+        expect(built.returncode == 0, built.stderr)
+    rs_c = tmp / "self_cmp.rust.c"
+    rs_bin = tmp / "self_cmp_rs"
+    rs_build = subprocess.run(
+        [str(lemma0), "build", str(source), "-o", str(rs_bin), "--emit-c", str(rs_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(rs_build.returncode == 0, rs_build.stderr)
+    expect(rs_c.read_text(encoding="utf-8") == emitted, "lemma0 C differed from Python")
+    py_ran = run_binary(py_bin)
+    rs_ran = run_binary(rs_bin)
+    expect(py_ran.returncode == 0 and rs_ran.returncode == 0, py_ran.stderr + rs_ran.stderr)
+
+
+def test_verify_rejects_shadowed_let(tmp: Path) -> None:
+    source = tmp / "shadow.lm"
+    source.write_text(
+        "module shadow\n\nfn main() -> i32\n    let x: i32 = 1\n"
+        "    if true\n        let x: i32 = 2\n        print(x)\n    return x\n",
+        encoding="utf-8",
+    )
+    proc = compile_source(str(source), tmp / "shadow_bin")
+    expect(proc.returncode == 1, proc.stderr)
+    expect("x is already declared" in proc.stderr, proc.stderr)
+    lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
+    if lemma0.is_file():
+        rs = subprocess.run(
+            [str(lemma0), "build", str(source), "-o", str(tmp / "shadow_rs")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(rs.returncode == 1, rs.stderr)
+        expect("x is already declared" in rs.stderr, rs.stderr)
+
+
+def test_assigned_names_covers_statement_kinds() -> None:
+    kinds = {Let, Assign, Return, If, While, Forever, Escape, ExprStmt}
+    expect(set(get_args(Stmt)) == kinds, repr(get_args(Stmt)))
+    source = inspect.getsource(_assigned_names)
+    for kind in kinds:
+        expect(kind.__name__ in source, kind.__name__)
+    rust = (ROOT / "stage0" / "src" / "emit.rs").read_text(encoding="utf-8")
+    rust_ast = (ROOT / "stage0" / "src" / "ast.rs").read_text(encoding="utf-8")
+    for variant in ("Let", "Assign", "Return", "If", "While", "Forever", "Escape", "Expr"):
+        expect(f"Stmt::{variant}" in rust, variant)
+        expect(f"    {variant} {{" in rust_ast or f"    {variant} {{" in rust_ast, variant)
+
+
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
     bindir.mkdir()
@@ -3087,6 +3249,10 @@ def main() -> int:
             lambda: test_arith_python_and_lemma0_agree(tmp),
             lambda: test_range_elision_and_kept_checks(tmp),
             lambda: test_range_python_and_lemma0_agree(tmp),
+            lambda: test_identical_comparison_folds(tmp),
+            lambda: test_identical_comparison_python_and_lemma0_agree(tmp),
+            lambda: test_verify_rejects_shadowed_let(tmp),
+            lambda: test_assigned_names_covers_statement_kinds(),
             lambda: test_issue13_happy(tmp),
             lambda: test_issue13_rejects(tmp),
             lambda: test_issue13_traps(tmp),

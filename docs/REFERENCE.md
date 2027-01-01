@@ -8,7 +8,7 @@ Source files use `.lm`. Interface files use `.lmi`. An interface lists the publi
 
 ## Syntax
 
-A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, bounds-checked slices `[]T`, and options `?T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else`, bounded big operators, `first`, `forever` at the entry point, `escape`, and measured recursion. `while` is a `verify` error; see [WHILE.md](WHILE.md). `print` writes one value and a newline; `len` returns a slice's `i32` length. Call arguments and struct fields are evaluated left to right. This order is defined since #9; before #9 it depended on the C compiler.
+A newline ends a statement. An indent starts a block. Built-in types are `i32`, `bool`, `string`, bounds-checked slices `[]T`, and options `?T`, plus user-defined `struct` and `enum` types. Control flow includes `if`/`else`, bounded big operators, `first`, `forever` at the entry point, `escape`, and measured recursion. `while` is a `verify` error; see [WHILE.md](WHILE.md). `print` writes one value and a newline; `len` returns a slice's `i32` length. A comparison of two identical pure operands is emitted as `true` or `false`. Call arguments and struct fields are evaluated left to right. This order is defined since #9; before #9 it depended on the C compiler.
 
 ## Big operators, `first`, `forever`, `escape`, and recursion
 

@@ -65,6 +65,7 @@ fn assigned_names(stmts: &[Stmt]) -> HashSet<String> {
                     walk(child, names);
                 }
             }
+            // Leaf kinds hold expressions, not nested statements.
             Stmt::Let { .. } | Stmt::Return { .. } | Stmt::Expr { .. } => {}
         }
     }
@@ -72,6 +73,131 @@ fn assigned_names(stmts: &[Stmt]) -> HashSet<String> {
         walk(stmt, &mut names);
     }
     names
+}
+
+fn expr_pure(expr: &Expr) -> bool {
+    match expr {
+        Expr::IntLit { .. }
+        | Expr::BoolLit { .. }
+        | Expr::StringLit { .. }
+        | Expr::Name { .. }
+        | Expr::NoneLit { .. } => true,
+        Expr::FieldAccess { target, .. } => expr_pure(target),
+        Expr::Unary { op, expr, .. } => {
+            (op == "-" && matches!(expr.as_ref(), Expr::IntLit { .. }))
+                || (op == "!" && expr_pure(expr))
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            matches!(
+                op.as_str(),
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>" | "&&" | "||" | "=>"
+            ) && expr_pure(left)
+                && expr_pure(right)
+        }
+        _ => false,
+    }
+}
+
+fn same_callee(left: &Callee, right: &Callee) -> bool {
+    match (left, right) {
+        (Callee::Name { name: a, .. }, Callee::Name { name: b, .. }) => a == b,
+        (
+            Callee::Select {
+                module: am,
+                name: an,
+                ..
+            },
+            Callee::Select {
+                module: bm,
+                name: bn,
+                ..
+            },
+        ) => am == bm && an == bn,
+        _ => false,
+    }
+}
+
+fn same_expr(left: &Expr, right: &Expr) -> bool {
+    match (left, right) {
+        (Expr::IntLit { value: a, .. }, Expr::IntLit { value: b, .. }) => a == b,
+        (Expr::BoolLit { value: a, .. }, Expr::BoolLit { value: b, .. }) => a == b,
+        (Expr::StringLit { value: a, .. }, Expr::StringLit { value: b, .. }) => a == b,
+        (Expr::Name { name: a, .. }, Expr::Name { name: b, .. }) => a == b,
+        (Expr::NoneLit { .. }, Expr::NoneLit { .. }) => true,
+        (
+            Expr::Unary {
+                op: a, expr: ae, ..
+            },
+            Expr::Unary {
+                op: b, expr: be, ..
+            },
+        ) => a == b && same_expr(ae, be),
+        (
+            Expr::Binary {
+                op: a,
+                left: al,
+                right: ar,
+                ..
+            },
+            Expr::Binary {
+                op: b,
+                left: bl,
+                right: br,
+                ..
+            },
+        ) => a == b && same_expr(al, bl) && same_expr(ar, br),
+        (
+            Expr::FieldAccess {
+                target: at,
+                field: af,
+                ..
+            },
+            Expr::FieldAccess {
+                target: bt,
+                field: bf,
+                ..
+            },
+        ) => af == bf && same_expr(at, bt),
+        (
+            Expr::Call {
+                callee: ac,
+                args: aa,
+                ..
+            },
+            Expr::Call {
+                callee: bc,
+                args: ba,
+                ..
+            },
+        ) => {
+            same_callee(ac, bc)
+                && aa.len() == ba.len()
+                && aa.iter().zip(ba.iter()).all(|(a, b)| same_expr(a, b))
+        }
+        _ => false,
+    }
+}
+
+fn folded_compare(expr: &Expr) -> Option<&'static str> {
+    let Expr::Binary {
+        op, left, right, ..
+    } = expr
+    else {
+        return None;
+    };
+    if !matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>") {
+        return None;
+    }
+    if !same_expr(left, right) || !expr_pure(left) || !expr_pure(right) {
+        return None;
+    }
+    if matches!(op.as_str(), "==" | "<=" | ">=" | "<=>") {
+        Some("true")
+    } else {
+        Some("false")
+    }
 }
 
 fn neg_range(inner: Option<Interval>) -> Option<Interval> {
@@ -970,6 +1096,10 @@ impl Emitter<'_> {
                         values.push(leaf);
                         continue;
                     }
+                    if let Some(folded) = folded_compare(node) {
+                        values.push(folded.to_string());
+                        continue;
+                    }
                     if let Expr::Binary { op, left, .. } = node {
                         if matches!(op.as_str(), "&&" | "||" | "=>") {
                             stack.push(EmitItem::ScLeft(node));
@@ -1346,7 +1476,9 @@ fn combine_expr(
             }
         }
         Expr::Binary { op, .. } => {
-            if op == "<=>" {
+            if let Some(folded) = folded_compare(expr) {
+                folded.to_string()
+            } else if op == "<=>" {
                 format!("(({}) == ({}))", rendered[0], rendered[1])
             } else if op == "+" {
                 if op_fits(expr, emitter) {
