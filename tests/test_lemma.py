@@ -1605,6 +1605,38 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
 int main(void);
 
 int main(void) {
@@ -1636,7 +1668,7 @@ def test_selfhost_lexer_matches_python_tokens() -> None:
 
 
 def test_default_emitter_matches_main_golden() -> None:
-    for name in ("hello", "calc", "shapes", "range_sum", "mix_points"):
+    for name in ("hello", "calc", "shapes", "range_sum", "mix_points", "arith"):
         loaded = load_program(f"bench/corpus/{name}.lm")
         expect(loaded.program is not None, str(loaded.diagnostics))
         expect(verify(loaded.program) == [], f"{name} failed static checks")
@@ -1956,6 +1988,53 @@ def test_slice_string_python_and_lemma0_agree(tmp: Path) -> None:
     expect(rs_ran.stderr == py_ran.stderr, repr(rs_ran.stderr))
 
 
+def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
+    source = ROOT / "bench" / "corpus" / "arith.lm"
+    py_c = tmp / "arith.python.c"
+    py_bin = tmp / "arith_py"
+    proc = subprocess.run(
+        ["./lemma", "build", str(source), "-o", str(py_bin), "--emit-c", str(py_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    py_ran = run_binary(py_bin)
+    expect(py_ran.returncode == 0, py_ran.stderr)
+    expect(py_ran.stdout == "42\n40\n80\n-80\n", repr(py_ran.stdout))
+    emitted = py_c.read_text(encoding="utf-8")
+    expect("lm_add_i32" in emitted and "lm_sub_i32" in emitted, emitted)
+    expect("lm_mul_i32" in emitted and "lm_neg_i32" in emitted, emitted)
+
+    lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
+    if not lemma0.is_file():
+        if shutil.which("cargo") is None:
+            expect(not os.environ.get("CI"), "cargo is required in CI to build lemma0")
+            return
+        built = subprocess.run(
+            ["cargo", "build", "--release"],
+            cwd=ROOT / "stage0",
+            capture_output=True,
+            text=True,
+        )
+        expect(built.returncode == 0, built.stderr)
+    expect(lemma0.is_file(), "missing lemma0 binary")
+    rs_c = tmp / "arith.rust.c"
+    rs_bin = tmp / "arith_rs"
+    rs_build = subprocess.run(
+        [str(lemma0), "build", str(source), "-o", str(rs_bin), "--emit-c", str(rs_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(rs_build.returncode == 0, rs_build.stderr)
+    expect(rs_c.read_text(encoding="utf-8") == emitted, "lemma0 C differed from Python")
+    rs_ran = run_binary(rs_bin)
+    expect(rs_ran.returncode == py_ran.returncode, rs_ran.stderr)
+    expect(rs_ran.stdout == py_ran.stdout, repr(rs_ran.stdout))
+    expect(rs_ran.stderr == py_ran.stderr, repr(rs_ran.stderr))
+
+
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
     bindir.mkdir()
@@ -2140,6 +2219,10 @@ def test_issue13_rejects(tmp: Path) -> None:
 def test_issue13_traps(tmp: Path) -> None:
     _trap(tmp, "sum_overflow", "module sum_overflow\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n", "integer overflow")
     _trap(tmp, "prod_overflow", "module prod_overflow\n\nfn main() -> i32\n    return ∏ i ∈ 0..3, 2000000000\n", "integer overflow")
+    _trap(tmp, "add_overflow", "module add_overflow\n\nfn main() -> i32\n    return 2147483647 + 1\n", "integer overflow")
+    _trap(tmp, "sub_overflow", "module sub_overflow\n\nfn main() -> i32\n    return -2147483647 - 1 - 1\n", "integer overflow")
+    _trap(tmp, "mul_overflow", "module mul_overflow\n\nfn main() -> i32\n    return 2147483647 * 2\n", "integer overflow")
+    _trap(tmp, "neg_overflow", "module neg_overflow\n\nfn main() -> i32\n    let n: i32 = -2147483647 - 1\n    return -n\n", "integer overflow")
     _trap(tmp, "get_none", "module get_none\n\nfn main() -> i32\n    let x: ?i32 = none\n    return get(x)\n", "get of none")
     _trap(tmp, "neg_measure", "module neg_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    return 0\n\nfn main() -> i32\n    return count(0 - 1)\n", "decreases measure is negative")
     _trap(tmp, "flat_measure", "module flat_measure\n\nfn count(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return count(n)\n\nfn main() -> i32\n    return count(1)\n", "decreases measure did not fall")
@@ -2707,10 +2790,8 @@ invariant add_increases: forall n: i32. add(n, 1) > n
 """,
     )
     proc = _run_program_contract(spec, program)
-    expect(proc.returncode == 1, proc.stdout + proc.stderr)
-    expect("add_increases: counterexample" in proc.stdout, proc.stdout)
-    expect("n=" in proc.stdout, proc.stdout)
-    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect("add_increases: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout, proc.stdout)
 
 
 def test_check_contract_program_add_comm_overflow(tmp: Path) -> None:
@@ -2725,10 +2806,8 @@ invariant add_comm: forall a: i32, b: i32. add(a, b) == add(b, a)
 """,
     )
     proc = _run_program_contract(spec, program)
-    expect(proc.returncode == 1, proc.stdout + proc.stderr)
-    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
-    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
-    expect("a=" in proc.stdout and "b=" in proc.stdout, proc.stdout)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect("add_comm: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout, proc.stdout)
 
 
 def test_check_contract_program_add_comm_bounded(tmp: Path) -> None:
@@ -2749,10 +2828,8 @@ invariant add_comm: forall a: i32, b: i32. add(a, b) == add(b, a)
         encoding="utf-8",
     )
     proc = _run_program_contract(spec, program, config)
-    expect(proc.returncode == 1, proc.stdout + proc.stderr)
-    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
-    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
-    expect("a=" in proc.stdout and "b=" in proc.stdout, proc.stdout)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect("add_comm: tested (bounded)" in proc.stdout, proc.stdout)
 
 
 def test_check_contract_program_example() -> None:
@@ -2768,13 +2845,15 @@ def test_check_contract_program_example() -> None:
         capture_output=True,
         text=True,
     )
-    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
     expect(
         "add_zero: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
         proc.stdout,
     )
-    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
-    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
+    expect(
+        "add_comm: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
+        proc.stdout,
+    )
 
 
 def main() -> int:
@@ -2829,6 +2908,7 @@ def main() -> int:
             lambda: test_other_checks_refuse(tmp),
             lambda: test_phase1_checks_and_bounds(tmp),
             lambda: test_slice_string_python_and_lemma0_agree(tmp),
+            lambda: test_arith_python_and_lemma0_agree(tmp),
             lambda: test_issue13_happy(tmp),
             lambda: test_issue13_rejects(tmp),
             lambda: test_issue13_traps(tmp),

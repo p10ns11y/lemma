@@ -52,6 +52,7 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.level -= 1;
     writer.line("}");
     writer.line("");
+    emit_arith_helpers(&mut writer);
 
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
@@ -161,6 +162,57 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
     writer.level -= 1;
     writer.line("}");
     writer.line("return s.data[i];");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+}
+
+fn emit_arith_helpers(writer: &mut Writer) {
+    writer.line("static int32_t lm_add_i32(int32_t a, int32_t b) {");
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_add_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line("static int32_t lm_sub_i32(int32_t a, int32_t b) {");
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_sub_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line("static int32_t lm_mul_i32(int32_t a, int32_t b) {");
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_mul_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line("static int32_t lm_neg_i32(int32_t x) {");
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
     writer.level -= 1;
     writer.line("}");
     writer.line("");
@@ -703,7 +755,11 @@ impl Emitter<'_> {
                 .line(&format!("{} {} = {lo};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{} < {hi}", var_name(name)),
-                format!("{} = {} + INT32_C(1);", var_name(name), var_name(name)),
+                format!(
+                    "{} = lm_add_i32({}, INT32_C(1));",
+                    var_name(name),
+                    var_name(name)
+                ),
                 format!("{hi} <= {lo}"),
                 None,
             )
@@ -715,7 +771,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{idx} < ({domain_val}).len"),
-                format!("{idx} = {idx} + INT32_C(1);"),
+                format!("{idx} = lm_add_i32({idx}, INT32_C(1));"),
                 format!("({domain_val}).len == INT32_C(0)"),
                 Some(format!(
                     "{} = lm_idx_{}({domain_val}, {idx});",
@@ -933,10 +989,22 @@ fn combine_expr(
     entry_name: Option<&str>,
 ) -> String {
     match expr {
-        Expr::Unary { op, .. } => format!("({op}({}))", rendered[0]),
+        Expr::Unary { op, .. } => {
+            if op == "-" {
+                format!("lm_neg_i32({})", rendered[0])
+            } else {
+                format!("({op}({}))", rendered[0])
+            }
+        }
         Expr::Binary { op, .. } => {
             if op == "<=>" {
                 format!("(({}) == ({}))", rendered[0], rendered[1])
+            } else if op == "+" {
+                format!("lm_add_i32({}, {})", rendered[0], rendered[1])
+            } else if op == "-" {
+                format!("lm_sub_i32({}, {})", rendered[0], rendered[1])
+            } else if op == "*" {
+                format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }
@@ -1233,6 +1301,7 @@ mod tests {
             ("shapes.lm", "shapes.c"),
             ("range_sum.lm", "range_sum.c"),
             ("mix_points.lm", "mix_points.c"),
+            ("arith.lm", "arith.c"),
         ] {
             let path = corpus(src);
             let loaded = load_program(path.to_str().expect("utf-8 path"));

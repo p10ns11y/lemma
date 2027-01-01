@@ -82,6 +82,7 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer.level -= 1
     writer.line("}")
     writer.line()
+    _emit_arith_helpers(writer)
 
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
@@ -137,6 +138,57 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
             writer.line()
 
     return writer.text()
+
+
+def _emit_arith_helpers(writer: Writer) -> None:
+    writer.line("static int32_t lm_add_i32(int32_t a, int32_t b) {")
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_add_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line("static int32_t lm_sub_i32(int32_t a, int32_t b) {")
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_sub_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line("static int32_t lm_mul_i32(int32_t a, int32_t b) {")
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_mul_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line("static int32_t lm_neg_i32(int32_t x) {")
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
 
 
 def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
@@ -631,7 +683,7 @@ class _Emitter:
             writer.line(f"{hi} = {end};")
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
             length_test = f"{_var(node.name)} < {hi}"
-            step = f"{_var(node.name)} = {_var(node.name)} + INT32_C(1);"
+            step = f"{_var(node.name)} = lm_add_i32({_var(node.name)}, INT32_C(1));"
             empty = f"{hi} <= {lo}"
         else:
             idx = self.fresh("i32")
@@ -639,7 +691,7 @@ class _Emitter:
             domain = self.emit_expr(node.domain)
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
             length_test = f"{idx} < ({domain}).len"
-            step = f"{idx} = {idx} + INT32_C(1);"
+            step = f"{idx} = lm_add_i32({idx}, INT32_C(1));"
             empty = f"({domain}).len == INT32_C(0)"
             bind = f"{_var(node.name)} = lm_idx_{_mangle_type(node.elem_ty)}({domain}, {idx});"
         if node.op == "sum":
@@ -794,11 +846,19 @@ def _combine_expr(
     entry_name: str | None = None,
 ) -> str:
     if isinstance(expr, Unary):
+        if expr.op == "-":
+            return f"lm_neg_i32({rendered[0]})"
         return f"({expr.op}({rendered[0]}))"
     if isinstance(expr, Binary):
         left, right = rendered
         if expr.op == "<=>":
             return f"(({left}) == ({right}))"
+        if expr.op == "+":
+            return f"lm_add_i32({left}, {right})"
+        if expr.op == "-":
+            return f"lm_sub_i32({left}, {right})"
+        if expr.op == "*":
+            return f"lm_mul_i32({left}, {right})"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
         callee = expr.callee

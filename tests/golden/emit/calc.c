@@ -9,6 +9,38 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
 static int32_t lm_math_add(int32_t v_a, int32_t v_b);
 static int32_t lm_math_sub(int32_t v_a, int32_t v_b);
 static bool lm_math_both_u5f_positive(int32_t v_a, int32_t v_b);
@@ -17,13 +49,13 @@ int main(void);
 
 static int32_t lm_math_add(int32_t v_a, int32_t v_b) {
     int32_t t_1;
-    t_1 = (v_a + v_b);
+    t_1 = lm_add_i32(v_a, v_b);
     return (int32_t)(t_1);
 }
 
 static int32_t lm_math_sub(int32_t v_a, int32_t v_b) {
     int32_t t_1;
-    t_1 = (v_a - v_b);
+    t_1 = lm_sub_i32(v_a, v_b);
     return (int32_t)(t_1);
 }
 

@@ -12,7 +12,7 @@ A newline ends a statement. An indent starts a block. Built-in types are `i32`, 
 
 ## Big operators, `first`, `forever`, `escape`, and recursion
 
-A big operator is `∑ i ∈ 0..n, body` or `∑ x ∈ xs, body`. The same shape works for `∏`, `∀`, `∃`, `max`, `min`, and `first`. ASCII words are `sum`, `prod`, `forall`, `exists`, `max`, `min`, and `in`. LaTeX escapes are `\sum`, `\prod`, `\forall`, `\exists`, `\max`, `\min`, and `\in`. Every operator becomes one left-fold node. Integer `∑` and `∏` use `i32` and trap on overflow. The check is never dropped.
+A big operator is `∑ i ∈ 0..n, body` or `∑ x ∈ xs, body`. The same shape works for `∏`, `∀`, `∃`, `max`, `min`, and `first`. ASCII words are `sum`, `prod`, `forall`, `exists`, `max`, `min`, and `in`. LaTeX escapes are `\sum`, `\prod`, `\forall`, `\exists`, `\max`, `\min`, and `\in`. Every operator becomes one left-fold node. Integer `∑` and `∏` use `i32` and trap on overflow. The check is never dropped. Ordinary signed `+`, `-`, `*`, and unary `-` also trap on overflow.
 
 A spec quantifier stays `∀ x: T. formula`. A runtime fold is `∀ i ∈ s, body`. The parser tells them apart by `:` versus `∈`.
 
@@ -62,7 +62,7 @@ The MiniZinc step translates the negation of a supported invariant. A function i
 
 `proven` means the invariant holds over the modelled domain and the modelled semantics only. It is not a proof of the emitted machine code.
 
-Signed overflow of ordinary `+`, `-`, `*`, and unary `-` is undefined in the emitted C today. Nothing in the default build passes `-fwrapv`, and `cc` may fold a signed overflow. `check-contract` reports such an overflow as a counterexample labelled `signed overflow (UB)`, with the inputs and the operation that overflowed. MiniZinc adds that overflow condition to the negated model, so an invariant is violated if it is false or if any evaluated ordinary signed operation overflows. UNSAT still prints `proven (bounded domain, MiniZinc 2.11.1)`. A later emitter change will make these operations trap. `/` and `%` trap on a zero divisor and on `-2147483648 / -1` or `-2147483648 % -1`. MiniZinc excludes those trapping inputs. Fold `sum` and `prod` still trap on overflow in the emitted C; a body that uses a fold is unsupported for MiniZinc and is tested only in bounded mode.
+Ordinary `+`, `-`, `*`, and unary `-` trap on signed overflow in the emitted C. The helpers `lm_add_i32`, `lm_sub_i32`, `lm_mul_i32`, and `lm_neg_i32` call `lm_trap` when `__builtin_add_overflow`, `__builtin_sub_overflow`, or `__builtin_mul_overflow` reports overflow. An overflowing input is not a counterexample of the invariant. MiniZinc excludes those trapping inputs the same way it excludes `/` and `%` traps. `/` and `%` trap on a zero divisor and on `-2147483648 / -1` or `-2147483648 % -1`. Fold `sum` and `prod` still trap on overflow in the emitted C; a body that uses a fold is unsupported for MiniZinc and is tested only in bounded mode.
 
 Bounded mode compiles the emitted C and runs every input in `-bounded_range..bounded_range` (and `0..bounded_range` for `Nat`), then `bounded_count` seeded random inputs. A failure prints `counterexample` and a shrunk binding. Success prints `tested (bounded)`, never `proven`.
 

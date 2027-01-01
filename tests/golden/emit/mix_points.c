@@ -9,6 +9,38 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
 typedef struct {
     int32_t f_x;
     int32_t f_y;
@@ -39,19 +71,19 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
             int32_t t_8;
             t_8 = (v_p).f_x;
             int32_t t_9;
-            t_9 = (t_8 + v_k);
+            t_9 = lm_add_i32(t_8, v_k);
             int32_t t_10;
             t_10 = (t_9 % INT32_C(97));
             int32_t t_11;
             t_11 = (v_p).f_y;
             int32_t t_12;
-            t_12 = (t_11 + v_k);
+            t_12 = lm_add_i32(t_11, v_k);
             int32_t t_13;
             t_13 = (t_12 % INT32_C(89));
             int32_t t_14;
-            t_14 = (t_10 + t_13);
+            t_14 = lm_add_i32(t_10, t_13);
             if (__builtin_add_overflow(t_5, t_14, &t_5)) { lm_trap("integer overflow"); }
-            v_k = v_k + INT32_C(1);
+            v_k = lm_add_i32(v_k, INT32_C(1));
         }
     }
     int32_t v_inner = t_5;
@@ -73,7 +105,7 @@ int main(void) {
             int32_t t_4;
             t_4 = lm_mix_u5f_points_mix(v_i);
             if (__builtin_add_overflow(t_1, t_4, &t_1)) { lm_trap("integer overflow"); }
-            v_i = v_i + INT32_C(1);
+            v_i = lm_add_i32(v_i, INT32_C(1));
         }
     }
     int32_t v_checksum = t_1;

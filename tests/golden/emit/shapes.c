@@ -9,6 +9,38 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
 typedef enum {
     lm_e_geom_Quadrant_Origin,
     lm_e_geom_Quadrant_First,
@@ -44,7 +76,7 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
     t_1 = (v_n < INT32_C(0));
     if (t_1) {
         int32_t t_2;
-        t_2 = (-(v_n));
+        t_2 = lm_neg_i32(v_n);
         return (int32_t)(t_2);
     }
     return (int32_t)(v_n);
@@ -60,7 +92,7 @@ static int32_t lm_geom_manhattan(lm_t_geom_Point v_p) {
     int32_t t_4;
     t_4 = lm_geom_abs_u5f_i32(t_3);
     int32_t t_5;
-    t_5 = (t_2 + t_4);
+    t_5 = lm_add_i32(t_2, t_4);
     return (int32_t)(t_5);
 }
 
@@ -116,7 +148,7 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             int32_t t_3;
             t_3 = lm_geom_manhattan(v_p);
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
-            t_2 = t_2 + INT32_C(1);
+            t_2 = lm_add_i32(t_2, INT32_C(1));
         }
     }
     return (int32_t)(t_1);
