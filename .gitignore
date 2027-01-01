@@ -7,3 +7,5 @@ tests/node_modules/
 bench/results.json
 bench/results.md
 bench/work/
+.zerolang-bin/
+.zerolang-work/

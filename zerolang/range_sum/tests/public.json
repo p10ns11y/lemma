@@ -1,0 +1,10 @@
+{
+  "cases": [
+    {
+      "name": "hundred-thousand",
+      "stdin_hex": "",
+      "stdout": "100000\n",
+      "exit": 0
+    }
+  ]
+}

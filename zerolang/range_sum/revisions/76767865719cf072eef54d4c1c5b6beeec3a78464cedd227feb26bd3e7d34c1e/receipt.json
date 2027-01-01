@@ -1,0 +1,37 @@
+{
+  "receipt": {
+    "schema": "zerolang-receipt-v1",
+    "app_digest": "sha256:76767865719cf072eef54d4c1c5b6beeec3a78464cedd227feb26bd3e7d34c1e",
+    "intent_digest": "sha256:4ab50cd7631afb4fd31a106a796414aa6bd0093dc2dbba2da5c6f9a56c8f0824",
+    "tests_digest": "sha256:c41b9cea4116b4b920816f5df9ef44c80d79873f8801769d3072885ee6754e73",
+    "parent_digest": null,
+    "verifier": {
+      "name": "zero",
+      "version": "0.21.1",
+      "profile": "zerolang-leaf-v1"
+    },
+    "target": "linux-x86_64",
+    "abi": "zerolang-leaf-v1",
+    "envelope_digest": "sha256:01c35801f39129af106085f2ad2340621e7f78ba070e221ddf9e021ac34d018e",
+    "results": {
+      "public": [],
+      "hidden": []
+    },
+    "ranges": [
+      {
+        "range_id": "leaf_main",
+        "file_offset": 4352,
+        "image_relative_va": 4352,
+        "capacity": 128,
+        "used_length": 4,
+        "digest": "sha256:297ef56d5224205f2134280209526809023f7b23c5b97c6f0f85e9b2ac171036",
+        "allowed_edges": []
+      }
+    ]
+  },
+  "seal": {
+    "algorithm": "hmac-sha256",
+    "digest": "sha256:006d58f163f77193d6a38ec71e299d6b28a048baa7e93ca4fc4b17b880646f28",
+    "mac": "hmac-sha256:485ea17ea02bc6375c0bb6fcc9b8cfe831c84d73ee37b2fc2806606b95694ed3"
+  }
+}
