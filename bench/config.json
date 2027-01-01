@@ -13,5 +13,22 @@
       "runtime_ms": 15.60,
       "c_runtime_ms": 12.17
     }
+  },
+  "profile_noise_floor_ms": {
+    "O2": {
+      "noise_floor_ms": {
+        "front_end_ms": 0.44,
+        "check_ms": 0.17,
+        "cc_ms": 5.77,
+        "runtime_ms": 0.09,
+        "c_runtime_ms": 0.28
+      },
+      "program_noise_floor_ms": {
+        "mix_points": {
+          "runtime_ms": 7.78,
+          "c_runtime_ms": 7.72
+        }
+      }
+    }
   }
 }

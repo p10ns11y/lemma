@@ -153,13 +153,15 @@ fi
 
 ## Benchmarks
 
-`python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table.
+`python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It builds both sides twice: once with the existing flags and no `-O` option (`-O0`), and once with those flags plus `-O2`. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table for each profile.
 
-The CI bench job compares those medians with `bench/baseline.json`. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample. `mix_points` uses runtime floors of 15.60 ms and 12.17 ms, each 10% of that program's CI median, so the regression check stays meaningful at that size.
+The CI bench job compares those medians with `bench/baseline.json` for both profiles. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The `-O0` floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored `-O0` floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample. `-O0` `mix_points` uses runtime floors of 15.60 ms and 12.17 ms, each 10% of that program's CI median, so the regression check stays meaningful at that size.
 
-The cc noise floor of 13.7 ms on a median of about 30 ms hides cc changes below roughly 45%. That is accepted because cc is not ours.
+The `-O0` cc noise floor of 13.7 ms on a median of about 30 ms hides cc changes below roughly 45%. That is accepted because cc is not ours.
 
-The table below is from the CI bench job on 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
+`-O0` compares unoptimized code. `-O2` is closer to real builds.
+
+The `-O0` table below is from the CI bench job on 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -169,7 +171,19 @@ The table below is from the CI bench job on 1 January 2027. Runner: ubuntu-lates
 | range_sum | 0.479 | 0.088 | 31.590 | 0.792 | 0.623 |
 | shapes | 2.870 | 0.529 | 35.874 | 0.649 | 0.497 |
 
-`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824`. Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281.
+The `-O2` table below is from the CI bench job on head `895f7f4`, 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
+
+| Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| calc | 1.415 | 0.213 | 33.078 | 0.676 | 0.583 |
+| hello | 0.304 | 0.050 | 31.486 | 0.655 | 0.580 |
+| mix_points | 1.055 | 0.175 | 43.431 | 77.847 | 77.199 |
+| range_sum | 0.459 | 0.067 | 35.546 | 0.744 | 0.620 |
+| shapes | 2.575 | 0.390 | 36.741 | 0.678 | 0.591 |
+
+The `-O2` floors come from the spread between the CI bench job and the CI README job on head `d679540`, same commit, two runner machines: front end 0.438 ms, check 0.166 ms, `cc` 5.770 ms, runtime 0.088 ms, hand-written C runtime 0.280 ms. The stored `-O2` floors round those maxima up to 0.44, 0.17, 5.77, 0.09, and 0.28 ms. `-O2` `mix_points` uses runtime floors of 7.78 ms and 7.72 ms, each 10% of that program's `-O2` CI median on head `895f7f4`.
+
+`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824` at `-O0` and at `-O2`. At `-O0`, Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281. At `-O2`, Lemma runtime is 77.847 ms and hand-written C runtime is 77.199 ms, a Lemma-to-C ratio of 1.008.
 
 ```sh
 python3 bench/run
