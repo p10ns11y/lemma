@@ -21,9 +21,9 @@
         },
         {
           "name": "mix_points",
-          "lemma_over_c": 2.033382,
+          "lemma_over_c": 1.296388,
           "front_end_over_calibration": 0.028019,
-          "reason": "Rebaselined in #37: Lemma checks every signed + - * for overflow and the hand-written C reference does not; measured 2.03 at -O0 after inlining the checks (CI run 53168213027). Only mix_points at -O0 changed."
+          "reason": "Range analysis now elides overflow checks that cannot overflow; measured 1.296388 at -O0 (CI run 53173931039). Only mix_points at -O0 changed."
         },
         {
           "name": "range_sum",
