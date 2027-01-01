@@ -52,7 +52,6 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG = ROOT / "contracts" / "check-contract.json"
 PINNED_TREE = "MiniZinc-2.11.1-x86_64-linux-gnu"
 NAT_MAX = 2147483647
-WRAP_MOD = 4294967296
 
 
 class ProgramError(Exception):
@@ -73,6 +72,12 @@ class Unsupported(Exception):
 
 class Trap(Exception):
     pass
+
+
+class Overflow(Exception):
+    def __init__(self, op: str) -> None:
+        super().__init__(op)
+        self.op = op
 
 
 class Config:
@@ -316,12 +321,17 @@ def _try_minizinc(
         env[orig] = values[ident]
     if inv.quantifier != "exists" and not _fails(inv, env, runtime):
         return None
+    env["_overflow"] = runtime.last_overflow
+    env["_trap"] = runtime.last_trap
     if inv.quantifier != "exists":
         env = _shrink(inv, params, env, runtime)
     binding = ", ".join(f"{name}={_show(env[name])}" for name, _ty in params)
     lines = [f"{inv.name}: counterexample"]
     if binding:
         lines.append(binding)
+    overflow = env.get("_overflow")
+    if isinstance(overflow, str):
+        lines.append(f"signed overflow (UB): {overflow}")
     return lines
 
 
@@ -365,6 +375,9 @@ def _bounded(inv: SpecDecl, runtime: _Runtime, config: Config) -> list[str]:
         lines.append(binding)
     if shrunk.get("_trap"):
         lines.append("trap")
+    overflow = shrunk.get("_overflow")
+    if isinstance(overflow, str):
+        lines.append(f"signed overflow (UB): {overflow}")
     return lines
 
 
@@ -380,7 +393,7 @@ def _search_exists(
         try:
             if _eval_invariant(inv, env, runtime):
                 return env
-        except Trap:
+        except (Trap, Overflow):
             continue
     rng = random.Random(config.bounded_seed)
     for _ in range(config.bounded_count):
@@ -388,7 +401,7 @@ def _search_exists(
         try:
             if _eval_invariant(inv, env, runtime):
                 return env
-        except Trap:
+        except (Trap, Overflow):
             continue
     return None
 
@@ -441,12 +454,14 @@ def _search_bounded(
         env = {name: value for (name, _ty), value in zip(params, combo, strict=True)}
         if _fails(inv, env, runtime):
             env["_trap"] = runtime.last_trap
+            env["_overflow"] = runtime.last_overflow
             return env
     rng = random.Random(config.bounded_seed)
     for _ in range(config.bounded_count):
         env = {name: _random_value(ty, rng) for name, ty in params}
         if _fails(inv, env, runtime):
             env["_trap"] = runtime.last_trap
+            env["_overflow"] = runtime.last_overflow
             return env
     return None
 
@@ -478,8 +493,12 @@ def _random_value(ty: str, rng: random.Random) -> object:
 
 def _fails(inv: SpecDecl, env: dict[str, object], runtime: _Runtime) -> bool:
     runtime.last_trap = False
+    runtime.last_overflow = None
     try:
         holds = _eval_invariant(inv, env, runtime)
+    except Overflow as err:
+        runtime.last_overflow = err.op
+        return True
     except Trap:
         runtime.last_trap = True
         return True
@@ -516,7 +535,7 @@ def _eval_spec(expr: Expr, env: dict[str, object], runtime: _Runtime) -> object:
         if expr.op == "-":
             if isinstance(value, bool) or not isinstance(value, int):
                 raise SpecError("- needs an integer value")
-            return _wrap32(-value)
+            return _checked("-", -value)
         raise SpecError(f"unsupported operator {expr.op}")
     if isinstance(expr, Binary):
         return _eval_spec_binary(expr, env, runtime)
@@ -560,22 +579,21 @@ def _eval_spec_binary(expr: Binary, env: dict[str, object], runtime: _Runtime) -
 
 def _arith(op: str, left: int, right: int) -> int:
     if op == "+":
-        return _wrap32(left + right)
+        return _checked("+", left + right)
     if op == "-":
-        return _wrap32(left - right)
+        return _checked("-", left - right)
     if op == "*":
-        return _wrap32(left * right)
+        return _checked("*", left * right)
     if right == 0 or (left == I32_MIN and right == -1):
         raise Trap()
     if op == "/":
-        return _wrap32(int(left / right))
-    return _wrap32(left - int(left / right) * right)
+        return _checked("/", int(left / right))
+    return _checked("%", left - int(left / right) * right)
 
 
-def _wrap32(value: int) -> int:
-    value %= WRAP_MOD
-    if value >= 2147483648:
-        value -= WRAP_MOD
+def _checked(op: str, value: int) -> int:
+    if value < I32_MIN or value > I32_MAX:
+        raise Overflow(op)
     return value
 
 
@@ -601,6 +619,7 @@ def _shrink(
                 if _fails(inv, trial, runtime):
                     current = trial
                     current["_trap"] = runtime.last_trap
+                    current["_overflow"] = runtime.last_overflow
                     changed = True
                     break
     return current
@@ -633,6 +652,8 @@ class _Runtime:
     def __init__(self, program: Program) -> None:
         self.program = program
         self.last_trap = False
+        self.last_overflow: str | None = None
+        self._pure = _Translator(program)
         self._tmpdir = tempfile.TemporaryDirectory(prefix="lemma-contract-")
         self._bin = Path(self._tmpdir.name) / "harness"
         self._build()
@@ -642,6 +663,8 @@ class _Runtime:
 
     def call(self, expr: Call, args: list[object]) -> object:
         module, name = _callee_name(expr, self.program.entry)
+        if self._pure._is_pure(module, name, set()):
+            return _interp_func(self.program, module, name, args)
         rendered = " ".join(_show_arg(arg) for arg in args)
         line = f"{module} {name} {rendered}".rstrip() + "\n"
         proc = subprocess.run(
@@ -776,20 +799,7 @@ class _Translator:
         lines = [
             "int: LM_I32_MIN = -2147483648;",
             "int: LM_I32_MAX = 2147483647;",
-            "int: LM_MOD = 4294967296;",
-            "function var int: lm_wrap32(var int: x) =",
-            "  let {",
-            "    var int: shifted = x + 2147483648;",
-            "    var int: q = shifted div LM_MOD;",
-            "    var int: r = shifted - q * LM_MOD;",
-            "  } in",
-            "  (if r < 0 then r + LM_MOD else r endif) - 2147483648;",
-            "function var int: lm_add(var int: a, var int: b) = lm_wrap32(a + b);",
-            "function var int: lm_sub(var int: a, var int: b) = lm_wrap32(a - b);",
-            "function var int: lm_mul(var int: a, var int: b) = lm_wrap32(a * b);",
-            "function var int: lm_neg(var int: a) = lm_wrap32(-a);",
-            "function var int: lm_div(var int: a, var int: b) = lm_wrap32(a div b);",
-            "function var int: lm_mod(var int: a, var int: b) = lm_wrap32(a - (a div b) * b);",
+            "predicate lm_out(var int: x) = x < LM_I32_MIN \\/ x > LM_I32_MAX;",
             "predicate lm_div_ok(var int: a, var int: b) = b != 0 /\\ (a != LM_I32_MIN \\/ b != -1);",
         ]
         emitted: set[tuple[str, str]] = set()
@@ -805,11 +815,11 @@ class _Translator:
             else:
                 lines.append(f"var LM_I32_MIN..LM_I32_MAX: {ident};")
         env = {name: _mzn_var(name) for name, _ty in params}
-        body, defined = self._mzn_spec(inner, env, self.program.entry)
+        body, defined, overflow = self._mzn_spec(inner, env, self.program.entry)
         if inv.quantifier == "exists":
-            lines.append(f"constraint {defined} /\\ ({body});")
+            lines.append(f"constraint {defined} /\\ not ({overflow}) /\\ ({body});")
         else:
-            lines.append(f"constraint {defined} /\\ not ({body});")
+            lines.append(f"constraint {defined} /\\ (({overflow}) \\/ not ({body}));")
         lines.append("solve satisfy;")
         lines.append("")
         return "\n".join(lines), names
@@ -873,23 +883,24 @@ class _Translator:
             env[param.name] = ident
             pty = "var int" if param.type.display() == "i32" else "var bool"
             params.append(f"{pty}: {ident}")
-        body, defined = self._mzn_block(func.body, env, module)
+        body, defined, overflow = self._mzn_block(func.body, env, module)
         ident = _mzn_func(module, name)
         param_text = ", ".join(params) if params else ""
         lines.append(f"function {ret}: {ident}({param_text}) =")
         lines.append(f"  if {defined} then {body} else {body} endif;")
-        # definedness is enforced at the call site through a parallel predicate
         pred = _mzn_pred(module, name)
         lines.append(f"predicate {pred}({param_text}) = {defined};")
+        ov = _mzn_ov(module, name)
+        lines.append(f"predicate {ov}({param_text}) = {overflow};")
 
     def _mzn_block(
         self, stmts: list, env: dict[str, str], module: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         return self._mzn_stmts(stmts, dict(env), module)
 
     def _mzn_stmts(
         self, stmts: list, env: dict[str, str], module: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         if not stmts:
             raise Unsupported()
         stmt = stmts[0]
@@ -897,48 +908,50 @@ class _Translator:
         if isinstance(stmt, Let):
             if stmt.init is None:
                 raise Unsupported()
-            init, defined = self._mzn_prog(stmt.init, env, module)
+            init, defined, overflow = self._mzn_prog(stmt.init, env, module)
             ident = _mzn_var(stmt.name)
             nested_env = dict(env)
             nested_env[stmt.name] = ident
             ty = "var int" if (stmt.ty or stmt.init.ty) == "i32" else "var bool"
             if rest:
-                body, rest_def = self._mzn_stmts(rest, nested_env, module)
+                body, rest_def, rest_ov = self._mzn_stmts(rest, nested_env, module)
                 return (
                     f"let {{ {ty}: {ident} = {init}; }} in {body}",
                     f"({defined} /\\ {rest_def})",
+                    f"({overflow} \\/ {rest_ov})",
                 )
             raise Unsupported()
         if isinstance(stmt, Assign):
-            value, defined = self._mzn_prog(stmt.expr, env, module)
+            value, defined, overflow = self._mzn_prog(stmt.expr, env, module)
             ident = _mzn_var(stmt.name + "_next")
             nested_env = dict(env)
             nested_env[stmt.name] = ident
             ty = "var int" if stmt.expr.ty == "i32" else "var bool"
             if rest:
-                body, rest_def = self._mzn_stmts(rest, nested_env, module)
+                body, rest_def, rest_ov = self._mzn_stmts(rest, nested_env, module)
                 return (
                     f"let {{ {ty}: {ident} = {value}; }} in {body}",
                     f"({defined} /\\ {rest_def})",
+                    f"({overflow} \\/ {rest_ov})",
                 )
             raise Unsupported()
         if isinstance(stmt, Return):
-            value, defined = self._mzn_prog(stmt.expr, env, module)
-            return value, defined
+            return self._mzn_prog(stmt.expr, env, module)
         if isinstance(stmt, If):
-            cond, cond_def = self._mzn_prog(stmt.cond, env, module)
-            then_body, then_def = self._mzn_stmts(stmt.then_body, dict(env), module)
+            cond, cond_def, cond_ov = self._mzn_prog(stmt.cond, env, module)
+            then_body, then_def, then_ov = self._mzn_stmts(stmt.then_body, dict(env), module)
             if stmt.else_body is None:
                 if not rest:
                     raise Unsupported()
-                else_body, else_def = self._mzn_stmts(rest, dict(env), module)
+                else_body, else_def, else_ov = self._mzn_stmts(rest, dict(env), module)
             else:
-                else_body, else_def = self._mzn_stmts(stmt.else_body, dict(env), module)
+                else_body, else_def, else_ov = self._mzn_stmts(stmt.else_body, dict(env), module)
                 if rest:
                     raise Unsupported()
             return (
                 f"if {cond} then {then_body} else {else_body} endif",
                 f"({cond_def} /\\ (if {cond} then {then_def} else {else_def} endif))",
+                f"({cond_ov} \\/ (if {cond} then {then_ov} else {else_ov} endif))",
             )
         if isinstance(stmt, (While, Forever, Escape, ExprStmt, Fold)):
             raise Unsupported()
@@ -946,28 +959,28 @@ class _Translator:
 
     def _mzn_spec(
         self, expr: Expr, env: dict[str, str], module: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         if isinstance(expr, SpecQuant):
             raise Unsupported()
         return self._mzn_prog(expr, env, module)
 
     def _mzn_prog(
         self, expr: Expr, env: dict[str, str], module: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         if isinstance(expr, IntLit):
-            return str(expr.value), "true"
+            return str(expr.value), "true", "false"
         if isinstance(expr, BoolLit):
-            return ("true" if expr.value else "false"), "true"
+            return ("true" if expr.value else "false"), "true", "false"
         if isinstance(expr, Name):
             if expr.name not in env:
                 raise Unsupported()
-            return env[expr.name], "true"
+            return env[expr.name], "true", "false"
         if isinstance(expr, Unary):
-            inner, defined = self._mzn_prog(expr.expr, env, module)
+            inner, defined, overflow = self._mzn_prog(expr.expr, env, module)
             if expr.op == "!":
-                return f"(not {inner})", defined
+                return f"(not {inner})", defined, overflow
             if expr.op == "-":
-                return f"lm_neg({inner})", defined
+                return f"(-{inner})", defined, f"({overflow} \\/ lm_out(-{inner}))"
             raise Unsupported()
         if isinstance(expr, Binary):
             return self._mzn_binary(expr, env, module)
@@ -977,55 +990,72 @@ class _Translator:
                 raise Unsupported()
             args = []
             defined_parts = []
+            overflow_parts = []
             for arg in expr.args:
-                rendered, defined = self._mzn_prog(arg, env, module)
+                rendered, defined, overflow = self._mzn_prog(arg, env, module)
                 args.append(rendered)
                 defined_parts.append(defined)
+                overflow_parts.append(overflow)
             call_args = ", ".join(args)
             defined_parts.append(f"{_mzn_pred(callee_mod, callee_name)}({call_args})")
-            return f"{_mzn_func(callee_mod, callee_name)}({call_args})", " /\\ ".join(
-                f"({part})" for part in defined_parts
+            overflow_parts.append(f"{_mzn_ov(callee_mod, callee_name)}({call_args})")
+            return (
+                f"{_mzn_func(callee_mod, callee_name)}({call_args})",
+                " /\\ ".join(f"({part})" for part in defined_parts),
+                " \\/ ".join(f"({part})" for part in overflow_parts),
             )
         raise Unsupported()
 
     def _mzn_binary(
         self, expr: Binary, env: dict[str, str], module: str
-    ) -> tuple[str, str]:
+    ) -> tuple[str, str, str]:
         if expr.op in {"&&", "||", "=>"}:
-            left, left_def = self._mzn_prog(expr.left, env, module)
-            right, right_def = self._mzn_prog(expr.right, env, module)
+            left, left_def, left_ov = self._mzn_prog(expr.left, env, module)
+            right, right_def, right_ov = self._mzn_prog(expr.right, env, module)
             if expr.op == "&&":
                 return (
                     f"(if {left} then {right} else false endif)",
                     f"({left_def} /\\ (if {left} then {right_def} else true endif))",
+                    f"({left_ov} \\/ (if {left} then {right_ov} else false endif))",
                 )
             if expr.op == "||":
                 return (
                     f"(if {left} then true else {right} endif)",
                     f"({left_def} /\\ (if {left} then true else {right_def} endif))",
+                    f"({left_ov} \\/ (if {left} then false else {right_ov} endif))",
                 )
             return (
                 f"(if {left} then {right} else true endif)",
                 f"({left_def} /\\ (if {left} then {right_def} else true endif))",
+                f"({left_ov} \\/ (if {left} then {right_ov} else false endif))",
             )
-        left, left_def = self._mzn_prog(expr.left, env, module)
-        right, right_def = self._mzn_prog(expr.right, env, module)
+        left, left_def, left_ov = self._mzn_prog(expr.left, env, module)
+        right, right_def, right_ov = self._mzn_prog(expr.right, env, module)
         defined = f"({left_def} /\\ {right_def})"
+        overflow = f"({left_ov} \\/ {right_ov})"
         if expr.op == "+":
-            return f"lm_add({left}, {right})", defined
+            return f"({left} + {right})", defined, f"({overflow} \\/ lm_out({left} + {right}))"
         if expr.op == "-":
-            return f"lm_sub({left}, {right})", defined
+            return f"({left} - {right})", defined, f"({overflow} \\/ lm_out({left} - {right}))"
         if expr.op == "*":
-            return f"lm_mul({left}, {right})", defined
+            return f"({left} * {right})", defined, f"({overflow} \\/ lm_out({left} * {right}))"
         if expr.op == "/":
-            return f"lm_div({left}, {right})", f"({defined} /\\ lm_div_ok({left}, {right}))"
+            return (
+                f"({left} div {right})",
+                f"({defined} /\\ lm_div_ok({left}, {right}))",
+                overflow,
+            )
         if expr.op == "%":
-            return f"lm_mod({left}, {right})", f"({defined} /\\ lm_div_ok({left}, {right}))"
+            return (
+                f"({left} - ({left} div {right}) * {right})",
+                f"({defined} /\\ lm_div_ok({left}, {right}))",
+                overflow,
+            )
         if expr.op in {"==", "!=", "<", ">", "<=", ">=", "<=>"}:
             op = "=" if expr.op in {"==", "<=>"} else expr.op
             if expr.op == "!=":
                 op = "!="
-            return f"({left} {op} {right})", defined
+            return f"({left} {op} {right})", defined, overflow
         raise Unsupported()
 
 
@@ -1136,6 +1166,112 @@ def _mzn_func(module: str, name: str) -> str:
 
 def _mzn_pred(module: str, name: str) -> str:
     return f"lm_ok_{c_ident(module)}_{c_ident(name)}"
+
+
+def _mzn_ov(module: str, name: str) -> str:
+    return f"lm_ov_{c_ident(module)}_{c_ident(name)}"
+
+
+def _interp_func(
+    program: Program, module: str, name: str, args: list[object]
+) -> object:
+    pair = program.modules.get(module)
+    if pair is None:
+        raise SpecError(f"unknown module {module}")
+    func = next((item for item in pair.source.funcs if item.name == name), None)
+    if func is None or func.body is None:
+        raise SpecError(f"unknown function {name}")
+    env: dict[str, object] = {}
+    for param, value in zip(func.params, args, strict=True):
+        env[param.name] = value
+    result = _interp_stmts(program, module, func.body, env)
+    if result is None:
+        raise SpecError(f"function {name} did not return")
+    return result
+
+
+def _interp_stmts(
+    program: Program, module: str, stmts: list, env: dict[str, object]
+) -> object | None:
+    for stmt in stmts:
+        if isinstance(stmt, Let):
+            if stmt.init is None:
+                raise SpecError("let needs a value")
+            env[stmt.name] = _interp_expr(program, module, stmt.init, env)
+        elif isinstance(stmt, Assign):
+            env[stmt.name] = _interp_expr(program, module, stmt.expr, env)
+        elif isinstance(stmt, Return):
+            return _interp_expr(program, module, stmt.expr, env)
+        elif isinstance(stmt, If):
+            cond = _interp_expr(program, module, stmt.cond, env)
+            if cond is True:
+                returned = _interp_stmts(program, module, stmt.then_body, env)
+                if returned is not None:
+                    return returned
+            elif stmt.else_body is not None:
+                returned = _interp_stmts(program, module, stmt.else_body, env)
+                if returned is not None:
+                    return returned
+        else:
+            raise Unsupported()
+    return None
+
+
+def _interp_expr(
+    program: Program, module: str, expr: Expr, env: dict[str, object]
+) -> object:
+    if isinstance(expr, IntLit):
+        return expr.value
+    if isinstance(expr, BoolLit):
+        return expr.value
+    if isinstance(expr, Name):
+        if expr.name not in env:
+            raise SpecError(f"unknown name {expr.name}")
+        return env[expr.name]
+    if isinstance(expr, Unary):
+        value = _interp_expr(program, module, expr.expr, env)
+        if expr.op == "!":
+            return not value
+        if expr.op == "-":
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise SpecError("- needs an integer value")
+            return _checked("-", -value)
+        raise SpecError(f"unsupported operator {expr.op}")
+    if isinstance(expr, Binary):
+        if expr.op == "&&":
+            return bool(_interp_expr(program, module, expr.left, env)) and bool(
+                _interp_expr(program, module, expr.right, env)
+            )
+        if expr.op == "||":
+            return bool(_interp_expr(program, module, expr.left, env)) or bool(
+                _interp_expr(program, module, expr.right, env)
+            )
+        left = _interp_expr(program, module, expr.left, env)
+        right = _interp_expr(program, module, expr.right, env)
+        if expr.op == "==":
+            return left == right
+        if expr.op == "!=":
+            return left != right
+        if expr.op in {"<", ">", "<=", ">="}:
+            if not isinstance(left, int) or not isinstance(right, int):
+                raise SpecError("comparison needs integer values")
+            if expr.op == "<":
+                return left < right
+            if expr.op == ">":
+                return left > right
+            if expr.op == "<=":
+                return left <= right
+            return left >= right
+        if expr.op in {"+", "-", "*", "/", "%"}:
+            if not isinstance(left, int) or not isinstance(right, int):
+                raise SpecError("arithmetic needs integer values")
+            return _arith(expr.op, left, right)
+        raise SpecError(f"unsupported operator {expr.op}")
+    if isinstance(expr, Call):
+        args = [_interp_expr(program, module, arg, env) for arg in expr.args]
+        callee_mod, callee_name = _callee_name(expr, module)
+        return _interp_func(program, callee_mod, callee_name, args)
+    raise SpecError("function body uses a form check-contract cannot evaluate")
 
 
 def _find_minizinc() -> Path | None:

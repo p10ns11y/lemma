@@ -2710,27 +2710,49 @@ invariant add_increases: forall n: i32. add(n, 1) > n
     expect(proc.returncode == 1, proc.stdout + proc.stderr)
     expect("add_increases: counterexample" in proc.stdout, proc.stdout)
     expect("n=" in proc.stdout, proc.stdout)
-    wrapped = tmp / "wrap.c"
-    wrapped.write_text(
-        "#include <stdint.h>\n"
-        "#include <stdio.h>\n"
-        "int main(void) {\n"
-        "    int32_t n = 2147483647;\n"
-        '    printf("%d\\n", n + 1);\n'
-        "    return 0;\n"
-        "}\n",
+    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
+
+
+def test_check_contract_program_add_comm_overflow(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_comm: forall a: i32, b: i32. add(a, b) == add(b, a)
+""",
+    )
+    proc = _run_program_contract(spec, program)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
+    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
+    expect("a=" in proc.stdout and "b=" in proc.stdout, proc.stdout)
+
+
+def test_check_contract_program_add_comm_bounded(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_comm: forall a: i32, b: i32. add(a, b) == add(b, a)
+""",
+    )
+    config = tmp / "tiny.json"
+    config.write_text(
+        '{"minizinc_timeout_ms": 1, "minizinc_solver": "cp-sat",'
+        ' "bounded_range": 4, "bounded_seed": 1, "bounded_count": 256}\n',
         encoding="utf-8",
     )
-    binary = tmp / "wrap"
-    built = subprocess.run(
-        ["cc", "-std=c11", str(wrapped), "-o", str(binary)],
-        capture_output=True,
-        text=True,
-    )
-    expect(built.returncode == 0, built.stderr)
-    ran = subprocess.run([str(binary)], capture_output=True, text=True)
-    expect(ran.returncode == 0, ran.stderr)
-    expect(ran.stdout.strip() == "-2147483648", ran.stdout)
+    proc = _run_program_contract(spec, program, config)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
+    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
+    expect("a=" in proc.stdout and "b=" in proc.stdout, proc.stdout)
 
 
 def test_check_contract_program_example() -> None:
@@ -2746,15 +2768,13 @@ def test_check_contract_program_example() -> None:
         capture_output=True,
         text=True,
     )
-    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
     expect(
         "add_zero: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
         proc.stdout,
     )
-    expect(
-        "add_comm: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
-        proc.stdout,
-    )
+    expect("add_comm: counterexample" in proc.stdout, proc.stdout)
+    expect("signed overflow (UB): +" in proc.stdout, proc.stdout)
 
 
 def main() -> int:
@@ -2832,6 +2852,8 @@ def main() -> int:
             lambda: test_check_contract_program_unsupported_fallback(tmp),
             lambda: test_check_contract_program_timeout_fallback(tmp),
             lambda: test_check_contract_program_overflow(tmp),
+            lambda: test_check_contract_program_add_comm_overflow(tmp),
+            lambda: test_check_contract_program_add_comm_bounded(tmp),
             lambda: test_check_contract_program_example(),
         ]
         for test in tests:
