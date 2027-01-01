@@ -1,0 +1,5 @@
+module get_none
+
+fn main() -> i32
+    let x: ?i32 = none
+    return get(x)

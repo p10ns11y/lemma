@@ -1616,6 +1616,7 @@ HELLO_DEFAULT_C = """#include <stdbool.h>
 
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\\n", msg);
+    fflush(stderr);
     abort();
 }
 
@@ -1649,6 +1650,26 @@ static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
         lm_trap("integer overflow");
     }
     return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {
+    if (b == 0) {
+        lm_trap("division by zero");
+    }
+    if (a == INT32_MIN && b == -1) {
+        lm_trap("integer overflow");
+    }
+    return a / b;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {
+    if (b == 0) {
+        lm_trap("modulo by zero");
+    }
+    if (a == INT32_MIN && b == -1) {
+        lm_trap("integer overflow");
+    }
+    return a % b;
 }
 
 int main(void);
@@ -2100,7 +2121,8 @@ def test_range_elision_and_kept_checks(tmp: Path) -> None:
     )
     mix_body = remainders.split("lm_remainders_mix", 2)[2]
     expect("lm_add_i32" not in mix_body.split("int main", 1)[0], mix_body)
-    expect("% INT32_C(97)" in mix_body and "% INT32_C(89)" in mix_body, mix_body)
+    expect("lm_mod_i32(v_x, INT32_C(97))" in mix_body, mix_body)
+    expect("lm_mod_i32(v_y, INT32_C(89))" in mix_body, mix_body)
 
     open_add = emit(
         "open_add",

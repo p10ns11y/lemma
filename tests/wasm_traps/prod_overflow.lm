@@ -1,0 +1,4 @@
+module prod_overflow
+
+fn main() -> i32
+    return ∏ i ∈ 0..3, 2000000000

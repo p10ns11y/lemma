@@ -491,6 +491,7 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.line("static void lm_trap(const char *msg) {");
     writer.level += 1;
     writer.line("fprintf(stderr, \"panic: %s\\n\", msg);");
+    writer.line("fflush(stderr);");
     writer.line("abort();");
     writer.level -= 1;
     writer.line("}");
@@ -635,6 +636,42 @@ fn emit_arith_helpers(writer: &mut Writer) {
     writer.level -= 1;
     writer.line("}");
     writer.line("");
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {",
+    );
+    writer.level += 1;
+    writer.line("if (b == 0) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"division by zero\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("if (a == INT32_MIN && b == -1) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return a / b;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {",
+    );
+    writer.level += 1;
+    writer.line("if (b == 0) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"modulo by zero\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("if (a == INT32_MIN && b == -1) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return a % b;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
 }
 
 fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
@@ -658,6 +695,7 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
     writer.line(
         "fprintf(stderr, \"panic: slice index %\" PRId32 \" out of bounds (len %\" PRId32 \")\\n\", i, s.len);",
     );
+    writer.line("fflush(stderr);");
     writer.line("abort();");
     writer.level -= 1;
     writer.line("}");
@@ -1498,6 +1536,10 @@ fn combine_expr(
                 } else {
                     format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
                 }
+            } else if op == "/" {
+                format!("lm_div_i32({}, {})", rendered[0], rendered[1])
+            } else if op == "%" {
+                format!("lm_mod_i32({}, {})", rendered[0], rendered[1])
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }

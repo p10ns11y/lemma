@@ -8,6 +8,7 @@ symbols = [
   "__libc_start_main",
   "__stack_chk_fail",
   "abort",
+  "fflush",
   "fprintf",
   "printf",
   "puts",
