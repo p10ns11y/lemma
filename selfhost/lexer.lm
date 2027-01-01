@@ -1,0 +1,962 @@
+module lexer
+
+struct Scan
+    i: i32
+    line: i32
+    indent: i32
+    done: bool
+    err: bool
+
+fn dump(src: []i32) -> i32
+    let n: i32 = len(src)
+    let nlines: i32 = count_lines(src, 0, n, n + 1)
+    let fuel: i32 = n + nlines * 8 + 8
+    let scanned: Scan = scan_level(src, 0, 1, nlines, 0, fuel)
+    if scanned.err
+        return 0
+    let end_line: i32 = nlines
+    if nlines == 0
+        end_line = 1
+    print("T")
+    print("eof")
+    print(end_line)
+    print(1)
+    print(0)
+    print("Z")
+    return 0
+
+fn count_lines(src: []i32, i: i32, n: i32, remain: i32) -> i32
+    decreases remain
+    if i >= n
+        return 0
+    let next: i32 = skip_line(src, i, n)
+    return 1 + count_lines(src, next, n, remain - 1)
+
+fn skip_line(src: []i32, i: i32, n: i32) -> i32
+    let end: i32 = line_end(src, i, n, n - i + 1)
+    return skip_break(src, end, n)
+
+fn line_end(src: []i32, i: i32, n: i32, remain: i32) -> i32
+    decreases remain
+    if i >= n
+        return n
+    if is_break(src[i])
+        return i
+    return line_end(src, i + 1, n, remain - 1)
+
+fn skip_break(src: []i32, i: i32, n: i32) -> i32
+    if i >= n
+        return n
+    if src[i] == 13
+        if i + 1 < n
+            if src[i + 1] == 10
+                return i + 2
+        return i + 1
+    if is_break(src[i])
+        return i + 1
+    return i
+
+fn is_break(cp: i32) -> bool
+    if cp == 10
+        return true
+    if cp == 13
+        return true
+    if cp == 11
+        return true
+    if cp == 12
+        return true
+    if cp == 28
+        return true
+    if cp == 29
+        return true
+    if cp == 30
+        return true
+    if cp == 133
+        return true
+    if cp == 8232
+        return true
+    if cp == 8233
+        return true
+    return false
+
+fn scan_level(src: []i32, i: i32, line: i32, nlines: i32, level: i32, fuel: i32) -> Scan
+    decreases fuel
+    if fuel <= 0
+        return fail_scan(i, line, 0)
+    if line > nlines
+        return Scan { i: i, line: line, indent: 0, done: true, err: false }
+    let n: i32 = len(src)
+    let end: i32 = line_end(src, i, n, n - i + 1)
+    let next: i32 = skip_break(src, end, n)
+    let tab_at: i32 = find_tab(src, i, end, end - i + 1)
+    if tab_at >= 0
+        return emit_err(line, tab_at - i + 1, 1, 0, src, 0, 0)
+    let code_end: i32 = rstrip_spaces(src, i, comment_end(src, i, end, false, end - i + 1))
+    if only_spaces(src, i, code_end, code_end - i + 1)
+        return scan_level(src, next, line + 1, nlines, level, fuel - 1)
+    let indent: i32 = leading_spaces(src, i, code_end, 0, code_end - i + 1)
+    if indent > level
+        print("T")
+        print("indent")
+        print(line)
+        print(indent + 1)
+        print(0)
+        let inner: Scan = scan_level(src, i, line, nlines, indent, fuel - 1)
+        if inner.err
+            return inner
+        if inner.done
+            print("T")
+            print("dedent")
+            let end_line: i32 = nlines
+            if nlines == 0
+                end_line = 1
+            print(end_line)
+            print(1)
+            print(0)
+            return inner
+        if inner.indent == level
+            print("T")
+            print("dedent")
+            print(inner.line)
+            print(inner.indent + 1)
+            print(0)
+            return scan_level(src, inner.i, inner.line, nlines, level, fuel - 1)
+        if inner.indent < level
+            print("T")
+            print("dedent")
+            print(inner.line)
+            print(inner.indent + 1)
+            print(0)
+            return inner
+        return emit_err(inner.line, inner.indent + 1, 2, 0, src, 0, 0)
+    if indent < level
+        return Scan { i: i, line: line, indent: indent, done: false, err: false }
+    let tok_err: i32 = tokenize_line(src, i + indent, code_end, line, i, code_end - i + 1)
+    if tok_err != 0
+        return fail_scan(i, line, indent)
+    print("T")
+    print("newline")
+    print(line)
+    print(code_end - i + 1)
+    print(0)
+    return scan_level(src, next, line + 1, nlines, level, fuel - 1)
+
+fn fail_scan(i: i32, line: i32, indent: i32) -> Scan
+    return Scan { i: i, line: line, indent: indent, done: false, err: true }
+
+fn emit_err(line: i32, col: i32, code: i32, payload: i32, src: []i32, start: i32, end: i32) -> Scan
+    print("E")
+    print(line)
+    print(col)
+    print(code)
+    if code == 4
+        print(payload)
+    if code == 6
+        print(payload)
+    if code == 5
+        let unused: i32 = print_range(src, start, end, end - start + 1)
+    return fail_scan(start, line, 0)
+
+fn find_tab(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return 0 - 1
+    if src[i] == 9
+        return i
+    return find_tab(src, i + 1, end, remain - 1)
+
+fn comment_end(src: []i32, i: i32, end: i32, in_string: bool, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return end
+    if in_string
+        if src[i] == 92
+            if i + 1 < end
+                return comment_end(src, i + 2, end, true, remain - 1)
+        if src[i] == 34
+            return comment_end(src, i + 1, end, false, remain - 1)
+        return comment_end(src, i + 1, end, true, remain - 1)
+    if src[i] == 34
+        return comment_end(src, i + 1, end, true, remain - 1)
+    if src[i] == 35
+        return i
+    return comment_end(src, i + 1, end, false, remain - 1)
+
+fn rstrip_spaces(src: []i32, start: i32, end: i32) -> i32
+    decreases end
+    if end <= start
+        return start
+    if src[end - 1] == 32
+        return rstrip_spaces(src, start, end - 1)
+    return end
+
+fn only_spaces(src: []i32, i: i32, end: i32, remain: i32) -> bool
+    decreases remain
+    if i >= end
+        return true
+    if src[i] != 32
+        return false
+    return only_spaces(src, i + 1, end, remain - 1)
+
+fn leading_spaces(src: []i32, i: i32, end: i32, n: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return n
+    if src[i] != 32
+        return n
+    return leading_spaces(src, i + 1, end, n + 1, remain - 1)
+
+fn tokenize_line(src: []i32, i: i32, end: i32, line: i32, line_start: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return 0
+    if src[i] == 32
+        return tokenize_line(src, i + 1, end, line, line_start, remain - 1)
+    let col: i32 = i - line_start + 1
+    if src[i] == 34
+        return scan_string(src, i, end, line, col, line_start, remain - 1)
+    if is_digit(src[i])
+        let stop: i32 = scan_digits(src, i + 1, end, end - i + 1)
+        let unused: i32 = emit_range("int", line, col, src, i, stop)
+        return tokenize_line(src, stop, end, line, line_start, remain - 1)
+    if src[i] == 92
+        return scan_escape(src, i, end, line, col, line_start, remain - 1)
+    if emit_unicode_op(src[i], line, col)
+        return tokenize_line(src, i + 1, end, line, line_start, remain - 1)
+    if is_ident_start(src[i])
+        let stop: i32 = scan_ident(src, i + 1, end, end - i + 1)
+        let unused: i32 = emit_ident(src, i, stop, line, col)
+        return tokenize_line(src, stop, end, line, line_start, remain - 1)
+    if i + 2 < end
+        if src[i] == 60
+            if src[i + 1] == 61
+                if src[i + 2] == 62
+                    let unused: i32 = emit_range("<=>", line, col, src, i, i + 3)
+                    return tokenize_line(src, i + 3, end, line, line_start, remain - 1)
+    if emit_two(src, i, end, line, col)
+        return tokenize_line(src, i + 2, end, line, line_start, remain - 1)
+    if emit_one(src[i], line, col)
+        return tokenize_line(src, i + 1, end, line, line_start, remain - 1)
+    if is_symbol_char(src[i])
+        let stop: i32 = scan_symbol(src, i + 1, end, end - i + 1)
+        let unused: i32 = emit_range("symbol", line, col, src, i, stop)
+        return tokenize_line(src, stop, end, line, line_start, remain - 1)
+    let ignored: Scan = emit_err(line, col, 6, src[i], src, 0, 0)
+    return 1
+
+fn scan_digits(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return end
+    if is_digit(src[i])
+        return scan_digits(src, i + 1, end, remain - 1)
+    return i
+
+fn scan_ident(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return end
+    if is_ident_continue(src[i])
+        return scan_ident(src, i + 1, end, remain - 1)
+    return i
+
+fn scan_symbol(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return end
+    if is_symbol_char(src[i])
+        return scan_symbol(src, i + 1, end, remain - 1)
+    return i
+
+fn scan_string(src: []i32, start: i32, end: i32, line: i32, col: i32, line_start: i32, remain: i32) -> i32
+    decreases remain
+    let stop: i32 = string_end(src, start + 1, end, end - start + 1)
+    if stop == 0 - 2
+        let bad_at: i32 = string_bad_escape(src, start + 1, end, end - start + 1)
+        let bad_col: i32 = bad_at - line_start + 1
+        let ignored: Scan = emit_err(line, bad_col, 4, src[bad_at], src, 0, 0)
+        return 1
+    if stop < 0
+        let ignored: Scan = emit_err(line, col, 3, 0, src, 0, 0)
+        return 1
+    print("T")
+    print("string")
+    print(line)
+    print(col)
+    let unused: i32 = print_decoded(src, start + 1, stop, stop - start + 1)
+    return tokenize_line(src, stop + 1, end, line, line_start, remain - 1)
+
+fn string_end(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return 0 - 1
+    if src[i] == 34
+        return i
+    if src[i] == 92
+        if i + 1 >= end
+            return 0 - 1
+        if !is_string_escape(src[i + 1])
+            return 0 - 2
+        return string_end(src, i + 2, end, remain - 1)
+    return string_end(src, i + 1, end, remain - 1)
+
+fn string_bad_escape(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return i
+    if src[i] == 92
+        if i + 1 < end
+            if !is_string_escape(src[i + 1])
+                return i + 1
+        return i
+    return string_bad_escape(src, i + 1, end, remain - 1)
+
+fn is_string_escape(cp: i32) -> bool
+    if cp == 110
+        return true
+    if cp == 116
+        return true
+    if cp == 92
+        return true
+    if cp == 34
+        return true
+    return false
+
+fn print_decoded(src: []i32, i: i32, stop: i32, remain: i32) -> i32
+    decreases remain
+    let n: i32 = decoded_len(src, i, stop, remain)
+    print(n)
+    let unused: i32 = print_decoded_cps(src, i, stop, remain)
+    return 0
+
+fn decoded_len(src: []i32, i: i32, stop: i32, remain: i32) -> i32
+    decreases remain
+    if i >= stop
+        return 0
+    if src[i] == 92
+        return 1 + decoded_len(src, i + 2, stop, remain - 1)
+    return 1 + decoded_len(src, i + 1, stop, remain - 1)
+
+fn print_decoded_cps(src: []i32, i: i32, stop: i32, remain: i32) -> i32
+    decreases remain
+    if i >= stop
+        return 0
+    if src[i] == 92
+        print(decode_escape(src[i + 1]))
+        return print_decoded_cps(src, i + 2, stop, remain - 1)
+    print(src[i])
+    return print_decoded_cps(src, i + 1, stop, remain - 1)
+
+fn decode_escape(cp: i32) -> i32
+    if cp == 110
+        return 10
+    if cp == 116
+        return 9
+    return cp
+
+fn scan_escape(src: []i32, i: i32, end: i32, line: i32, col: i32, line_start: i32, remain: i32) -> i32
+    decreases remain
+    if i + 9 < end
+        if match_mathbb(src, i + 1)
+            let unused: i32 = emit_range("Nat", line, col, src, i, i + 10)
+            return tokenize_line(src, i + 10, end, line, line_start, remain - 1)
+    let name_end: i32 = escape_name_end(src, i + 1, end)
+    if emit_input_escape(src, i, name_end, line, col)
+        return tokenize_line(src, name_end, end, line, line_start, remain - 1)
+    if name_end > i + 1
+        let ignored: Scan = emit_err(line, col, 5, 0, src, i + 1, name_end)
+        return 1
+    if i + 1 < end
+        let ignored: Scan = emit_err(line, col, 5, 0, src, i + 1, i + 2)
+        return 1
+    let ignored: Scan = emit_err(line, col, 5, 0, src, 0, 0)
+    return 1
+
+fn match_mathbb(src: []i32, i: i32) -> bool
+    if src[i] != 109
+        return false
+    if src[i + 1] != 97
+        return false
+    if src[i + 2] != 116
+        return false
+    if src[i + 3] != 104
+        return false
+    if src[i + 4] != 98
+        return false
+    if src[i + 5] != 98
+        return false
+    if src[i + 6] != 123
+        return false
+    if src[i + 7] != 78
+        return false
+    if src[i + 8] != 125
+        return false
+    return true
+
+fn escape_name_end(src: []i32, i: i32, end: i32) -> i32
+    if i >= end
+        return i
+    if !is_ident_start(src[i])
+        return i
+    return scan_ident(src, i + 1, end, end - i + 1)
+
+fn emit_input_escape(src: []i32, start: i32, name_end: i32, line: i32, col: i32) -> bool
+    if same_word(src, start + 1, name_end, [102, 111, 114, 97, 108, 108])
+        let unused: i32 = emit_range("forall", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [101, 120, 105, 115, 116, 115])
+        let unused: i32 = emit_range("exists", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [78, 97, 116])
+        let unused: i32 = emit_range("Nat", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [108, 97, 110, 100])
+        let unused: i32 = emit_range("&&", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [108, 111, 114])
+        let unused: i32 = emit_range("||", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [110, 101, 103])
+        let unused: i32 = emit_range("!", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [82, 105, 103, 104, 116, 97, 114, 114, 111, 119])
+        let unused: i32 = emit_range("=>", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [105, 109, 112, 108, 105, 101, 115])
+        let unused: i32 = emit_range("=>", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [105, 102, 102])
+        let unused: i32 = emit_range("<=>", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [108, 101])
+        let unused: i32 = emit_range("<=", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [103, 101])
+        let unused: i32 = emit_range(">=", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [110, 101])
+        let unused: i32 = emit_range("!=", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [116, 111])
+        let unused: i32 = emit_range("->", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [99, 111, 108, 111, 110, 101, 113, 113])
+        let unused: i32 = emit_range(":=", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [115, 117, 109])
+        let unused: i32 = emit_range("sum", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [112, 114, 111, 100])
+        let unused: i32 = emit_range("prod", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [109, 97, 120])
+        let unused: i32 = emit_range("max", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [109, 105, 110])
+        let unused: i32 = emit_range("min", line, col, src, start, name_end)
+        return true
+    if same_word(src, start + 1, name_end, [105, 110])
+        let unused: i32 = emit_range("in", line, col, src, start, name_end)
+        return true
+    return false
+
+fn emit_unicode_op(cp: i32, line: i32, col: i32) -> bool
+    if cp == 8594
+        let unused: i32 = emit_one_cp("->", line, col, cp)
+        return true
+    if cp == 8743
+        let unused: i32 = emit_one_cp("&&", line, col, cp)
+        return true
+    if cp == 8744
+        let unused: i32 = emit_one_cp("||", line, col, cp)
+        return true
+    if cp == 172
+        let unused: i32 = emit_one_cp("!", line, col, cp)
+        return true
+    if cp == 8800
+        let unused: i32 = emit_one_cp("!=", line, col, cp)
+        return true
+    if cp == 8804
+        let unused: i32 = emit_one_cp("<=", line, col, cp)
+        return true
+    if cp == 8805
+        let unused: i32 = emit_one_cp(">=", line, col, cp)
+        return true
+    if cp == 8658
+        let unused: i32 = emit_one_cp("=>", line, col, cp)
+        return true
+    if cp == 8660
+        let unused: i32 = emit_one_cp("<=>", line, col, cp)
+        return true
+    if cp == 8788
+        let unused: i32 = emit_one_cp(":=", line, col, cp)
+        return true
+    if cp == 8704
+        let unused: i32 = emit_one_cp("forall", line, col, cp)
+        return true
+    if cp == 8707
+        let unused: i32 = emit_one_cp("exists", line, col, cp)
+        return true
+    if cp == 8469
+        let unused: i32 = emit_one_cp("Nat", line, col, cp)
+        return true
+    if cp == 8721
+        let unused: i32 = emit_one_cp("sum", line, col, cp)
+        return true
+    if cp == 8719
+        let unused: i32 = emit_one_cp("prod", line, col, cp)
+        return true
+    if cp == 8712
+        let unused: i32 = emit_one_cp("in", line, col, cp)
+        return true
+    return false
+
+fn emit_two(src: []i32, i: i32, end: i32, line: i32, col: i32) -> bool
+    if i + 1 >= end
+        return false
+    let a: i32 = src[i]
+    let b: i32 = src[i + 1]
+    if a == 45
+        if b == 62
+            let unused: i32 = emit_range("->", line, col, src, i, i + 2)
+            return true
+    if a == 61
+        if b == 61
+            let unused: i32 = emit_range("==", line, col, src, i, i + 2)
+            return true
+        if b == 62
+            let unused: i32 = emit_range("=>", line, col, src, i, i + 2)
+            return true
+    if a == 33
+        if b == 61
+            let unused: i32 = emit_range("!=", line, col, src, i, i + 2)
+            return true
+    if a == 60
+        if b == 61
+            let unused: i32 = emit_range("<=", line, col, src, i, i + 2)
+            return true
+    if a == 62
+        if b == 61
+            let unused: i32 = emit_range(">=", line, col, src, i, i + 2)
+            return true
+    if a == 38
+        if b == 38
+            let unused: i32 = emit_range("&&", line, col, src, i, i + 2)
+            return true
+    if a == 124
+        if b == 124
+            let unused: i32 = emit_range("||", line, col, src, i, i + 2)
+            return true
+    if a == 58
+        if b == 61
+            let unused: i32 = emit_range(":=", line, col, src, i, i + 2)
+            return true
+    if a == 46
+        if b == 46
+            let unused: i32 = emit_range("..", line, col, src, i, i + 2)
+            return true
+    return false
+
+fn emit_one(cp: i32, line: i32, col: i32) -> bool
+    if cp == 40
+        let unused: i32 = emit_one_cp("(", line, col, cp)
+        return true
+    if cp == 41
+        let unused: i32 = emit_one_cp(")", line, col, cp)
+        return true
+    if cp == 58
+        let unused: i32 = emit_one_cp(":", line, col, cp)
+        return true
+    if cp == 44
+        let unused: i32 = emit_one_cp(",", line, col, cp)
+        return true
+    if cp == 61
+        let unused: i32 = emit_one_cp("=", line, col, cp)
+        return true
+    if cp == 43
+        let unused: i32 = emit_one_cp("+", line, col, cp)
+        return true
+    if cp == 45
+        let unused: i32 = emit_one_cp("-", line, col, cp)
+        return true
+    if cp == 42
+        let unused: i32 = emit_one_cp("*", line, col, cp)
+        return true
+    if cp == 47
+        let unused: i32 = emit_one_cp("/", line, col, cp)
+        return true
+    if cp == 37
+        let unused: i32 = emit_one_cp("%", line, col, cp)
+        return true
+    if cp == 33
+        let unused: i32 = emit_one_cp("!", line, col, cp)
+        return true
+    if cp == 60
+        let unused: i32 = emit_one_cp("<", line, col, cp)
+        return true
+    if cp == 62
+        let unused: i32 = emit_one_cp(">", line, col, cp)
+        return true
+    if cp == 46
+        let unused: i32 = emit_one_cp(".", line, col, cp)
+        return true
+    if cp == 91
+        let unused: i32 = emit_one_cp("[", line, col, cp)
+        return true
+    if cp == 93
+        let unused: i32 = emit_one_cp("]", line, col, cp)
+        return true
+    if cp == 123
+        let unused: i32 = emit_one_cp("{", line, col, cp)
+        return true
+    if cp == 125
+        let unused: i32 = emit_one_cp("}", line, col, cp)
+        return true
+    if cp == 63
+        let unused: i32 = emit_one_cp("?", line, col, cp)
+        return true
+    return false
+
+fn emit_ident(src: []i32, start: i32, end: i32, line: i32, col: i32) -> i32
+    if same_word(src, start, end, [109, 111, 100, 117, 108, 101])
+        let unused: i32 = emit_range("module", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [102, 110])
+        let unused: i32 = emit_range("fn", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [108, 101, 116])
+        let unused: i32 = emit_range("let", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [114, 101, 116, 117, 114, 110])
+        let unused: i32 = emit_range("return", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [105, 102])
+        let unused: i32 = emit_range("if", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [101, 108, 115, 101])
+        let unused: i32 = emit_range("else", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [119, 104, 105, 108, 101])
+        let unused: i32 = emit_range("while", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [117, 115, 101])
+        let unused: i32 = emit_range("use", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [116, 114, 117, 101])
+        let unused: i32 = emit_range("true", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [102, 97, 108, 115, 101])
+        let unused: i32 = emit_range("false", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [115, 116, 114, 117, 99, 116])
+        let unused: i32 = emit_range("struct", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [101, 110, 117, 109])
+        let unused: i32 = emit_range("enum", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [97, 120, 105, 111, 109])
+        let unused: i32 = emit_range("axiom", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [105, 110, 118, 97, 114, 105, 97, 110, 116])
+        let unused: i32 = emit_range("invariant", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [102, 111, 114, 97, 108, 108])
+        let unused: i32 = emit_range("forall", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [101, 120, 105, 115, 116, 115])
+        let unused: i32 = emit_range("exists", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [78, 97, 116])
+        let unused: i32 = emit_range("Nat", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [110, 111, 116, 97, 116, 105, 111, 110])
+        let unused: i32 = emit_range("notation", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [115, 117, 109])
+        let unused: i32 = emit_range("sum", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [112, 114, 111, 100])
+        let unused: i32 = emit_range("prod", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [109, 97, 120])
+        let unused: i32 = emit_range("max", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [109, 105, 110])
+        let unused: i32 = emit_range("min", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [102, 105, 114, 115, 116])
+        let unused: i32 = emit_range("first", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [105, 110])
+        let unused: i32 = emit_range("in", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [102, 111, 114, 101, 118, 101, 114])
+        let unused: i32 = emit_range("forever", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [101, 115, 99, 97, 112, 101])
+        let unused: i32 = emit_range("escape", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [100, 101, 99, 114, 101, 97, 115, 101, 115])
+        let unused: i32 = emit_range("decreases", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [110, 111, 110, 101])
+        let unused: i32 = emit_range("none", line, col, src, start, end)
+        return 0
+    if same_word(src, start, end, [101, 115, 99, 97, 112, 101, 115])
+        let unused: i32 = emit_range("escapes", line, col, src, start, end)
+        return 0
+    let unused: i32 = emit_range("ident", line, col, src, start, end)
+    return 0
+
+fn same_word(src: []i32, start: i32, end: i32, word: []i32) -> bool
+    if end - start != len(word)
+        return false
+    return same_from(src, start, word, 0, len(word) + 1)
+
+fn same_from(src: []i32, start: i32, word: []i32, i: i32, remain: i32) -> bool
+    decreases remain
+    if i >= len(word)
+        return true
+    if src[start + i] != word[i]
+        return false
+    return same_from(src, start, word, i + 1, remain - 1)
+
+fn emit_range(kind: string, line: i32, col: i32, src: []i32, start: i32, end: i32) -> i32
+    print("T")
+    print(kind)
+    print(line)
+    print(col)
+    let unused: i32 = print_range(src, start, end, end - start + 1)
+    return 0
+
+fn emit_one_cp(kind: string, line: i32, col: i32, cp: i32) -> i32
+    print("T")
+    print(kind)
+    print(line)
+    print(col)
+    print(1)
+    print(cp)
+    return 0
+
+fn print_range(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    print(end - i)
+    return print_cps(src, i, end, remain)
+
+fn print_cps(src: []i32, i: i32, end: i32, remain: i32) -> i32
+    decreases remain
+    if i >= end
+        return 0
+    print(src[i])
+    return print_cps(src, i + 1, end, remain - 1)
+
+fn is_digit(cp: i32) -> bool
+    if cp >= 48
+        if cp <= 57
+            return true
+    return false
+
+fn is_ident_start(cp: i32) -> bool
+    if cp == 95
+        return true
+    return is_alpha(cp)
+
+fn is_ident_continue(cp: i32) -> bool
+    if cp == 95
+        return true
+    return is_alnum(cp)
+
+fn is_alpha(cp: i32) -> bool
+    if cp >= 65
+        if cp <= 90
+            return true
+    if cp >= 97
+        if cp <= 122
+            return true
+    if cp == 233
+        return true
+    if cp == 945
+        return true
+    if cp == 8469
+        return true
+    if cp == 23383
+        return true
+    if cp == 28450
+        return true
+    if cp >= 19968
+        if cp <= 40959
+            return true
+    if cp >= 192
+        if cp <= 214
+            return true
+    if cp >= 216
+        if cp <= 246
+            return true
+    if cp >= 248
+        if cp <= 255
+            return true
+    if cp >= 913
+        if cp <= 937
+            return true
+    if cp >= 945
+        if cp <= 969
+            return true
+    return false
+
+fn is_alnum(cp: i32) -> bool
+    if is_alpha(cp)
+        return true
+    if is_digit(cp)
+        return true
+    if cp == 8547
+        return true
+    if cp == 9312
+        return true
+    return false
+
+fn is_space(cp: i32) -> bool
+    if cp == 32
+        return true
+    if cp == 9
+        return true
+    if cp == 10
+        return true
+    if cp == 11
+        return true
+    if cp == 12
+        return true
+    if cp == 13
+        return true
+    if cp == 160
+        return true
+    if cp >= 8192
+        if cp <= 8202
+            return true
+    if cp == 8232
+        return true
+    if cp == 8233
+        return true
+    if cp == 8239
+        return true
+    if cp == 8287
+        return true
+    if cp == 12288
+        return true
+    return false
+
+fn is_printable(cp: i32) -> bool
+    if cp < 32
+        return false
+    if cp >= 127
+        if cp <= 160
+            return false
+    if cp == 173
+        return false
+    if cp >= 8203
+        if cp <= 8207
+            return false
+    if cp >= 8232
+        if cp <= 8239
+            return false
+    if cp >= 8288
+        if cp <= 8303
+            return false
+    if cp == 65279
+        return false
+    return true
+
+fn is_one_char(cp: i32) -> bool
+    if cp == 40
+        return true
+    if cp == 41
+        return true
+    if cp == 58
+        return true
+    if cp == 44
+        return true
+    if cp == 61
+        return true
+    if cp == 43
+        return true
+    if cp == 45
+        return true
+    if cp == 42
+        return true
+    if cp == 47
+        return true
+    if cp == 37
+        return true
+    if cp == 33
+        return true
+    if cp == 60
+        return true
+    if cp == 62
+        return true
+    if cp == 46
+        return true
+    if cp == 91
+        return true
+    if cp == 93
+        return true
+    if cp == 123
+        return true
+    if cp == 125
+        return true
+    if cp == 63
+        return true
+    return false
+
+fn is_unicode_op(cp: i32) -> bool
+    if cp == 8594
+        return true
+    if cp == 8743
+        return true
+    if cp == 8744
+        return true
+    if cp == 172
+        return true
+    if cp == 8800
+        return true
+    if cp == 8804
+        return true
+    if cp == 8805
+        return true
+    if cp == 8658
+        return true
+    if cp == 8660
+        return true
+    if cp == 8788
+        return true
+    if cp == 8704
+        return true
+    if cp == 8707
+        return true
+    if cp == 8469
+        return true
+    if cp == 8721
+        return true
+    if cp == 8719
+        return true
+    if cp == 8712
+        return true
+    return false
+
+fn is_symbol_char(cp: i32) -> bool
+    if is_space(cp)
+        return false
+    if is_digit(cp)
+        return false
+    if is_ident_start(cp)
+        return false
+    if is_ident_continue(cp)
+        return false
+    if is_one_char(cp)
+        return false
+    if cp == 34
+        return false
+    if cp == 92
+        return false
+    if cp == 35
+        return false
+    if is_unicode_op(cp)
+        return false
+    return is_printable(cp)
