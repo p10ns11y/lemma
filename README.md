@@ -134,14 +134,14 @@ Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes
 
 The CI bench job compares those medians with `bench/baseline.json`. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample.
 
-The table below is from the CI bench job on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 10 runs. Times are milliseconds.
+The table below is from the CI bench job on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| calc | 1.281 | 0.211 | 30.049 | 0.649 | 0.568 |
-| hello | 0.272 | 0.049 | 28.177 | 0.634 | 0.558 |
-| range_sum | 0.369 | 0.064 | 29.232 | 0.732 | 0.658 |
-| shapes | 2.462 | 0.387 | 32.930 | 0.646 | 0.573 |
+| calc | 1.066 | 0.147 | 22.644 | 0.484 | 0.427 |
+| hello | 0.205 | 0.035 | 20.713 | 0.462 | 0.400 |
+| range_sum | 0.270 | 0.049 | 21.567 | 0.529 | 0.483 |
+| shapes | 1.883 | 0.319 | 24.151 | 0.452 | 0.372 |
 
 ```sh
 python3 bench/run
