@@ -32,7 +32,7 @@ Today `Nat` is only a specification type. `verify` treats `Nat` as `i32`. Negati
 
 ## check-contract
 
-`lemma check-contract <spec.lmi> --facts <facts.json>` evaluates every `invariant` over finite facts. The Python front end accepts these interface extensions, which Stage-0 does not yet parse:
+`lemma check-contract <spec.lmi> --facts <facts.json>` evaluates every `invariant` over finite facts. `lemma check-contract <spec.lmi> --program <module.lm>` checks invariants about program functions. The Python front end accepts these interface extensions, which Stage-0 does not yet parse:
 
 - `domain Name` declares a finite domain type. The name is an identifier, not a reserved word. `domain Name may_be_empty` allows that domain to have no members in the facts file.
 - An interface `fn` may take domain parameters and return `Nat` or `Bool`. `Bool` is the specification spelling of `bool`.
@@ -52,7 +52,19 @@ The facts file is a JSON object:
 
 `domains` maps each domain type to its member strings. `facts` maps each fact function to rows of argument lists and values. `Nat` values are JSON integers that are zero or greater. `Bool` values are JSON `true` or `false`. Every used fact needs a row for every combination of domain members. An empty domain is a facts error unless the interface declares `domain Name may_be_empty`. Over an allowed empty domain, `forall` holds and `exists` fails.
 
-Exit 0 prints `holds over facts`. Exit 1 prints one line per failed invariant: the name and the `forall` binding, or `no witness exists in the domain` for `exists`. Exit 2 reports a missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty`. Those cases are errors. Later PRs add bounded testing and MiniZinc for invariants over program functions, and fact extractors for the emitted C and the binary.
+Exit 0 prints `holds over facts`. Exit 1 prints one line per failed invariant: the name and the `forall` binding, or `no witness exists in the domain` for `exists`. Exit 2 reports a missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty`. Those cases are errors. Later PRs add fact extractors for the emitted C and the binary.
+
+### Program functions
+
+`lemma check-contract <spec.lmi> --program <module.lm>` reads optional `--config PATH` and otherwise uses `contracts/check-contract.json`. Quantifiers may range over `i32`, `Nat`, or `Bool`. Program-mode `Nat` is `0..2147483647`. `i32` is `-2147483648..2147483647`.
+
+The MiniZinc step translates the negation of a supported invariant. A function is supported when its body is pure arithmetic and boolean code: `let`, assignment, `if`, `return`, and calls to other supported functions. Loops, folds, slices, and other calls are unsupported. The solver is the pinned MiniZinc 2.11.1 release with the bundled OR Tools CP-SAT backend. `scripts/install_minizinc.sh` checks the SHA-256 digest in `third_party/minizinc/2.11.1-linux-x86_64.sha256`. UNSAT prints `proven (bounded domain, MiniZinc 2.11.1)`. SAT prints `counterexample` and the values, then exits 1. A timeout, a missing solver, or an unsupported construct falls back to bounded testing.
+
+`proven` means the invariant holds over the modelled domain and the modelled semantics only. It is not a proof of the emitted machine code.
+
+Ordinary `+`, `-`, `*`, and unary `-` in emitted C are signed `int32_t` operations. This checker models the two's-complement wrap that `cc` produces for those operations, including `2147483647 + 1 == -2147483648`. `/` and `%` trap on a zero divisor and on `-2147483648 / -1` or `-2147483648 % -1`. MiniZinc excludes those trapping inputs. Fold `sum` and `prod` still trap on overflow in the emitted C; a body that uses a fold is unsupported for MiniZinc and is tested only in bounded mode.
+
+Bounded mode compiles the emitted C and runs every input in `-bounded_range..bounded_range` (and `0..bounded_range` for `Nat`), then `bounded_count` seeded random inputs. A failure prints `counterexample` and a shrunk binding. Success prints `tested (bounded)`, never `proven`.
 
 ## Breaking changes
 

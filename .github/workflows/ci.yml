@@ -19,6 +19,8 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+      - name: Install pinned MiniZinc 2.11.1
+        run: scripts/install_minizinc.sh
       - name: Install KaTeX
         working-directory: tests
         run: npm ci --ignore-scripts
@@ -50,6 +52,8 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+      - name: Install pinned MiniZinc 2.11.1
+        run: scripts/install_minizinc.sh
       - name: Run README command blocks
         run: python3 tests/run_readme.py
 
@@ -146,8 +150,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Show the C compiler
+        run: |
+          if ! command -v cc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y gcc
+          fi
+          cc --version
+      - name: Install pinned MiniZinc 2.11.1
+        run: scripts/install_minizinc.sh
       - name: Check the example contract
         run: ./lemma check-contract contracts/examples/lines.lmi --facts contracts/examples/lines.facts.json
+      - name: Check the example program contract
+        run: ./lemma check-contract contracts/examples/math.lmi --program contracts/examples/math.lm
 
   check-bin:
     runs-on: ubuntu-latest

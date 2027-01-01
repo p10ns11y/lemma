@@ -2565,6 +2565,198 @@ def test_check_contract_example() -> None:
     expect(proc.stdout.strip() == "holds over facts", proc.stdout)
 
 
+def _write_program_contract(tmp: Path, source: str, spec: str) -> tuple[Path, Path]:
+    module = "mod"
+    for line in source.splitlines():
+        if line.startswith("module "):
+            module = line.split()[1]
+            break
+    program = tmp / f"{module}.lm"
+    iface = tmp / f"{module}.lmi"
+    program.write_text(source, encoding="utf-8")
+    iface.write_text(spec, encoding="utf-8")
+    return iface, program
+
+
+def _run_program_contract(
+    spec: Path, program: Path, config: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    command = ["./lemma", "check-contract", str(spec), "--program", str(program)]
+    if config is not None:
+        command.extend(["--config", str(config)])
+    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+
+
+ADD_SOURCE = """module math
+
+fn add(a: i32, b: i32) -> i32
+    return a + b
+"""
+
+
+def test_check_contract_program_proven(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_zero: forall n: i32. add(n, 0) == n
+""",
+    )
+    proc = _run_program_contract(spec, program)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(
+        "add_zero: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
+        proc.stdout,
+    )
+
+
+def test_check_contract_program_minizinc_counterexample(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_one: forall n: i32. add(n, 1) == n
+""",
+    )
+    proc = _run_program_contract(spec, program)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("add_one: counterexample" in proc.stdout, proc.stdout)
+    expect("n=" in proc.stdout, proc.stdout)
+
+
+def test_check_contract_program_bounded_counterexample(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_one: forall n: i32. add(n, 1) == n
+""",
+    )
+    config = tmp / "tiny.json"
+    config.write_text(
+        '{"minizinc_timeout_ms": 1, "minizinc_solver": "cp-sat",'
+        ' "bounded_range": 4, "bounded_seed": 1, "bounded_count": 32}\n',
+        encoding="utf-8",
+    )
+    proc = _run_program_contract(spec, program, config)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("add_one: counterexample" in proc.stdout, proc.stdout)
+    expect("n=" in proc.stdout, proc.stdout)
+
+
+def test_check_contract_program_unsupported_fallback(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        """module fold
+
+fn total(n: i32) -> i32
+    return sum i in 0..n, 1
+""",
+        """module fold
+
+fn total(n: i32) -> i32
+
+invariant total_zero: total(0) == 0
+""",
+    )
+    proc = _run_program_contract(spec, program)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "total_zero: tested (bounded)", proc.stdout)
+
+
+def test_check_contract_program_timeout_fallback(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_zero: forall n: i32. add(n, 0) == n
+""",
+    )
+    config = tmp / "tiny.json"
+    config.write_text(
+        '{"minizinc_timeout_ms": 1, "minizinc_solver": "cp-sat",'
+        ' "bounded_range": 4, "bounded_seed": 1, "bounded_count": 32}\n',
+        encoding="utf-8",
+    )
+    proc = _run_program_contract(spec, program, config)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "add_zero: tested (bounded)", proc.stdout)
+
+
+def test_check_contract_program_overflow(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant add_increases: forall n: i32. add(n, 1) > n
+""",
+    )
+    proc = _run_program_contract(spec, program)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("add_increases: counterexample" in proc.stdout, proc.stdout)
+    expect("n=" in proc.stdout, proc.stdout)
+    wrapped = tmp / "wrap.c"
+    wrapped.write_text(
+        "#include <stdint.h>\n"
+        "#include <stdio.h>\n"
+        "int main(void) {\n"
+        "    int32_t n = 2147483647;\n"
+        '    printf("%d\\n", n + 1);\n'
+        "    return 0;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    binary = tmp / "wrap"
+    built = subprocess.run(
+        ["cc", "-std=c11", str(wrapped), "-o", str(binary)],
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout.strip() == "-2147483648", ran.stdout)
+
+
+def test_check_contract_program_example() -> None:
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/examples/math.lmi",
+            "--program",
+            "contracts/examples/math.lm",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(
+        "add_zero: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
+        proc.stdout,
+    )
+    expect(
+        "add_comm: proven (bounded domain, MiniZinc 2.11.1)" in proc.stdout,
+        proc.stdout,
+    )
+
+
 def main() -> int:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="lemma-test-") as directory:
@@ -2634,6 +2826,13 @@ def main() -> int:
             lambda: test_check_contract_empty_domain_allowed(tmp),
             lambda: test_domain_may_be_empty_roundtrip(tmp),
             lambda: test_check_contract_example(),
+            lambda: test_check_contract_program_proven(tmp),
+            lambda: test_check_contract_program_minizinc_counterexample(tmp),
+            lambda: test_check_contract_program_bounded_counterexample(tmp),
+            lambda: test_check_contract_program_unsupported_fallback(tmp),
+            lambda: test_check_contract_program_timeout_fallback(tmp),
+            lambda: test_check_contract_program_overflow(tmp),
+            lambda: test_check_contract_program_example(),
         ]
         for test in tests:
             try:
