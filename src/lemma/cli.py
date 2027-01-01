@@ -9,6 +9,7 @@ from lemma.escapes import emit_escapes
 from lemma.fmt import emit_fmt
 from lemma.latex import emit_latex
 from lemma.parse_dump import dump_parse
+from lemma.testrun import run_tests
 from lemma.teximport import emit_load
 from lemma.tokens import dump_tokens
 
@@ -41,6 +42,13 @@ def main(argv: list[str] | None = None) -> int:
     fmt.add_argument("file", help="source or interface file")
     escapes = sub.add_parser("escapes", help="list escape forms in a source file")
     escapes.add_argument("file", help="source file (.lm)")
+    test_cmd = sub.add_parser("test", help="run test_* functions in .lm files")
+    test_cmd.add_argument("paths", nargs="*", help="files or directories (default: .)")
+    test_cmd.add_argument(
+        "--filter",
+        dest="filter_pattern",
+        help="run tests whose path or name contains this pattern",
+    )
     args = parser.parse_args(argv)
     if args.command == "build":
         return build_program(args.file, args.output, emit_c_path=args.emit_c)
@@ -56,4 +64,6 @@ def main(argv: list[str] | None = None) -> int:
         return emit_fmt(args.file)
     if args.command == "escapes":
         return emit_escapes(args.file)
+    if args.command == "test":
+        return run_tests(args.paths, args.filter_pattern)
     return 1

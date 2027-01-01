@@ -27,7 +27,7 @@ A `.lmi` file holds public signatures, `axiom` and `invariant` contracts, and `n
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, and `escapes`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
+The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
 
 1. Build and run the hello program.
 
@@ -127,6 +127,29 @@ rm -rf "$work"
 ```
 
 Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes that temporary C.
+
+## Test runner
+
+`lemma test` finds `fn test_*() -> bool` functions, builds one binary per file through the C backend, compiles with `cc`, runs each test, and reports pass, fail, and time.
+
+```mermaid
+flowchart LR
+  D["discover test_*"] --> E["emit C"]
+  E --> C["cc"]
+  C --> R["run"]
+  R --> P["report"]
+```
+
+A test is a function whose name starts with `test_`, takes no parameters, and returns `bool`. The runner looks in `.lm` files. A directory walk skips `stage0`, `.git`, and `node_modules`. A parse or read error in a discovered file is a failure. A file may omit `main`; the runner supplies `fn main() -> i32` for `verify`. Each file becomes one binary whose `main` reads the test name from `argv` and returns 0 for `true` or 1 for `false`. `--filter <pattern>` keeps tests whose path or name contains the pattern. Any failure, including a build error, makes `lemma test` exit non-zero.
+
+```sh
+./lemma test tests/lm/pass.lm
+./lemma test tests/lm/pass.lm --filter test_add
+if ./lemma test tests/lm/fail.lm; then
+  echo "tests/lm/fail.lm passed" >&2
+  exit 1
+fi
+```
 
 ## Benchmarks
 

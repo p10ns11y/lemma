@@ -1,0 +1,4 @@
+module fail
+
+fn test_false() -> bool
+    return false
