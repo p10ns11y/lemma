@@ -107,7 +107,7 @@ Why: `lemma0` is the Rust seed. Today it lexes and parses. Checking and C emissi
 
 ## Test runner
 
-`lemma test` finds `fn test_*() -> bool` functions, builds each one through the C backend, compiles with `cc`, runs the binary, and reports pass, fail, and time.
+`lemma test` finds `fn test_*() -> bool` functions, builds one binary per file through the C backend, compiles with `cc`, runs each test, and reports pass, fail, and time.
 
 ```mermaid
 flowchart LR
@@ -117,7 +117,7 @@ flowchart LR
   R --> P["report"]
 ```
 
-A test is a function whose name starts with `test_`, takes no parameters, and returns `bool`. The runner looks in `.lm` files. A directory walk skips `stage0`, `.git`, and `node_modules`. A file may omit `main`; the runner supplies `fn main() -> i32` for `verify`. For each test it rewrites `main` so a `true` result exits 0 and a `false` result exits 1. `--filter <pattern>` keeps tests whose path or name contains the pattern. Any failure, including a build error, makes `lemma test` exit non-zero.
+A test is a function whose name starts with `test_`, takes no parameters, and returns `bool`. The runner looks in `.lm` files. A directory walk skips `stage0`, `.git`, and `node_modules`. A parse or read error in a discovered file is a failure. A file may omit `main`; the runner supplies `fn main() -> i32` for `verify`. Each file becomes one binary whose `main` reads the test name from `argv` and returns 0 for `true` or 1 for `false`. `--filter <pattern>` keeps tests whose path or name contains the pattern. Any failure, including a build error, makes `lemma test` exit non-zero.
 
 ```sh
 ./lemma test tests/lm/pass.lm
