@@ -39,7 +39,7 @@ rm -f hello
 
 | Domain | What Lemma gives | Status | See |
 | --- | --- | --- | --- |
-| Checked arithmetic and business rules in C libraries | Overflow traps in emitted C, and `check-contract` over facts | works today | [check-contract](docs/check-contract.md) |
+| Checked arithmetic and business rules in C libraries | `check-contract` over facts, and overflow traps in `sum` and `prod` folds. Plain `+`, `-` and `*` do not trap yet | works today | [check-contract](docs/check-contract.md) |
 | Contracts for generated C that follows write-legible-c | A `.lmi` contract beside generated C | in progress | [write-legible-c](https://github.com/7etsuo/write-legible-c) |
 | Machine-code safety checks on binaries | `check-bin` and the zerolang leaf report | works today | [check-bin](docs/check-bin.md), [zerolang](docs/zerolang.md) |
 | Solver-backed checks for hard constraint problems through MiniZinc | Invariants over program functions | in progress | [#34](https://github.com/p10ns11y/lemma/pull/34) |
