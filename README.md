@@ -155,16 +155,21 @@ fi
 
 `python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table.
 
-The CI bench job compares those medians with `bench/baseline.json`. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample.
+The CI bench job compares those medians with `bench/baseline.json`. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample. `mix_points` uses runtime floors of 15.60 ms and 12.17 ms, each 10% of that program's CI median, so the regression check stays meaningful at that size.
 
-The table below is from the CI bench job on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
+The cc noise floor of 13.7 ms on a median of about 30 ms hides cc changes below roughly 45%. That is accepted because cc is not ours.
+
+The table below is from the CI bench job on 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| calc | 1.066 | 0.147 | 22.644 | 0.484 | 0.427 |
-| hello | 0.205 | 0.035 | 20.713 | 0.462 | 0.400 |
-| range_sum | 0.270 | 0.049 | 21.567 | 0.529 | 0.483 |
-| shapes | 1.883 | 0.319 | 24.151 | 0.452 | 0.372 |
+| calc | 1.591 | 0.286 | 32.843 | 0.671 | 0.506 |
+| hello | 0.383 | 0.070 | 31.015 | 0.682 | 0.496 |
+| mix_points | 1.192 | 0.221 | 35.230 | 155.924 | 121.688 |
+| range_sum | 0.479 | 0.088 | 31.590 | 0.792 | 0.623 |
+| shapes | 2.870 | 0.529 | 35.874 | 0.649 | 0.497 |
+
+`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824`. Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281.
 
 ```sh
 python3 bench/run

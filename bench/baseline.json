@@ -1,41 +1,49 @@
 {
-  "commit": "286cdbab9c43351e6b4821f23e3689221bc9cceb",
+  "commit": "f1c3a16c30d256fb344a328fd5ee60a443f215b5",
   "date": "2027-01-01",
   "machine_class": "Linux x86_64, 4 CPU",
-  "runs": 10,
+  "runs": 31,
   "compiler": "cc",
   "programs": [
     {
       "name": "calc",
-      "front_end_ms": 1.281,
-      "check_ms": 0.211,
-      "cc_ms": 30.049,
-      "runtime_ms": 0.649,
-      "c_runtime_ms": 0.568
+      "front_end_ms": 1.591,
+      "check_ms": 0.286,
+      "cc_ms": 32.843,
+      "runtime_ms": 0.671,
+      "c_runtime_ms": 0.506
     },
     {
       "name": "hello",
-      "front_end_ms": 0.272,
-      "check_ms": 0.049,
-      "cc_ms": 28.177,
-      "runtime_ms": 0.634,
-      "c_runtime_ms": 0.558
+      "front_end_ms": 0.383,
+      "check_ms": 0.070,
+      "cc_ms": 31.015,
+      "runtime_ms": 0.682,
+      "c_runtime_ms": 0.496
+    },
+    {
+      "name": "mix_points",
+      "front_end_ms": 1.192,
+      "check_ms": 0.221,
+      "cc_ms": 35.230,
+      "runtime_ms": 155.924,
+      "c_runtime_ms": 121.688
     },
     {
       "name": "range_sum",
-      "front_end_ms": 0.369,
-      "check_ms": 0.064,
-      "cc_ms": 29.232,
-      "runtime_ms": 0.732,
-      "c_runtime_ms": 0.658
+      "front_end_ms": 0.479,
+      "check_ms": 0.088,
+      "cc_ms": 31.590,
+      "runtime_ms": 0.792,
+      "c_runtime_ms": 0.623
     },
     {
       "name": "shapes",
-      "front_end_ms": 2.462,
-      "check_ms": 0.387,
-      "cc_ms": 32.930,
-      "runtime_ms": 0.646,
-      "c_runtime_ms": 0.573
+      "front_end_ms": 2.870,
+      "check_ms": 0.529,
+      "cc_ms": 35.874,
+      "runtime_ms": 0.649,
+      "c_runtime_ms": 0.497
     }
   ]
 }
