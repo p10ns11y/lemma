@@ -111,11 +111,15 @@ def load_config() -> dict[str, object]:
         raise SystemExit("bench/config.json: runs must be at least 1")
     if threshold <= 0:
         raise SystemExit("bench/config.json: threshold must be positive")
+    ratio_floor = float(data.get("ratio_min_c_runtime_ms", 0.0))
+    if ratio_floor < 0:
+        raise SystemExit("bench/config.json: ratio_min_c_runtime_ms must not be negative")
     if calibration_iterations < 1:
         raise SystemExit("bench/config.json: calibration_iterations must be at least 1")
     return {
         "runs": runs,
         "threshold": threshold,
+        "ratio_min_c_runtime_ms": ratio_floor,
         "calibration_iterations": calibration_iterations,
         "noise_floor_ms": floors,
         "program_noise_floor_ms": program_floors,
@@ -412,8 +416,21 @@ def regressions(
     baseline: dict[str, object],
     threshold: float,
     profile: str = "O0",
+    min_c_runtime_ms: float = 0.0,
 ) -> list[str]:
-    now = current_ratios(profile_programs(current, profile), calibration_ms_of(current))
+    """Ratio rises past the threshold.
+
+    lemma_over_c counts only when this run's hand-written C runtime is at least
+    min_c_runtime_ms: below that, process start-up dominates both runtimes and
+    the ratio stays in the report without failing the job.
+    """
+    current_programs = profile_programs(current, profile)
+    now = current_ratios(current_programs, calibration_ms_of(current))
+    c_runtime = {
+        str(program["name"]): float(program["c_runtime_ms"])
+        for program in current_programs
+        if isinstance(program, dict)
+    }
     old = baseline_ratios(profile_programs(baseline, profile))
     found: list[str] = []
     limit = 1.0 + threshold
@@ -423,6 +440,8 @@ def regressions(
             found.append(f"{prefix}{name}: missing from this run")
             continue
         for metric in RATIO_METRICS:
+            if metric == "lemma_over_c" and c_runtime[name] < min_c_runtime_ms:
+                continue
             baseline_ratio = previous[metric]
             current_ratio = now[name][metric]
             if baseline_ratio <= 0:
@@ -441,12 +460,12 @@ def profile_regressions(
     threshold: float,
     config: dict[str, object] | None = None,
 ) -> list[str]:
-    del config
-    found = regressions(current, baseline, threshold, "O0")
+    floor = float((config or {}).get("ratio_min_c_runtime_ms", 0.0))
+    found = regressions(current, baseline, threshold, "O0", floor)
     baseline_profiles = baseline.get("profiles")
     if not isinstance(baseline_profiles, dict) or "O2" not in baseline_profiles:
         return found
-    found.extend(regressions(current, baseline, threshold, "O2"))
+    found.extend(regressions(current, baseline, threshold, "O2", floor))
     return found
 
 
