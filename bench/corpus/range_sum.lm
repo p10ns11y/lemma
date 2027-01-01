@@ -1,0 +1,6 @@
+module range_sum
+
+fn main() -> i32
+    let total: i32 = ∑ i ∈ 0..100000, 1
+    print(total)
+    return 0

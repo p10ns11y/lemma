@@ -14,8 +14,19 @@ from lemma.check import verify
 from lemma.emit import emit_c
 from lemma.load import load_program
 
+C_FLAGS = (
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-Wno-unused-function",
+    "-Wno-unused-variable",
+    "-Wno-unused-parameter",
+)
 
-def build_program(entry: str, output: str) -> int:
+def build_program(
+    entry: str, output: str, emit_c_path: str | None = None
+) -> int:
     loaded = load_program(entry)
     diagnostics = list(loaded.diagnostics)
     if loaded.program is not None and not diagnostics:
@@ -26,7 +37,16 @@ def build_program(entry: str, output: str) -> int:
         return 1
     if loaded.program is None:
         return 1
-    return compile_c(emit_c(loaded.program), Path(output))
+    source = emit_c(loaded.program)
+    if emit_c_path is not None:
+        keep = Path(emit_c_path)
+        try:
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            keep.write_text(source, encoding="utf-8")
+        except OSError as err:
+            print(f"error: cannot write C to {emit_c_path}: {err}", file=sys.stderr)
+            return 1
+    return compile_c(source, Path(output))
 
 
 def compile_c(source: str, output: Path) -> int:
@@ -45,13 +65,7 @@ def compile_c(source: str, output: Path) -> int:
             c_path.write_text(source, encoding="utf-8")
             command = [
                 compiler,
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-Wno-unused-function",
-                "-Wno-unused-variable",
-                "-Wno-unused-parameter",
+                *C_FLAGS,
                 "-o",
                 str(tmp_bin),
                 str(c_path),

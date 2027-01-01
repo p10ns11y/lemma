@@ -1,6 +1,17 @@
 # Lemma
 
+```mermaid
+flowchart LR
+  SRC[".lm source"] --> FE["front end"]
+  FE --> CHECK["check"]
+  CHECK --> EMIT["C emit"]
+  EMIT --> CC["cc"]
+  CC --> RUN["run"]
+```
+
 Lemma is a general-purpose verified language. Its first use is the kingsparrow stack. Source files use `.lm`. Interface files use `.lmi`.
+
+The compile pipeline is: the front end loads and parses, `check` runs `verify`, the compiler emits C, `cc` builds a binary, and the binary runs.
 
 The North Star intent is [visualizer #113](https://github.com/p10ns11y/visualizer/issues/113). The staged compiler roadmap is [lemma #2](https://github.com/p10ns11y/lemma/issues/2). LaTeX input is [lemma #7](https://github.com/p10ns11y/lemma/issues/7). Bootstrap without a long-lived intermediate compiler is [lemma #11](https://github.com/p10ns11y/lemma/issues/11).
 
@@ -16,7 +27,7 @@ A `.lmi` file holds public signatures, `axiom` and `invariant` contracts, and `n
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, and `escapes`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error.
+The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, and `escapes`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
 
 1. Build and run the hello program.
 
@@ -104,6 +115,37 @@ cargo build --release
 ```
 
 Why: `lemma0` is the Rust seed. Today it lexes and parses. Checking and C emission stay in the Python compiler.
+
+9. Keep the generated C.
+
+```sh
+work=$(mktemp -d)
+./lemma build examples/hello.lm -o "$work/hello" --emit-c "$work/hello.c"
+test -s "$work/hello.c"
+"$work/hello"
+rm -rf "$work"
+```
+
+Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes that temporary C.
+
+## Benchmarks
+
+`python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table.
+
+The table below is from an actual run on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 10 runs. Times are milliseconds.
+
+| Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| calc | 1.785 | 0.266 | 49.500 | 0.624 | 0.576 |
+| hello | 0.309 | 0.044 | 45.682 | 0.521 | 0.461 |
+| range_sum | 0.406 | 0.062 | 43.781 | 0.691 | 0.573 |
+| shapes | 2.409 | 0.362 | 45.177 | 0.548 | 0.466 |
+
+```sh
+python3 bench/run
+```
+
+Why: this records compile and runtime medians for the corpus.
 
 ## What Lemma solves better
 

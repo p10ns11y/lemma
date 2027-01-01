@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Measure Lemma front-end, check, cc, and runtime against hand-written C."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from lemma.ast import Program
+from lemma.build import C_FLAGS
+from lemma.check import verify
+from lemma.emit import emit_c
+from lemma.load import load_program
+
+CONFIG_PATH = ROOT / "bench" / "config.json"
+CORPUS = ROOT / "bench" / "corpus"
+BASELINE_PATH = ROOT / "bench" / "baseline.json"
+DEFAULT_JSON = ROOT / "bench" / "results.json"
+DEFAULT_MARKDOWN = ROOT / "bench" / "results.md"
+METRICS = ("front_end_ms", "check_ms", "cc_ms", "runtime_ms", "c_runtime_ms")
+
+
+def load_config() -> dict[str, float | int]:
+    data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    runs = int(data["runs"])
+    threshold = float(data["threshold"])
+    if runs < 1:
+        raise SystemExit("bench/config.json: runs must be at least 1")
+    if threshold <= 0:
+        raise SystemExit("bench/config.json: threshold must be positive")
+    return {"runs": runs, "threshold": threshold}
+
+
+def machine_class() -> str:
+    cpu_count = os.cpu_count() or 0
+    system = platform.system()
+    machine = platform.machine()
+    return f"{system} {machine}, {cpu_count} CPU"
+
+
+def compiler_path() -> str:
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if compiler is None:
+        raise SystemExit("error: C compiler not found")
+    return compiler
+
+
+def programs() -> list[tuple[str, Path, Path]]:
+    found: list[tuple[str, Path, Path]] = []
+    for c_path in sorted(CORPUS.glob("*.c")):
+        lm_path = c_path.with_suffix(".lm")
+        if lm_path.is_file():
+            found.append((c_path.stem, lm_path, c_path))
+    if not found:
+        raise SystemExit("bench/corpus has no lemma program with a C equivalent")
+    return found
+
+
+def median_ms(samples: list[float]) -> float:
+    return statistics.median(samples) * 1000.0
+
+
+def time_call(fn: Callable[[], object]) -> float:
+    start = time.perf_counter()
+    fn()
+    return time.perf_counter() - start
+
+
+def compile_c_file(compiler: str, source: Path, output: Path) -> None:
+    command = [compiler, *C_FLAGS, "-o", str(output), str(source)]
+    proc = subprocess.run(command, capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit(f"cc failed for {source.name}: {proc.stderr.strip()}")
+
+
+def run_binary(path: Path) -> str:
+    proc = subprocess.run([str(path)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise SystemExit(f"{path.name} exited {proc.returncode}: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def front_end(entry: Path) -> str:
+    loaded = load_program(str(entry))
+    if loaded.program is None or loaded.diagnostics:
+        raise SystemExit(f"load failed for {entry.name}")
+    diagnostics = verify(loaded.program)
+    if diagnostics:
+        raise SystemExit(f"verify failed for {entry.name}")
+    return emit_c(loaded.program)
+
+
+def load_checked(entry: Path) -> Program:
+    loaded = load_program(str(entry))
+    if loaded.program is None or loaded.diagnostics:
+        raise SystemExit(f"load failed for {entry.name}")
+    return loaded.program
+
+
+def check_only(program: Program) -> None:
+    diagnostics = verify(program)
+    if diagnostics:
+        raise SystemExit("verify failed")
+
+
+def measure_program(
+    name: str,
+    lm_path: Path,
+    c_path: Path,
+    compiler: str,
+    runs: int,
+    work: Path,
+) -> dict[str, object]:
+    generated = work / f"{name}.generated.c"
+    lemma_bin = work / f"{name}.lemma"
+    hand_bin = work / f"{name}.hand"
+
+    source_holder = {"text": ""}
+
+    def emit() -> None:
+        source_holder["text"] = front_end(lm_path)
+
+    emit()
+    generated.write_text(source_holder["text"], encoding="utf-8")
+    compile_c_file(compiler, generated, lemma_bin)
+    compile_c_file(compiler, c_path, hand_bin)
+    lemma_out = run_binary(lemma_bin)
+    hand_out = run_binary(hand_bin)
+    if lemma_out != hand_out:
+        raise SystemExit(
+            f"{name}: Lemma output {lemma_out!r} differs from C output {hand_out!r}"
+        )
+
+    checked = load_checked(lm_path)
+    check_only(checked)
+
+    front_end_samples: list[float] = []
+    check_samples: list[float] = []
+    cc_samples: list[float] = []
+    runtime_samples: list[float] = []
+    c_runtime_samples: list[float] = []
+
+    for _ in range(runs):
+        front_end_samples.append(time_call(emit))
+        generated.write_text(source_holder["text"], encoding="utf-8")
+        check_samples.append(time_call(lambda program=checked: check_only(program)))
+        cc_samples.append(
+            time_call(
+                lambda src=generated, out=lemma_bin: compile_c_file(
+                    compiler, src, out
+                )
+            )
+        )
+        runtime_samples.append(time_call(lambda path=lemma_bin: run_binary(path)))
+        c_runtime_samples.append(time_call(lambda path=hand_bin: run_binary(path)))
+
+    return {
+        "name": name,
+        "front_end_ms": median_ms(front_end_samples),
+        "check_ms": median_ms(check_samples),
+        "cc_ms": median_ms(cc_samples),
+        "runtime_ms": median_ms(runtime_samples),
+        "c_runtime_ms": median_ms(c_runtime_samples),
+        "stdout": lemma_out,
+    }
+
+
+def markdown_table(results: dict[str, object]) -> str:
+    lines = [
+        "| Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for program in results["programs"]:
+        lines.append(
+            "| {name} | {front_end_ms:.3f} | {check_ms:.3f} | {cc_ms:.3f} | "
+            "{runtime_ms:.3f} | {c_runtime_ms:.3f} |".format(**program)
+        )
+    return "\n".join(lines) + "\n"
+
+
+def run_bench(runs: int) -> dict[str, object]:
+    compiler = compiler_path()
+    measured: list[dict[str, object]] = []
+    with tempfile.TemporaryDirectory(prefix="lemma-bench-") as directory:
+        work = Path(directory)
+        for name, lm_path, c_path in programs():
+            measured.append(
+                measure_program(name, lm_path, c_path, compiler, runs, work)
+            )
+    commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    return {
+        "commit": commit,
+        "date": date.today().isoformat(),
+        "machine_class": machine_class(),
+        "runs": runs,
+        "compiler": Path(compiler).name,
+        "programs": measured,
+    }
+
+
+def metric_map(results: dict[str, object]) -> dict[str, float]:
+    values: dict[str, float] = {}
+    for program in results["programs"]:
+        name = str(program["name"])
+        for metric in METRICS:
+            values[f"{name}.{metric}"] = float(program[metric])
+    return values
+
+
+def regressions(
+    current: dict[str, object], baseline: dict[str, object], threshold: float
+) -> list[str]:
+    now = metric_map(current)
+    old = metric_map(baseline)
+    found: list[str] = []
+    limit = 1.0 + threshold
+    for key, previous in old.items():
+        if key not in now:
+            found.append(f"{key}: missing from this run")
+            continue
+        if previous <= 0:
+            continue
+        if now[key] > previous * limit:
+            found.append(
+                f"{key}: {now[key]:.3f} ms > {previous:.3f} ms by more than "
+                f"{threshold:.0%}"
+            )
+    return found
+
+
+def write_outputs(results: dict[str, object], json_path: Path, markdown_path: Path) -> str:
+    table = markdown_table(results)
+    json_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    markdown_path.write_text(table, encoding="utf-8")
+    return table
+
+
+def check_baseline(results: dict[str, object], runs: int, threshold: float) -> int:
+    if not BASELINE_PATH.is_file():
+        print("no baseline exists; recorded this run and passed")
+        return 0
+    baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    first = regressions(results, baseline, threshold)
+    if not first:
+        print("medians are within the baseline threshold")
+        return 0
+    print("first run exceeded the baseline:")
+    for line in first:
+        print(f"  {line}")
+    print("confirmation rerun")
+    confirmed = run_bench(runs)
+    second = regressions(confirmed, baseline, threshold)
+    if not second:
+        print("confirmation rerun is within the baseline threshold")
+        return 0
+    print("confirmation rerun also exceeded the baseline:")
+    for line in second:
+        print(f"  {line}")
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="bench/run")
+    parser.add_argument("--json", type=Path, default=DEFAULT_JSON)
+    parser.add_argument("--markdown", type=Path, default=DEFAULT_MARKDOWN)
+    parser.add_argument(
+        "--check-baseline",
+        action="store_true",
+        help="compare medians with bench/baseline.json when that file exists",
+    )
+    args = parser.parse_args(argv)
+    config = load_config()
+    runs = int(config["runs"])
+    threshold = float(config["threshold"])
+    results = run_bench(runs)
+    table = write_outputs(results, args.json, args.markdown)
+    print(f"machine class: {results['machine_class']}")
+    print(f"date: {results['date']}")
+    print(f"runs: {runs}")
+    print(table, end="")
+    if args.check_baseline:
+        return check_baseline(results, runs, threshold)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

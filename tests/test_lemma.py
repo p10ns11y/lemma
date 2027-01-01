@@ -1307,6 +1307,65 @@ def test_verify_seam() -> None:
     expect(diagnostic.message == "expected i32, found bool", diagnostic.message)
 
 
+def test_emit_c_keeps_generated_c(tmp: Path) -> None:
+    default_bin = tmp / "hello_default"
+    proc = compile_source("examples/hello.lm", default_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    expect(not (tmp / "hello_default.c").exists(), "default build wrote a C file")
+    leftover = list(tmp.glob("*.c"))
+    expect(leftover == [], f"default build left C files: {leftover}")
+
+    kept = tmp / "kept" / "hello.c"
+    kept_bin = tmp / "hello_kept"
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "build",
+            "examples/hello.lm",
+            "-o",
+            str(kept_bin),
+            "--emit-c",
+            str(kept),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    expect(kept.is_file(), "--emit-c did not write the C file")
+    source = kept.read_text(encoding="utf-8")
+    expect("#include <stdio.h>" in source, source[:80])
+    expect("hello" in source, source)
+    ran = run_binary(kept_bin)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "hello\n", repr(ran.stdout))
+
+    rebuilt = tmp / "hello_from_kept"
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    rebuilt_proc = subprocess.run(
+        [
+            compiler,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-unused-parameter",
+            "-o",
+            str(rebuilt),
+            str(kept),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    expect(rebuilt_proc.returncode == 0, rebuilt_proc.stderr)
+    ran = run_binary(rebuilt)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "hello\n", repr(ran.stdout))
+
+
 def test_hello_and_calc(tmp: Path) -> None:
     hello = tmp / "hello"
     proc = compile_source("examples/hello.lm", hello)
@@ -1742,6 +1801,7 @@ def main() -> int:
             lambda: test_tex_chain_10k(tmp),
             lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
+            lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
