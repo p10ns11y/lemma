@@ -136,7 +136,7 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             int32_t t_3;
             t_3 = lm_geom_manhattan(v_p);
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
-            t_2 = lm_add_i32(t_2, INT32_C(1));
+            t_2 = (t_2 + INT32_C(1));
         }
     }
     return (int32_t)(t_1);
