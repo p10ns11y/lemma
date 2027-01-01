@@ -23,6 +23,7 @@ from lemma.ast import (
     NoneLit,
     Range,
     Fold,
+    SpecQuant,
     Select,
     SliceLit,
     SpecDecl,
@@ -123,6 +124,7 @@ def module_key(module: Module) -> tuple[object, ...]:
         tuple(_enum_key(decl) for decl in module.enums),
         tuple(_notation_key(decl) for decl in module.notations),
         tuple(_spec_key(spec) for spec in module.specs),
+        tuple(decl.name for decl in (module.domains or [])),
     )
 
 
@@ -215,6 +217,13 @@ def expr_key(expr: Expr) -> tuple[object, ...]:
         return ("range", expr_key(expr.start), expr_key(expr.end))
     if isinstance(expr, Fold):
         return ("fold", expr.op, expr.name, expr_key(expr.domain), expr_key(expr.body))
+    if isinstance(expr, SpecQuant):
+        return (
+            "specquant",
+            expr.quantifier,
+            tuple((param.name, _type_key(param.type)) for param in expr.params),
+            expr_key(expr.body),
+        )
     if isinstance(expr, NoneLit):
         return ("none",)
     raise AssertionError(type(expr))

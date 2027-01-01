@@ -2229,6 +2229,219 @@ def test_issue13_parse_errors(tmp: Path) -> None:
         expect(re.search(rf"{re.escape(Path(path).name)}:\d+:\d+: error:", proc.stderr) is not None, proc.stderr)
 
 
+def _write_contract(tmp: Path, name: str, spec: str, facts: str) -> tuple[Path, Path]:
+    spec_path = tmp / f"{name}.lmi"
+    facts_path = tmp / f"{name}.facts.json"
+    spec_path.write_text(spec, encoding="utf-8")
+    facts_path.write_text(facts, encoding="utf-8")
+    return spec_path, facts_path
+
+
+def _run_contract(spec: Path, facts: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["./lemma", "check-contract", str(spec), "--facts", str(facts)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
+LINES_FACTS = """{
+  "domains": {"Fn": ["main", "helper"]},
+  "facts": {
+    "lines": [
+      {"args": ["main"], "value": 3},
+      {"args": ["helper"], "value": 1}
+    ]
+  }
+}
+"""
+
+CONN_FACTS = """{
+  "domains": {"Fn": ["main", "helper"]},
+  "facts": {
+    "ready": [
+      {"args": ["main"], "value": true},
+      {"args": ["helper"], "value": false}
+    ],
+    "lines": [
+      {"args": ["main"], "value": 3},
+      {"args": ["helper"], "value": 1}
+    ]
+  }
+}
+"""
+
+BASE_FACTS = """{
+  "domains": {"Fn": ["main", "helper"]},
+  "facts": {
+    "ready": [
+      {"args": ["main"], "value": true},
+      {"args": ["helper"], "value": false}
+    ],
+    "lines": [
+      {"args": ["main"], "value": 3},
+      {"args": ["helper"], "value": 1}
+    ],
+    "calls": [
+      {"args": ["main", "main"], "value": false},
+      {"args": ["main", "helper"], "value": true},
+      {"args": ["helper", "main"], "value": false},
+      {"args": ["helper", "helper"], "value": false}
+    ]
+  }
+}
+"""
+
+
+def test_check_contract_connectives(tmp: Path) -> None:
+    cases = (
+        ("and_ok", "exists f: Fn. ready(f) && lines(f) >= 3", True),
+        ("and_bad", "forall f: Fn. ready(f) && lines(f) >= 1", False),
+        ("or_ok", "forall f: Fn. ready(f) || lines(f) >= 1", True),
+        ("or_bad", "forall f: Fn. ready(f) || lines(f) > 3", False),
+        ("not_ok", "exists f: Fn. !ready(f)", True),
+        ("not_bad", "forall f: Fn. !ready(f)", False),
+        ("imp_ok", "forall f: Fn. ready(f) => lines(f) >= 3", True),
+        ("imp_bad", "forall f: Fn. lines(f) >= 1 => ready(f)", False),
+        ("iff_ok", "forall f: Fn. ready(f) <=> lines(f) >= 3", True),
+        ("iff_bad", "forall f: Fn. ready(f) <=> lines(f) >= 1", False),
+    )
+    for name, formula, holds in cases:
+        spec = (
+            f"module {name}\n\n"
+            "domain Fn\n\n"
+            "fn ready(f: Fn) -> Bool\n"
+            "fn lines(f: Fn) -> Nat\n\n"
+            f"invariant {name}: {formula}\n"
+        )
+        spec_path, facts_path = _write_contract(tmp, name, spec, CONN_FACTS)
+        proc = _run_contract(spec_path, facts_path)
+        if holds:
+            expect(proc.returncode == 0, f"{name} failed: {proc.stdout}{proc.stderr}")
+            expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+            expect("proven" not in proc.stdout.lower(), proc.stdout)
+        else:
+            expect(proc.returncode == 1, f"{name} held: {proc.stdout}{proc.stderr}")
+            expect(name in proc.stdout, proc.stdout)
+
+
+def test_check_contract_quantifiers(tmp: Path) -> None:
+    spec_ok = """module quant_ok
+
+domain Fn
+
+fn ready(f: Fn) -> Bool
+fn lines(f: Fn) -> Nat
+fn calls(a: Fn, b: Fn) -> Bool
+
+invariant all_sized: forall f: Fn. lines(f) >= 1
+invariant some_ready: exists f: Fn. ready(f)
+invariant nested: forall f: Fn. exists g: Fn. calls(f, g) || f == g
+"""
+    spec_path, facts_path = _write_contract(tmp, "quant_ok", spec_ok, BASE_FACTS)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+
+    spec_bad = """module quant_bad
+
+domain Fn
+
+fn ready(f: Fn) -> Bool
+fn lines(f: Fn) -> Nat
+fn calls(a: Fn, b: Fn) -> Bool
+
+invariant all_ready: forall f: Fn. ready(f)
+invariant all_call: exists f: Fn. calls(f, f)
+invariant nested_bad: forall f: Fn. exists g: Fn. calls(f, g) && ready(g)
+"""
+    spec_path, facts_path = _write_contract(tmp, "quant_bad", spec_bad, BASE_FACTS)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("all_ready: f=helper" in proc.stdout, proc.stdout)
+    expect("all_call: no witness exists in the domain" in proc.stdout, proc.stdout)
+    expect("nested_bad:" in proc.stdout, proc.stdout)
+
+
+def test_check_contract_missing_fact(tmp: Path) -> None:
+    spec = """module missing
+
+domain Fn
+
+fn lines(f: Fn) -> Nat
+
+invariant sized: forall f: Fn. lines(f) >= 0
+"""
+    facts = """{
+  "domains": {"Fn": ["main", "helper"]},
+  "facts": {}
+}
+"""
+    spec_path, facts_path = _write_contract(tmp, "missing", spec, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 2, proc.stdout + proc.stderr)
+    expect("missing fact lines" in proc.stderr, proc.stderr)
+    expect("holds over facts" not in proc.stdout, proc.stdout)
+
+
+def test_check_contract_out_of_domain(tmp: Path) -> None:
+    spec = """module outside
+
+domain Fn
+
+fn lines(f: Fn) -> Nat
+
+invariant sized: forall f: Fn. lines(f) >= 0
+"""
+    facts = """{
+  "domains": {"Fn": ["main"]},
+  "facts": {
+    "lines": [
+      {"args": ["main"], "value": 1},
+      {"args": ["ghost"], "value": 2}
+    ]
+  }
+}
+"""
+    spec_path, facts_path = _write_contract(tmp, "outside", spec, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 2, proc.stdout + proc.stderr)
+    expect("outside domain Fn" in proc.stderr, proc.stderr)
+
+
+def test_check_contract_witness(tmp: Path) -> None:
+    spec = """module witness
+
+domain Fn
+
+fn lines(f: Fn) -> Nat
+
+invariant big: forall f: Fn. lines(f) >= 3
+"""
+    spec_path, facts_path = _write_contract(tmp, "witness", spec, LINES_FACTS)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "big: f=helper", proc.stdout)
+
+
+def test_check_contract_example() -> None:
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/examples/lines.lmi",
+            "--facts",
+            "contracts/examples/lines.facts.json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+
+
 def main() -> int:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="lemma-test-") as directory:
@@ -2288,6 +2501,12 @@ def main() -> int:
             lambda: test_issue13_fold_chain(tmp),
             lambda: test_issue13_option_not_nested(tmp),
             lambda: test_issue13_parse_errors(tmp),
+            lambda: test_check_contract_connectives(tmp),
+            lambda: test_check_contract_quantifiers(tmp),
+            lambda: test_check_contract_missing_fact(tmp),
+            lambda: test_check_contract_out_of_domain(tmp),
+            lambda: test_check_contract_witness(tmp),
+            lambda: test_check_contract_example(),
         ]
         for test in tests:
             try:

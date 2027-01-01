@@ -43,6 +43,7 @@ from lemma.ast import (
     SliceLit,
     Span,
     SpecDecl,
+    SpecQuant,
     Stmt,
     StringLit,
     StructDecl,
@@ -118,6 +119,10 @@ def parse_named_type(ty: str) -> tuple[str, str]:
     return mod, name
 
 
+def is_domain_type(ty: str) -> bool:
+    return ty.startswith("domain:")
+
+
 def format_type(ty: str, current_module: str = "") -> str:
     if is_option_type(ty):
         return f"?{format_type(option_elem(ty), current_module)}"
@@ -126,6 +131,8 @@ def format_type(ty: str, current_module: str = "") -> str:
     if is_struct_type(ty) or is_enum_type(ty):
         mod, name = parse_named_type(ty)
         return name if mod == current_module else f"{mod}.{name}"
+    if is_domain_type(ty):
+        return ty.split(":", 1)[1]
     return ty
 
 
@@ -155,6 +162,7 @@ class Checker:
         self.interface_structs: dict[str, dict[str, StructInfo]] = {}
         self.source_enums: dict[str, dict[str, EnumInfo]] = {}
         self.interface_enums: dict[str, dict[str, EnumInfo]] = {}
+        self.interface_domains: dict[str, set[str]] = {}
         self.func_sigs: dict[int, Sig] = {}
         self.frames: list[Frame] = []
         self.module_name = ""
@@ -182,6 +190,7 @@ class Checker:
             self.source_enums[name] = {}
             self.interface_structs[name] = {}
             self.interface_enums[name] = {}
+            self.interface_domains[name] = set()
             self._register_types(
                 name,
                 pair.source,
@@ -195,6 +204,7 @@ class Checker:
                     self.interface_structs[name],
                     self.interface_enums[name],
                 )
+                self._register_domains(name, pair.interface)
 
         # Pass 1b: resolve struct fields, function signatures, and match interfaces
         for name, pair in self.program.modules.items():
@@ -273,6 +283,11 @@ class Checker:
             pair is not None
             and pair.source is module
             and pair.interface is module
+        )
+
+    def _checking_interface_module(self) -> bool:
+        return self.module is not None and (
+            self._interface_only(self.module) or self.in_interface_spec
         )
 
     def _check_module_notations(self, module: Module) -> None:
@@ -358,6 +373,20 @@ class Checker:
                 continue
             body_ty = self._check_expr(spec.body)
             self._expect(body_ty, "bool", spec.body.span)
+
+    def _register_domains(self, module_name: str, module: Module) -> None:
+        seen = (
+            set(self.interface_structs[module_name])
+            | set(self.interface_enums[module_name])
+            | set(PRIMITIVES)
+            | {"Nat", "Bool"}
+        )
+        dest = self.interface_domains[module_name]
+        for decl in module.domains or []:
+            if decl.name in seen or decl.name in dest:
+                self._report(decl.span, f"type {decl.name} is already defined")
+            else:
+                dest.add(decl.name)
 
     def _register_types(
         self,
@@ -716,6 +745,8 @@ class Checker:
     def _check_expr(self, expr: Expr, expected: str | None = None) -> str:
         if isinstance(expr, Fold):
             return self._check_fold(expr)
+        if isinstance(expr, SpecQuant):
+            return self._check_spec_quant(expr)
         types: dict[int, str] = {}
         expected_for: dict[int, str | None] = {id(expr): expected}
         order: list[Expr] = []
@@ -770,6 +801,8 @@ class Checker:
             return [(expr.start, "i32"), (expr.end, "i32")]
         if isinstance(expr, Fold):
             return []
+        if isinstance(expr, SpecQuant):
+            return []
         return []
 
     def _check_node(
@@ -811,6 +844,8 @@ class Checker:
             return expr.ty
         if isinstance(expr, Fold):
             return self._check_fold(expr)
+        if isinstance(expr, SpecQuant):
+            return self._check_spec_quant(expr)
         if isinstance(expr, NoneLit):
             if expected is None or not is_option_type(expected):
                 self._report(expr.span, "none needs an option type")
@@ -918,7 +953,12 @@ class Checker:
             )
             expr.ty = ERROR
             return ERROR
-        if left not in {"i32", "bool"} and not is_enum_type(left) and not is_option_type(left):
+        if (
+            left not in {"i32", "bool"}
+            and not is_enum_type(left)
+            and not is_option_type(left)
+            and not is_domain_type(left)
+        ):
             if left == "string":
                 self._report(expr.span, "cannot compare strings")
             else:
@@ -1337,10 +1377,25 @@ class Checker:
         elif type_ref.name in PRIMITIVES:
             base = type_ref.name
         elif type_ref.name == "Nat" and type_ref.module is None:
-            if not self.in_spec:
+            if not self.in_spec and not is_interface and not self._checking_interface_module():
                 self._report(type_ref.span, "Nat is only a specification type")
                 return ERROR
             base = "i32"
+        elif type_ref.name == "Bool" and type_ref.module is None:
+            if not self.in_spec and not is_interface and not self._checking_interface_module():
+                self._report(type_ref.span, "Bool is only a specification type")
+                return ERROR
+            base = "bool"
+        elif (
+            type_ref.module is None
+            and (
+                is_interface
+                or self.in_interface_spec
+                or self._checking_interface_module()
+            )
+            and type_ref.name in self.interface_domains.get(self.module_name, set())
+        ):
+            base = f"domain:{type_ref.name}"
         else:
             structs = (
                 self.interface_structs[self.module_name]
@@ -1401,6 +1456,28 @@ class Checker:
         if self.module is None:
             raise AssertionError("no module")
         return self.module
+
+    def _check_spec_quant(self, expr: SpecQuant) -> str:
+        if not self.in_spec:
+            self._report(expr.span, "a specification quantifier is only allowed in a specification")
+            expr.ty = ERROR
+            return ERROR
+        frame = Frame({}, set())
+        seen: set[str] = set()
+        for param in expr.params:
+            if param.name in seen:
+                self._report(param.span, f"parameter {param.name} is repeated")
+                continue
+            seen.add(param.name)
+            ty = self._resolve_type(param.type, is_interface=self.in_interface_spec)
+            frame.types[param.name] = ty
+            frame.assigned.add(param.name)
+        self.frames.append(frame)
+        body_ty = self._check_expr(expr.body)
+        self.frames.pop()
+        self._expect(body_ty, "bool", expr.body.span)
+        expr.ty = "bool" if body_ty == "bool" else ERROR
+        return expr.ty
 
     def _check_fold(self, expr: Fold) -> str:
         if self.in_escape and expr.op == "first":
@@ -1723,5 +1800,7 @@ def _called_keys(module_name: str, func: Func) -> set[tuple[str, str]]:
             exprs.append(expr.end)
         elif isinstance(expr, Fold):
             exprs.append(expr.domain)
+            exprs.append(expr.body)
+        elif isinstance(expr, SpecQuant):
             exprs.append(expr.body)
     return keys

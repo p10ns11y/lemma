@@ -27,7 +27,7 @@ A `.lmi` file holds public signatures, `axiom` and `invariant` contracts, and `n
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `check-bin`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
+The CLI commands on `main` are `build`, `check-bin`, `check-contract`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
 
 ## check-bin
 
@@ -38,6 +38,16 @@ It fails when a `PT_LOAD` segment is both writable and executable, when an undef
 CI builds every bench corpus program and runs `check-bin` on each binary. That step is required: a corpus failure fails the job.
 
 `check-bin` does not prove that the binary matches the Lemma source, that `cc` compiled the emitted C correctly, or that the program is free of other machine-code faults.
+
+## check-contract
+
+`./lemma check-contract <spec.lmi> --facts <facts.json>` typechecks a contract interface and evaluates every `invariant` over the finite domains and fact tables in `facts.json`. Exit 0 prints `holds over facts`. A failed invariant exits 1 and prints one line per failure: the invariant name and, for `forall`, the binding that broke it, or for `exists`, that no witness exists in the domain. A missing fact or a value outside its domain exits 2. This command reports whether the invariants hold over the given facts.
+
+The facts file is a JSON object with `domains` and `facts`. Each domain name maps to a list of member strings. Each fact name maps to a list of rows `{"args": [...], "value": ...}`. Later PRs add bounded testing and MiniZinc for invariants over program functions, and fact extractors for the emitted C and the binary.
+
+```sh
+./lemma check-contract contracts/examples/lines.lmi --facts contracts/examples/lines.facts.json
+```
 
 1. Build and run the hello program.
 

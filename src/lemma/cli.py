@@ -44,6 +44,16 @@ def main(argv: list[str] | None = None) -> int:
     escapes.add_argument("file", help="source file (.lm)")
     check_bin = sub.add_parser("check-bin", help="inspect a linked ELF x86-64 binary")
     check_bin.add_argument("binary", help="linked binary to inspect")
+    check_contract = sub.add_parser(
+        "check-contract",
+        help="evaluate .lmi invariants over a facts table",
+    )
+    check_contract.add_argument("file", help="interface file (.lmi)")
+    check_contract.add_argument(
+        "--facts",
+        required=True,
+        help="JSON file of domain members and fact tables",
+    )
     test_cmd = sub.add_parser("test", help="run test_* functions in .lm files")
     test_cmd.add_argument("paths", nargs="*", help="files or directories (default: .)")
     test_cmd.add_argument(
@@ -72,4 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         from lemma.check_bin import run_check_bin
 
         return run_check_bin(args.binary)
+    if args.command == "check-contract":
+        from lemma.check_contract import run_check_contract
+
+        return run_check_contract(args.file, args.facts)
     return 1

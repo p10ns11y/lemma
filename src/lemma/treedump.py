@@ -14,6 +14,7 @@ from lemma.ast import (
     ExprStmt,
     Escape,
     FieldAccess,
+    DomainDecl,
     Fold,
     Forever,
     Func,
@@ -34,6 +35,7 @@ from lemma.ast import (
     SliceLit,
     Span,
     SpecDecl,
+    SpecQuant,
     Stmt,
     StringLit,
     StructDecl,
@@ -65,6 +67,8 @@ def _format_tree_dump(module: Module) -> str:
         _write(lines, 1, "escapes")
     for used, span in module.uses:
         _write(lines, 1, f"use {used} {_at(span)}")
+    for decl in module.domains or []:
+        _dump_domain(decl, lines)
     for decl in module.structs:
         _dump_struct(decl, lines)
     for decl in module.enums:
@@ -76,6 +80,14 @@ def _format_tree_dump(module: Module) -> str:
     for spec in module.specs:
         _dump_spec(spec, lines)
     return "".join(f"{line}\n" for line in lines)
+
+
+def _dump_domain(decl: DomainDecl, lines: list[str]) -> None:
+    _write(
+        lines,
+        1,
+        f"domain {decl.name} {_at(decl.span)} name {_at(decl.name_span)}",
+    )
 
 
 def _dump_struct(decl: StructDecl, lines: list[str]) -> None:
@@ -298,6 +310,19 @@ def _push_expr(stack: list[tuple[str, int, object]], expr: object, depth: int) -
         stack.append(("expr", depth + 2, expr.domain))
         stack.append(("line", depth + 1, "domain"))
         stack.append(("line", depth, f"fold {expr.op} {expr.name} {_at(expr.span)} name {_at(expr.name_span)}"))
+        return
+    if isinstance(expr, SpecQuant):
+        stack.append(("expr", depth + 2, expr.body))
+        stack.append(("line", depth + 1, "body"))
+        for param in reversed(expr.params):
+            stack.append(
+                (
+                    "line",
+                    depth + 1,
+                    f"param {param.name} {_type_text(param.type)} {_at(param.span)} type {_at(param.type.span)}",
+                )
+            )
+        stack.append(("line", depth, f"specquant {expr.quantifier} {_at(expr.span)}"))
         return
     if isinstance(expr, NoneLit):
         stack.append(("line", depth, f"none {_at(expr.span)}"))
