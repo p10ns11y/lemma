@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 
+import importlib.machinery
+import importlib.util
 import os
 import re
 import shlex
@@ -25,6 +27,15 @@ from lemma.load import load_program
 from lemma.parse import parse
 from lemma.teximport import parse_tex
 from lemma.tree import equal_span_free, module_key, span_free
+
+_BENCH_LOADER = importlib.machinery.SourceFileLoader(
+    "bench_run", str(ROOT / "bench" / "run")
+)
+_BENCH_SPEC = importlib.util.spec_from_loader("bench_run", _BENCH_LOADER)
+if _BENCH_SPEC is None:
+    raise RuntimeError("cannot load bench/run")
+bench_run = importlib.util.module_from_spec(_BENCH_SPEC)
+_BENCH_LOADER.exec_module(bench_run)
 
 
 class Fail(Exception):
@@ -1307,6 +1318,75 @@ def test_verify_seam() -> None:
     expect(diagnostic.message == "expected i32, found bool", diagnostic.message)
 
 
+def _bench_snapshot(values: dict[str, float]) -> dict[str, object]:
+    program = {"name": "hello", **values}
+    return {"programs": [program]}
+
+
+def test_bench_regression_floor() -> None:
+    config = bench_run.load_config()
+    threshold = float(config["threshold"])
+    floors = config["noise_floor_ms"]
+    expect(isinstance(floors, dict), "noise floors missing")
+    floor = float(floors["cc_ms"])
+    baseline_cc = (floor / 0.15) + 1.0
+    baseline = _bench_snapshot(
+        {
+            "front_end_ms": 10.0,
+            "check_ms": 10.0,
+            "cc_ms": baseline_cc,
+            "runtime_ms": 10.0,
+            "c_runtime_ms": 10.0,
+        }
+    )
+    grown = _bench_snapshot(
+        {
+            "front_end_ms": 10.0,
+            "check_ms": 10.0,
+            "cc_ms": baseline_cc * 1.15,
+            "runtime_ms": 10.0,
+            "c_runtime_ms": 10.0,
+        }
+    )
+    found = bench_run.regressions(grown, baseline, threshold, floors)
+    expect(found != [], "15% growth above the noise floor passed")
+    expect(any(item.startswith("hello.cc_ms:") for item in found), str(found))
+
+    jitter_delta = floor - 0.01
+    jittered = _bench_snapshot(
+        {
+            "front_end_ms": 10.0,
+            "check_ms": 10.0,
+            "cc_ms": baseline_cc + jitter_delta,
+            "runtime_ms": 10.0,
+            "c_runtime_ms": 10.0,
+        }
+    )
+    quiet = bench_run.regressions(jittered, baseline, threshold, floors)
+    expect(quiet == [], str(quiet))
+
+    small = _bench_snapshot(
+        {
+            "front_end_ms": 10.0,
+            "check_ms": 0.049,
+            "cc_ms": baseline_cc,
+            "runtime_ms": 10.0,
+            "c_runtime_ms": 10.0,
+        }
+    )
+    noisy_small = _bench_snapshot(
+        {
+            "front_end_ms": 10.0,
+            "check_ms": 0.049 + (float(floors["check_ms"]) - 0.01),
+            "cc_ms": baseline_cc,
+            "runtime_ms": 10.0,
+            "c_runtime_ms": 10.0,
+        }
+    )
+    small_found = bench_run.regressions(noisy_small, small, threshold, floors)
+    expect(small_found == [], str(small_found))
+
+
 def test_emit_c_keeps_generated_c(tmp: Path) -> None:
     default_bin = tmp / "hello_default"
     proc = compile_source("examples/hello.lm", default_bin)
@@ -1801,6 +1881,7 @@ def main() -> int:
             lambda: test_tex_chain_10k(tmp),
             lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
+            lambda: test_bench_regression_floor(),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),

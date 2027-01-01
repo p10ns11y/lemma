@@ -34,15 +34,22 @@ DEFAULT_MARKDOWN = ROOT / "bench" / "results.md"
 METRICS = ("front_end_ms", "check_ms", "cc_ms", "runtime_ms", "c_runtime_ms")
 
 
-def load_config() -> dict[str, float | int]:
+def load_config() -> dict[str, object]:
     data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     runs = int(data["runs"])
     threshold = float(data["threshold"])
+    floors_raw = data["noise_floor_ms"]
+    if not isinstance(floors_raw, dict):
+        raise SystemExit("bench/config.json: noise_floor_ms must be an object")
+    floors = {str(metric): float(floors_raw[metric]) for metric in METRICS}
     if runs < 1:
         raise SystemExit("bench/config.json: runs must be at least 1")
     if threshold <= 0:
         raise SystemExit("bench/config.json: threshold must be positive")
-    return {"runs": runs, "threshold": threshold}
+    for metric, floor in floors.items():
+        if floor <= 0:
+            raise SystemExit(f"bench/config.json: noise floor for {metric} must be positive")
+    return {"runs": runs, "threshold": threshold, "noise_floor_ms": floors}
 
 
 def machine_class() -> str:
@@ -227,8 +234,15 @@ def metric_map(results: dict[str, object]) -> dict[str, float]:
     return values
 
 
+def metric_name(key: str) -> str:
+    return key.split(".", 1)[1]
+
+
 def regressions(
-    current: dict[str, object], baseline: dict[str, object], threshold: float
+    current: dict[str, object],
+    baseline: dict[str, object],
+    threshold: float,
+    noise_floor_ms: dict[str, float],
 ) -> list[str]:
     now = metric_map(current)
     old = metric_map(baseline)
@@ -240,10 +254,12 @@ def regressions(
             continue
         if previous <= 0:
             continue
-        if now[key] > previous * limit:
+        delta = now[key] - previous
+        floor = noise_floor_ms[metric_name(key)]
+        if now[key] > previous * limit and delta > floor:
             found.append(
                 f"{key}: {now[key]:.3f} ms > {previous:.3f} ms by more than "
-                f"{threshold:.0%}"
+                f"{threshold:.0%} and by more than {floor:.2f} ms"
             )
     return found
 
@@ -255,23 +271,28 @@ def write_outputs(results: dict[str, object], json_path: Path, markdown_path: Pa
     return table
 
 
-def check_baseline(results: dict[str, object], runs: int, threshold: float) -> int:
+def check_baseline(
+    results: dict[str, object],
+    runs: int,
+    threshold: float,
+    noise_floor_ms: dict[str, float],
+) -> int:
     if not BASELINE_PATH.is_file():
         print("no baseline exists; recorded this run and passed")
         return 0
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    first = regressions(results, baseline, threshold)
+    first = regressions(results, baseline, threshold, noise_floor_ms)
     if not first:
-        print("medians are within the baseline threshold")
+        print("medians are within the baseline threshold and noise floor")
         return 0
     print("first run exceeded the baseline:")
     for line in first:
         print(f"  {line}")
     print("confirmation rerun")
     confirmed = run_bench(runs)
-    second = regressions(confirmed, baseline, threshold)
+    second = regressions(confirmed, baseline, threshold, noise_floor_ms)
     if not second:
-        print("confirmation rerun is within the baseline threshold")
+        print("confirmation rerun is within the baseline threshold and noise floor")
         return 0
     print("confirmation rerun also exceeded the baseline:")
     for line in second:
@@ -292,6 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     config = load_config()
     runs = int(config["runs"])
     threshold = float(config["threshold"])
+    noise_floor_ms = config["noise_floor_ms"]
+    if not isinstance(noise_floor_ms, dict):
+        raise SystemExit("bench/config.json: noise_floor_ms must be an object")
+    floors = {str(metric): float(noise_floor_ms[metric]) for metric in METRICS}
     results = run_bench(runs)
     table = write_outputs(results, args.json, args.markdown)
     print(f"machine class: {results['machine_class']}")
@@ -299,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"runs: {runs}")
     print(table, end="")
     if args.check_baseline:
-        return check_baseline(results, runs, threshold)
+        return check_baseline(results, runs, threshold, floors)
     return 0
 
 

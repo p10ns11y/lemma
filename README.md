@@ -132,6 +132,8 @@ Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes
 
 `python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table.
 
+The CI bench job compares those medians with `bench/baseline.json`. A metric fails only when it grows by more than 10% and by more than the absolute noise floor for that metric, and a confirmation rerun in the same job shows the same pair of conditions. The floors come from the spread between the two CI bench jobs on head `90d10be`, same commit, two runner machines: front end 1.403 ms, check 0.208 ms, `cc` 13.726 ms, runtime 0.409 ms, hand-written C runtime 0.395 ms. The stored floors round those maxima up to 1.41, 0.21, 13.73, 0.41, and 0.40 ms. Medians of 0.05 to 2 ms move by more than 10% from runner noise alone, so a percent limit without a floor fails on that noise. The run count is 31 so each median sits on a larger sample.
+
 The table below is from the CI bench job on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 10 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
