@@ -69,17 +69,17 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
         t_5 = INT32_C(0);
         for (; v_k < t_7; ) {
             int32_t t_8;
-            t_8 = lm_add_i32((v_p).f_x, v_k);
+            t_8 = ((v_p).f_x + v_k);
             int32_t t_9;
             t_9 = (t_8 % INT32_C(97));
             int32_t t_10;
-            t_10 = lm_add_i32((v_p).f_y, v_k);
+            t_10 = ((v_p).f_y + v_k);
             int32_t t_11;
             t_11 = (t_10 % INT32_C(89));
             int32_t t_12;
-            t_12 = lm_add_i32(t_9, t_11);
+            t_12 = (t_9 + t_11);
             if (__builtin_add_overflow(t_5, t_12, &t_5)) { lm_trap("integer overflow"); }
-            v_k = lm_add_i32(v_k, INT32_C(1));
+            v_k = (v_k + INT32_C(1));
         }
     }
     int32_t v_inner = t_5;
@@ -101,7 +101,7 @@ int main(void) {
             int32_t t_4;
             t_4 = lm_mix_u5f_points_mix(v_i);
             if (__builtin_add_overflow(t_1, t_4, &t_1)) { lm_trap("integer overflow"); }
-            v_i = lm_add_i32(v_i, INT32_C(1));
+            v_i = (v_i + INT32_C(1));
         }
     }
     int32_t v_checksum = t_1;

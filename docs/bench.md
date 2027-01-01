@@ -28,7 +28,7 @@ The `-O2` table below is from the CI bench job on head `895f7f4`, 1 January 2027
 | range_sum | 0.459 | 0.067 | 35.546 | 0.744 | 0.620 |
 | shapes | 2.575 | 0.390 | 36.741 | 0.678 | 0.591 |
 
-`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824` at `-O0` and at `-O2`. At `-O0`, Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281. Pull request #37 makes every ordinary signed `+`, `-`, `*`, and unary `-` trap on overflow, while the hand-written C reference stays unchecked. After inlining the checks, CI measured a `-O0` ratio of 2.03 (run 53168213027), so `bench/baseline.json` now holds 2.033382 for `mix_points` at `-O0` only. The `-O2` baseline, every other program, and the 10% threshold are unchanged. The `-O2` ratio near 1.0 is the speed bar. A follow-up removes checks that a range analysis proves cannot overflow, then lowers this baseline again. At `-O2`, Lemma runtime is 77.847 ms and hand-written C runtime is 77.199 ms, a Lemma-to-C ratio of 1.008.
+`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824` at `-O0` and at `-O2`. Range analysis now elides overflow checks that it proves cannot overflow. CI measured a `-O0` Lemma-to-C ratio of 1.296388 (run 53173931039), so `bench/baseline.json` holds 1.296388 for `mix_points` at `-O0` only. The `-O2` baseline, every other program, and the 10% threshold are unchanged. The `-O2` ratio on that run was 1.002642.
 
 ```sh
 python3 bench/run

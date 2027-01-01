@@ -5,8 +5,325 @@ use crate::check::{
     cyclic_functions, is_enum_type, is_option_type, is_slice_type, is_struct_type, option_elem,
     parse_named_type, slice_elem, Typed,
 };
+use std::collections::{HashMap, HashSet};
 
 const I32_MIN: i64 = -2147483648;
+const I32_MAX: i64 = 2147483647;
+
+type Interval = (i64, i64);
+
+fn fits_i32(lo: i64, hi: i64) -> bool {
+    lo >= I32_MIN && hi <= I32_MAX
+}
+
+fn literal_value(expr: &Expr) -> Option<i64> {
+    match expr {
+        Expr::IntLit { value, .. } => value.parse().ok(),
+        Expr::Unary { op, expr, .. } if op == "-" => {
+            if let Expr::IntLit { value, .. } = expr.as_ref() {
+                value.parse::<i64>().ok().map(|item| -item)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn div_trunc(left: i64, right: i64) -> i64 {
+    let quotient = (left as i128).abs() / (right as i128).abs();
+    if (left < 0) != (right < 0) {
+        -(quotient as i64)
+    } else {
+        quotient as i64
+    }
+}
+
+fn assigned_names(stmts: &[Stmt]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    fn walk(stmt: &Stmt, names: &mut HashSet<String>) {
+        match stmt {
+            Stmt::Assign { name, .. } => {
+                names.insert(name.clone());
+            }
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => {
+                for child in then_body {
+                    walk(child, names);
+                }
+                if let Some(body) = else_body {
+                    for child in body {
+                        walk(child, names);
+                    }
+                }
+            }
+            Stmt::While { body, .. } | Stmt::Forever { body, .. } | Stmt::Escape { body, .. } => {
+                for child in body {
+                    walk(child, names);
+                }
+            }
+            Stmt::Let { .. } | Stmt::Return { .. } | Stmt::Expr { .. } => {}
+        }
+    }
+    for stmt in stmts {
+        walk(stmt, &mut names);
+    }
+    names
+}
+
+fn neg_range(inner: Option<Interval>) -> Option<Interval> {
+    let inner = inner?;
+    if inner.0 == I32_MIN {
+        return None;
+    }
+    let lo = -inner.1;
+    let hi = -inner.0;
+    if fits_i32(lo, hi) {
+        Some((lo, hi))
+    } else {
+        None
+    }
+}
+
+fn field_range(expr: &Expr, emitter: &Emitter<'_>) -> Option<Interval> {
+    let Expr::FieldAccess { target, field, .. } = expr else {
+        return None;
+    };
+    if emitter.typed.enum_variant(expr).is_some() {
+        return None;
+    }
+    let Expr::Name { name, .. } = target.as_ref() else {
+        return None;
+    };
+    if emitter.assigned.contains(name) {
+        return None;
+    }
+    emitter
+        .fields
+        .get(&(name.clone(), field.clone()))
+        .copied()
+        .flatten()
+}
+
+fn struct_field<'a>(expr: &'a Expr, emitter: &Emitter<'_>) -> Option<&'a Expr> {
+    let Expr::FieldAccess { target, field, .. } = expr else {
+        return None;
+    };
+    if emitter.typed.enum_variant(expr).is_some() {
+        return None;
+    }
+    let Expr::StructLit { fields, .. } = target.as_ref() else {
+        return None;
+    };
+    for (name, value, _) in fields {
+        if name == field {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn binary_range(expr: &Expr, left: Option<Interval>, right: Option<Interval>) -> Option<Interval> {
+    let Expr::Binary { op, .. } = expr else {
+        return None;
+    };
+    if op == "/" || op == "%" {
+        return div_range(expr, left);
+    }
+    let left = left?;
+    let right = right?;
+    let (lo, hi) = if op == "+" {
+        (left.0 + right.0, left.1 + right.1)
+    } else if op == "-" {
+        (left.0 - right.1, left.1 - right.0)
+    } else if op == "*" {
+        let corners = [
+            left.0 * right.0,
+            left.0 * right.1,
+            left.1 * right.0,
+            left.1 * right.1,
+        ];
+        (
+            *corners.iter().min().expect("mul"),
+            *corners.iter().max().expect("mul"),
+        )
+    } else {
+        return None;
+    };
+    if fits_i32(lo, hi) {
+        Some((lo, hi))
+    } else {
+        None
+    }
+}
+
+fn div_range(expr: &Expr, dividend: Option<Interval>) -> Option<Interval> {
+    let Expr::Binary { op, right, .. } = expr else {
+        return None;
+    };
+    let divisor = literal_value(right)?;
+    if divisor == 0 {
+        return None;
+    }
+    let dividend = dividend.unwrap_or((I32_MIN, I32_MAX));
+    if divisor == -1 && dividend.0 <= I32_MIN && I32_MIN <= dividend.1 {
+        return None;
+    }
+    if op == "%" {
+        let bound = divisor.abs() - 1;
+        return Some((-bound, bound));
+    }
+    let ends = [
+        div_trunc(dividend.0, divisor),
+        div_trunc(dividend.1, divisor),
+    ];
+    Some((
+        *ends.iter().min().expect("div"),
+        *ends.iter().max().expect("div"),
+    ))
+}
+
+enum RangeItem<'a> {
+    Enter(&'a Expr),
+    Field(&'a Expr),
+    Neg(&'a Expr),
+    Bin(&'a Expr),
+}
+
+fn expr_key(expr: &Expr) -> usize {
+    expr as *const Expr as usize
+}
+
+fn remember(emitter: &mut Emitter<'_>, expr: &Expr, interval: Option<Interval>) -> Option<Interval> {
+    emitter.range_cache.insert(expr_key(expr), interval);
+    interval
+}
+
+fn range_of(expr: &Expr, emitter: &mut Emitter<'_>) -> Option<Interval> {
+    if let Some(cached) = emitter.range_cache.get(&expr_key(expr)) {
+        return *cached;
+    }
+    let mut values: Vec<Option<Interval>> = Vec::new();
+    let mut stack = vec![RangeItem::Enter(expr)];
+    while let Some(item) = stack.pop() {
+        match item {
+            RangeItem::Enter(node) => {
+                if let Some(cached) = emitter.range_cache.get(&expr_key(node)) {
+                    values.push(*cached);
+                    continue;
+                }
+                if let Some(literal) = literal_value(node) {
+                    let interval = if fits_i32(literal, literal) {
+                        Some((literal, literal))
+                    } else {
+                        None
+                    };
+                    values.push(remember(emitter, node, interval));
+                    continue;
+                }
+                match node {
+                    Expr::Name { name, .. } => {
+                        let interval = if emitter.assigned.contains(name) {
+                            None
+                        } else {
+                            emitter.ranges.get(name).copied().flatten()
+                        };
+                        values.push(remember(emitter, node, interval));
+                    }
+                    Expr::FieldAccess { .. } => {
+                        if let Some(field_expr) = struct_field(node, emitter) {
+                            stack.push(RangeItem::Field(node));
+                            stack.push(RangeItem::Enter(field_expr));
+                        } else {
+                            let interval = field_range(node, emitter);
+                            values.push(remember(emitter, node, interval));
+                        }
+                    }
+                    Expr::Unary { op, expr, .. } if op == "-" => {
+                        stack.push(RangeItem::Neg(node));
+                        stack.push(RangeItem::Enter(expr));
+                    }
+                    Expr::Binary { left, right, .. } => {
+                        stack.push(RangeItem::Bin(node));
+                        stack.push(RangeItem::Enter(right));
+                        stack.push(RangeItem::Enter(left));
+                    }
+                    Expr::Call {
+                        callee: Callee::Name { name, .. },
+                        ..
+                    } if name == "len" => {
+                        values.push(remember(emitter, node, Some((0, I32_MAX))));
+                    }
+                    _ => values.push(remember(emitter, node, None)),
+                }
+            }
+            RangeItem::Field(node) => {
+                let interval = *values.last().expect("field range");
+                remember(emitter, node, interval);
+            }
+            RangeItem::Neg(node) => {
+                let inner = values.pop().expect("neg range");
+                values.push(remember(emitter, node, neg_range(inner)));
+            }
+            RangeItem::Bin(node) => {
+                let right = values.pop().expect("right range");
+                let left = values.pop().expect("left range");
+                values.push(remember(emitter, node, binary_range(node, left, right)));
+            }
+        }
+    }
+    values.pop().expect("range walk")
+}
+
+fn op_fits(expr: &Expr, emitter: &mut Emitter<'_>) -> bool {
+    range_of(expr, emitter).is_some()
+}
+
+fn record_let(emitter: &mut Emitter<'_>, name: &str, init: Option<&Expr>) {
+    emitter.fields.retain(|(owner, _), _| owner != name);
+    let Some(init) = init else {
+        emitter.ranges.insert(name.to_string(), None);
+        emitter.range_cache.clear();
+        return;
+    };
+    if emitter.assigned.contains(name) {
+        emitter.ranges.insert(name.to_string(), None);
+        emitter.range_cache.clear();
+        return;
+    }
+    emitter.range_cache.clear();
+    let interval = range_of(init, emitter);
+    emitter.ranges.insert(name.to_string(), interval);
+    if let Expr::StructLit { fields, .. } = init {
+        for (field, value, _) in fields {
+            let field_interval = range_of(value, emitter);
+            emitter
+                .fields
+                .insert((name.to_string(), field.clone()), field_interval);
+        }
+    }
+}
+
+fn induction_range(start: &Expr, end: &Expr) -> Option<Interval> {
+    let start = literal_value(start)?;
+    let end = literal_value(end)?;
+    if start >= end || !fits_i32(start, end) {
+        return None;
+    }
+    Some((start, end - 1))
+}
+
+fn range_step(name: &str, end: &Expr) -> String {
+    let var = var_name(name);
+    if literal_value(end).is_some() {
+        format!("{var} = ({var} + INT32_C(1));")
+    } else {
+        format!("{var} = lm_add_i32({var}, INT32_C(1));")
+    }
+}
 
 struct Writer {
     lines: Vec<String>,
@@ -609,6 +926,10 @@ struct Emitter<'a> {
     func_name: String,
     measure_name: String,
     cycles: std::collections::HashMap<(String, String), usize>,
+    ranges: HashMap<String, Option<Interval>>,
+    fields: HashMap<(String, String), Option<Interval>>,
+    assigned: HashSet<String>,
+    range_cache: HashMap<usize, Option<Interval>>,
 }
 
 impl Emitter<'_> {
@@ -718,13 +1039,16 @@ impl Emitter<'_> {
                             ));
                         }
                     }
+                    let module = self.module.clone();
+                    let entry_name = self.entry_name;
                     let combined = combine_expr(
                         self.program,
                         self.typed,
-                        &self.module,
+                        &module,
                         node,
                         &rendered,
-                        self.entry_name,
+                        entry_name,
+                        self,
                     );
                     let temp = self.fresh(&self.ty_of(node));
                     self.writer.line(&format!("{temp} = {combined};"));
@@ -767,11 +1091,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {} = {lo};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{} < {hi}", var_name(name)),
-                format!(
-                    "{} = lm_add_i32({}, INT32_C(1));",
-                    var_name(name),
-                    var_name(name)
-                ),
+                range_step(name, end),
                 format!("{hi} <= {lo}"),
                 None,
             )
@@ -783,7 +1103,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{idx} < ({domain_val}).len"),
-                format!("{idx} = lm_add_i32({idx}, INT32_C(1));"),
+                format!("{idx} = ({idx} + INT32_C(1));"),
                 format!("({domain_val}).len == INT32_C(0)"),
                 Some(format!(
                     "{} = lm_idx_{}({domain_val}, {idx});",
@@ -821,7 +1141,15 @@ impl Emitter<'_> {
         if let Some(bind) = bind {
             self.writer.line(&bind);
         }
+        let saved_ranges = self.ranges.clone();
+        if let Expr::Range { start, end, .. } = domain.as_ref() {
+            self.ranges
+                .insert(name.clone(), induction_range(start, end));
+        }
+        self.range_cache.clear();
         let body_val = self.emit_expr(body);
+        self.ranges = saved_ranges;
+        self.range_cache.clear();
         match op.as_str() {
             "sum" => self.writer.line(&format!(
                 "if (__builtin_add_overflow({result}, {body_val}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
@@ -1003,11 +1331,16 @@ fn combine_expr(
     expr: &Expr,
     rendered: &[String],
     entry_name: Option<&str>,
+    emitter: &mut Emitter<'_>,
 ) -> String {
     match expr {
         Expr::Unary { op, .. } => {
             if op == "-" {
-                format!("lm_neg_i32({})", rendered[0])
+                if op_fits(expr, emitter) {
+                    format!("(-{})", rendered[0])
+                } else {
+                    format!("lm_neg_i32({})", rendered[0])
+                }
             } else {
                 format!("({op}({}))", rendered[0])
             }
@@ -1016,11 +1349,23 @@ fn combine_expr(
             if op == "<=>" {
                 format!("(({}) == ({}))", rendered[0], rendered[1])
             } else if op == "+" {
-                format!("lm_add_i32({}, {})", rendered[0], rendered[1])
+                if op_fits(expr, emitter) {
+                    format!("({} + {})", rendered[0], rendered[1])
+                } else {
+                    format!("lm_add_i32({}, {})", rendered[0], rendered[1])
+                }
             } else if op == "-" {
-                format!("lm_sub_i32({}, {})", rendered[0], rendered[1])
+                if op_fits(expr, emitter) {
+                    format!("({} - {})", rendered[0], rendered[1])
+                } else {
+                    format!("lm_sub_i32({}, {})", rendered[0], rendered[1])
+                }
             } else if op == "*" {
-                format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
+                if op_fits(expr, emitter) {
+                    format!("({} * {})", rendered[0], rendered[1])
+                } else {
+                    format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
+                }
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }
@@ -1109,6 +1454,14 @@ fn emit_function(
         func_name: func.name.clone(),
         measure_name: String::new(),
         cycles: cyclic_functions(program),
+        ranges: func
+            .params
+            .iter()
+            .map(|param| (param.name.clone(), None))
+            .collect(),
+        fields: HashMap::new(),
+        assigned: assigned_names(func.body.as_deref().unwrap_or(&[])),
+        range_cache: HashMap::new(),
     };
     if let Some(decreases) = &func.decreases {
         emitter.measure_name = "lm_measure".to_string();
@@ -1138,8 +1491,10 @@ fn emit_stmt(emitter: &mut Emitter<'_>, func: &Func, stmt: &Stmt) {
             if let Some(init) = init {
                 let value = emitter.emit_expr(init);
                 emitter.writer.line(&format!("{rendered} {var} = {value};"));
+                record_let(emitter, name, Some(init));
             } else {
                 emitter.writer.line(&format!("{rendered} {var};"));
+                record_let(emitter, name, None);
             }
         }
         Stmt::Assign { name, expr, .. } => {
@@ -1147,6 +1502,9 @@ fn emit_stmt(emitter: &mut Emitter<'_>, func: &Func, stmt: &Stmt) {
             emitter
                 .writer
                 .line(&format!("{} = {value};", var_name(name)));
+            emitter.ranges.insert(name.clone(), None);
+            emitter.range_cache.clear();
+            emitter.fields.retain(|(owner, _), _| owner != name);
         }
         Stmt::Return { expr, .. } => {
             let value = emitter.emit_expr(expr);

@@ -271,6 +271,47 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     ran = subprocess.run([str(bin_path)], capture_output=True, text=True, check=False)
     check(ran.returncode == 0 and ran.stdout == "6\n6\ntrue\ntrue\n3\n1\ntrue\n2\n3\n6\n", repr(ran.stdout))
 
+    edge = tmp / "edge.lm"
+    edge.write_text(
+        "module edge\n\nstruct Point\n    x: i32\n    y: i32\n\n"
+        "fn main() -> i32\n"
+        "    print(2147483646 + 1)\n"
+        "    print(Point { x: 3, y: 4 }.x + 1)\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    loaded_edge = load_program(str(edge))
+    check(loaded_edge.program is not None and not verify(loaded_edge.program), "edge verify")
+    edge_c = emit_c(loaded_edge.program)
+    check("(INT32_C(2147483646) + INT32_C(1))" in edge_c, edge_c)
+    check("lm_add_i32(INT32_C(2147483646)" not in edge_c, edge_c)
+    check("lm_add_i32" not in edge_c.split("int main", 1)[1], edge_c)
+
+    assigned = tmp / "assigned.lm"
+    assigned.write_text(
+        "module assigned\n\nfn main() -> i32\n"
+        "    let xs: []i32 = [1, 2]\n"
+        "    print(len(xs) * 0)\n"
+        "    let s: i32 = ∑ k ∈ 0..2, k\n"
+        "    let k: i32 = 3\n"
+        "    print(k + 1)\n"
+        "    print(s)\n"
+        "    let x: i32 = 1\n"
+        "    forever\n"
+        "        print(x + 1)\n"
+        "        x = 100\n"
+        "        return 0\n",
+        encoding="utf-8",
+    )
+    loaded_assigned = load_program(str(assigned))
+    check(
+        loaded_assigned.program is not None and not verify(loaded_assigned.program),
+        "assigned verify",
+    )
+    assigned_c = emit_c(loaded_assigned.program)
+    check("lm_mul_i32" not in assigned_c.split("int main", 1)[1], assigned_c)
+    check("lm_add_i32(v_x, INT32_C(1))" in assigned_c, assigned_c)
+
     # Interface checks
     for lmi_rel in ("examples/geom.lmi", "examples/math.lmi", "contracts/examples/lines.lmi"):
         lmi_path = ROOT / lmi_rel

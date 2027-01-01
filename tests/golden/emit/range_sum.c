@@ -54,7 +54,7 @@ int main(void) {
         t_1 = INT32_C(0);
         for (; v_i < t_3; ) {
             if (__builtin_add_overflow(t_1, INT32_C(1), &t_1)) { lm_trap("integer overflow"); }
-            v_i = lm_add_i32(v_i, INT32_C(1));
+            v_i = (v_i + INT32_C(1));
         }
     }
     int32_t v_total = t_1;

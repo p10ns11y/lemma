@@ -50,6 +50,7 @@ C_PRIMITIVE = {
 }
 
 I32_MIN = -2147483648
+I32_MAX = 2147483647
 
 
 class Writer:
@@ -531,6 +532,220 @@ def _prototype(
     return f"static {ret_c} {_func(program, module, func.name, entry_name)}({params})"
 
 
+def _fits_i32(lo: int, hi: int) -> bool:
+    return lo >= I32_MIN and hi <= I32_MAX
+
+
+def _literal_value(expr: Expr) -> int | None:
+    if isinstance(expr, IntLit):
+        return expr.value
+    if isinstance(expr, Unary) and expr.op == "-" and isinstance(expr.expr, IntLit):
+        return -expr.expr.value
+    return None
+
+
+def _div_trunc(left: int, right: int) -> int:
+    quotient = abs(left) // abs(right)
+    if (left < 0) != (right < 0):
+        return -quotient
+    return quotient
+
+
+def _assigned_names(stmts: list[Stmt]) -> set[str]:
+    names: set[str] = set()
+
+    def walk(stmt: Stmt) -> None:
+        if isinstance(stmt, Assign):
+            names.add(stmt.name)
+            return
+        if isinstance(stmt, If):
+            for child in stmt.then_body:
+                walk(child)
+            for child in stmt.else_body or []:
+                walk(child)
+            return
+        if isinstance(stmt, (While, Forever, Escape)):
+            for child in stmt.body:
+                walk(child)
+
+    for stmt in stmts:
+        walk(stmt)
+    return names
+
+
+def _neg_range(inner: tuple[int, int] | None) -> tuple[int, int] | None:
+    if inner is None or inner[0] == I32_MIN:
+        return None
+    lo, hi = -inner[1], -inner[0]
+    if not _fits_i32(lo, hi):
+        return None
+    return (lo, hi)
+
+
+def _field_range(expr: FieldAccess, emitter: _Emitter) -> tuple[int, int] | None:
+    if expr.enum_variant is not None or not isinstance(expr.target, Name):
+        return None
+    if expr.target.name in emitter.assigned:
+        return None
+    return emitter.fields.get((expr.target.name, expr.field))
+
+
+def _struct_field(expr: FieldAccess) -> Expr | None:
+    if expr.enum_variant is not None or not isinstance(expr.target, StructLit):
+        return None
+    for name, value, _span in expr.target.fields:
+        if name == expr.field:
+            return value
+    return None
+
+
+def _binary_range(
+    expr: Binary, left: tuple[int, int] | None, right: tuple[int, int] | None
+) -> tuple[int, int] | None:
+    if expr.op in {"/", "%"}:
+        return _div_range(expr, left)
+    if left is None or right is None:
+        return None
+    if expr.op == "+":
+        lo, hi = left[0] + right[0], left[1] + right[1]
+    elif expr.op == "-":
+        lo, hi = left[0] - right[1], left[1] - right[0]
+    elif expr.op == "*":
+        corners = (
+            left[0] * right[0],
+            left[0] * right[1],
+            left[1] * right[0],
+            left[1] * right[1],
+        )
+        lo, hi = min(corners), max(corners)
+    else:
+        return None
+    if not _fits_i32(lo, hi):
+        return None
+    return (lo, hi)
+
+
+def _div_range(expr: Binary, dividend: tuple[int, int] | None) -> tuple[int, int] | None:
+    divisor = _literal_value(expr.right)
+    if divisor is None or divisor == 0:
+        return None
+    if dividend is None:
+        dividend = (I32_MIN, I32_MAX)
+    if divisor == -1 and dividend[0] <= I32_MIN <= dividend[1]:
+        return None
+    if expr.op == "%":
+        bound = abs(divisor) - 1
+        return (-bound, bound)
+    ends = (_div_trunc(dividend[0], divisor), _div_trunc(dividend[1], divisor))
+    return (min(ends), max(ends))
+
+
+def _range_of(expr: Expr, emitter: _Emitter) -> tuple[int, int] | None:
+    cached = emitter.range_cache.get(id(expr))
+    if id(expr) in emitter.range_cache:
+        return cached
+    values: list[tuple[int, int] | None] = []
+    stack: list[tuple[str, Expr]] = [("enter", expr)]
+    while stack:
+        kind, node = stack.pop()
+        if kind == "enter":
+            if id(node) in emitter.range_cache:
+                values.append(emitter.range_cache[id(node)])
+                continue
+            literal = _literal_value(node)
+            if literal is not None and _fits_i32(literal, literal):
+                emitter.range_cache[id(node)] = (literal, literal)
+                values.append((literal, literal))
+                continue
+            if isinstance(node, Name):
+                if node.name in emitter.assigned:
+                    found = None
+                else:
+                    found = emitter.ranges.get(node.name)
+                emitter.range_cache[id(node)] = found
+                values.append(found)
+                continue
+            if isinstance(node, FieldAccess):
+                field_expr = _struct_field(node)
+                if field_expr is not None:
+                    stack.append(("field", node))
+                    stack.append(("enter", field_expr))
+                else:
+                    found = _field_range(node, emitter)
+                    emitter.range_cache[id(node)] = found
+                    values.append(found)
+                continue
+            if isinstance(node, Unary) and node.op == "-":
+                stack.append(("neg", node))
+                stack.append(("enter", node.expr))
+                continue
+            if isinstance(node, Binary):
+                stack.append(("bin", node))
+                stack.append(("enter", node.right))
+                stack.append(("enter", node.left))
+                continue
+            if isinstance(node, Call) and isinstance(node.callee, Name) and node.callee.name == "len":
+                emitter.range_cache[id(node)] = (0, I32_MAX)
+                values.append((0, I32_MAX))
+                continue
+            emitter.range_cache[id(node)] = None
+            values.append(None)
+            continue
+        if kind == "field":
+            emitter.range_cache[id(node)] = values[-1]
+            continue
+        if kind == "neg":
+            found = _neg_range(values.pop())
+            emitter.range_cache[id(node)] = found
+            values.append(found)
+            continue
+        if kind == "bin" and isinstance(node, Binary):
+            right = values.pop()
+            left = values.pop()
+            found = _binary_range(node, left, right)
+            emitter.range_cache[id(node)] = found
+            values.append(found)
+            continue
+        raise AssertionError(kind)
+    if len(values) != 1:
+        raise AssertionError("range walk")
+    return values[0]
+
+
+def _op_fits(expr: Expr, emitter: _Emitter) -> bool:
+    return _range_of(expr, emitter) is not None
+
+
+def _record_let(emitter: _Emitter, name: str, init: Expr | None) -> None:
+    emitter.fields = {key: value for key, value in emitter.fields.items() if key[0] != name}
+    if init is None or name in emitter.assigned:
+        emitter.ranges[name] = None
+        emitter.range_cache.clear()
+        return
+    emitter.range_cache.clear()
+    emitter.ranges[name] = _range_of(init, emitter)
+    if isinstance(init, StructLit):
+        for field, value, _span in init.fields:
+            emitter.fields[(name, field)] = _range_of(value, emitter)
+
+
+def _induction_range(domain: Range) -> tuple[int, int] | None:
+    start = _literal_value(domain.start)
+    end = _literal_value(domain.end)
+    if start is None or end is None or start >= end:
+        return None
+    if not _fits_i32(start, end):
+        return None
+    return (start, end - 1)
+
+
+def _range_step(name: str, domain: Expr) -> str:
+    var = _var(name)
+    if isinstance(domain, Range) and _literal_value(domain.end) is not None:
+        return f"{var} = ({var} + INT32_C(1));"
+    return f"{var} = lm_add_i32({var}, INT32_C(1));"
+
+
 class _Emitter:
     def __init__(
         self,
@@ -547,6 +762,10 @@ class _Emitter:
         self.func: Func | None = None
         self.measure_name = ""
         self.cycles = cyclic_functions(program)
+        self.ranges: dict[str, tuple[int, int] | None] = {}
+        self.fields: dict[tuple[str, str], tuple[int, int] | None] = {}
+        self.assigned: set[str] = set()
+        self.range_cache: dict[int, tuple[int, int] | None] = {}
 
     def fresh(self, ty: str | None) -> str:
         if ty is None:
@@ -664,7 +883,7 @@ class _Emitter:
                             f"if (!({rendered[0]}).some) {{ lm_trap(\"get of none\"); }}"
                         )
                 combined = _combine_expr(
-                    self.program, self.module, node, rendered, self.entry_name
+                    self.program, self.module, node, rendered, self.entry_name, self
                 )
                 temp = self.fresh(node.ty)
                 self.writer.line(f"{temp} = {combined};")
@@ -691,7 +910,7 @@ class _Emitter:
             writer.line(f"{hi} = {end};")
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
             length_test = f"{_var(node.name)} < {hi}"
-            step = f"{_var(node.name)} = lm_add_i32({_var(node.name)}, INT32_C(1));"
+            step = _range_step(node.name, node.domain)
             empty = f"{hi} <= {lo}"
         else:
             idx = self.fresh("i32")
@@ -699,7 +918,7 @@ class _Emitter:
             domain = self.emit_expr(node.domain)
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
             length_test = f"{idx} < ({domain}).len"
-            step = f"{idx} = lm_add_i32({idx}, INT32_C(1));"
+            step = f"{idx} = ({idx} + INT32_C(1));"
             empty = f"({domain}).len == INT32_C(0)"
             bind = f"{_var(node.name)} = lm_idx_{_mangle_type(node.elem_ty)}({domain}, {idx});"
         if node.op == "sum":
@@ -723,7 +942,13 @@ class _Emitter:
         writer.level += 1
         if not isinstance(node.domain, Range):
             writer.line(bind)
+        saved_ranges = dict(self.ranges)
+        if isinstance(node.domain, Range):
+            self.ranges[node.name] = _induction_range(node.domain)
+        self.range_cache.clear()
         body = self.emit_expr(node.body)
+        self.ranges = saved_ranges
+        self.range_cache.clear()
         if node.op == "sum":
             writer.line(
                 f"if (__builtin_add_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
@@ -860,20 +1085,30 @@ def _combine_expr(
     expr: Expr,
     rendered: list[str],
     entry_name: str | None = None,
+    emitter: _Emitter | None = None,
 ) -> str:
     if isinstance(expr, Unary):
         if expr.op == "-":
+            if emitter is not None and _op_fits(expr, emitter):
+                return f"(-{rendered[0]})"
             return f"lm_neg_i32({rendered[0]})"
         return f"({expr.op}({rendered[0]}))"
     if isinstance(expr, Binary):
         left, right = rendered
         if expr.op == "<=>":
             return f"(({left}) == ({right}))"
+        proven = emitter is not None and _op_fits(expr, emitter)
         if expr.op == "+":
+            if proven:
+                return f"({left} + {right})"
             return f"lm_add_i32({left}, {right})"
         if expr.op == "-":
+            if proven:
+                return f"({left} - {right})"
             return f"lm_sub_i32({left}, {right})"
         if expr.op == "*":
+            if proven:
+                return f"({left} * {right})"
             return f"lm_mul_i32({left}, {right})"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
@@ -933,6 +1168,8 @@ def _emit_function(
     writer.level += 1
     emitter = _Emitter(writer, program, module, entry_name)
     emitter.func = func
+    emitter.assigned = _assigned_names(func.body or [])
+    emitter.ranges = {param.name: None for param in func.params}
     if func.decreases is not None:
         emitter.measure_name = "lm_measure"
         writer.line(f"int32_t {emitter.measure_name} = {emitter.emit_expr(func.decreases)};")
@@ -954,11 +1191,18 @@ def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
         name = _var(stmt.name)
         if stmt.init is None:
             writer.line(f"{rendered} {name};")
+            _record_let(emitter, stmt.name, None)
         else:
             writer.line(f"{rendered} {name} = {emitter.emit_expr(stmt.init)};")
+            _record_let(emitter, stmt.name, stmt.init)
         return
     if isinstance(stmt, Assign):
         writer.line(f"{_var(stmt.name)} = {emitter.emit_expr(stmt.expr)};")
+        emitter.ranges[stmt.name] = None
+        emitter.range_cache.clear()
+        emitter.fields = {
+            key: value for key, value in emitter.fields.items() if key[0] != stmt.name
+        }
         return
     if isinstance(stmt, Return):
         expr = emitter.emit_expr(stmt.expr)
