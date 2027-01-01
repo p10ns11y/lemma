@@ -10,12 +10,16 @@ Acceptance of a leaf covers only the leaf functions zerolang checks.
 
 from __future__ import annotations
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / ".zerolang-work"
@@ -24,19 +28,12 @@ OBJECT_DIR = WORK / "objects"
 ZERO = ROOT / ".zerolang-bin" / "zero"
 PROJECT = ROOT / "zerolang" / "range_sum"
 CORPUS = ROOT / "bench" / "corpus"
-C_FLAGS = (
-    "-std=c11",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "-Wno-unused-function",
-    "-Wno-unused-variable",
-    "-Wno-unused-parameter",
-)
 ELF_MAGIC = b"\x7fELF"
 SHT_SYMTAB = 2
+SHT_RELA = 4
 STT_FUNC = 2
 SHN_UNDEF = 0
+CALLS_OUT = "calls out (relocation)"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -64,17 +61,46 @@ def load_json(text: str) -> object:
         return {"ok": False, "code": "invalid-json", "raw": text}
 
 
+_BENCH_RUN: ModuleType | None = None
+
+
+def load_bench_run() -> ModuleType:
+    global _BENCH_RUN
+    if _BENCH_RUN is not None:
+        return _BENCH_RUN
+    path = ROOT / "bench" / "run"
+    loader = importlib.machinery.SourceFileLoader("lemma_bench_run", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    if spec is None:
+        raise RuntimeError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    _BENCH_RUN = module
+    return module
+
+
+def bench_profiles() -> tuple[str, ...]:
+    profiles = getattr(load_bench_run(), "PROFILES", None)
+    if not isinstance(profiles, tuple) or not profiles:
+        raise RuntimeError("bench/run has no PROFILES")
+    return tuple(str(profile) for profile in profiles)
+
+
+def bench_flags(profile: str) -> tuple[str, ...]:
+    flags_for = getattr(load_bench_run(), "flags_for", None)
+    if not callable(flags_for):
+        raise RuntimeError("bench/run has no flags_for")
+    flags = flags_for(profile)
+    if not isinstance(flags, tuple) or not flags:
+        raise RuntimeError(f"bench/run flags_for({profile!r}) returned no flags")
+    return tuple(str(flag) for flag in flags)
+
+
 def ensure_cc() -> str:
-    compiler = "cc" if shutil_which("cc") else "gcc" if shutil_which("gcc") else ""
+    compiler = "cc" if shutil.which("cc") else "gcc" if shutil.which("gcc") else ""
     if not compiler:
         raise SystemExit("error: C compiler not found")
     return compiler
-
-
-def shutil_which(name: str) -> str | None:
-    from shutil import which
-
-    return which(name)
 
 
 def build_lemma(output: Path) -> None:
@@ -115,10 +141,9 @@ def corpus_programs() -> list[str]:
     return names
 
 
-def emit_and_compile_object(program: str, compiler: str) -> Path:
+def emit_corpus_c(program: str) -> Path:
     OBJECT_DIR.mkdir(parents=True, exist_ok=True)
     c_path = OBJECT_DIR / f"{program}.c"
-    obj_path = OBJECT_DIR / f"{program}.o"
     built = run(
         [
             str(ROOT / "lemma"),
@@ -132,9 +157,19 @@ def emit_and_compile_object(program: str, compiler: str) -> Path:
     )
     if built.returncode != 0:
         raise RuntimeError(f"lemma build failed for {program}: {built.stderr.strip()}")
-    compiled = run([compiler, *C_FLAGS, "-c", str(c_path), "-o", str(obj_path)])
+    return c_path
+
+
+def compile_object(program: str, compiler: str, profile: str, c_path: Path) -> Path:
+    OBJECT_DIR.mkdir(parents=True, exist_ok=True)
+    obj_path = OBJECT_DIR / f"{program}-{profile}.o"
+    compiled = run(
+        [compiler, *bench_flags(profile), "-c", str(c_path), "-o", str(obj_path)]
+    )
     if compiled.returncode != 0:
-        raise RuntimeError(f"cc -c failed for {program}: {compiled.stderr.strip()}")
+        raise RuntimeError(
+            f"cc -c {profile} failed for {program}: {compiled.stderr.strip()}"
+        )
     return obj_path
 
 
@@ -221,6 +256,7 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
             {
                 "function": name,
                 "size": st_size,
+                "start": start,
                 "bytes": text_bytes[start:stop],
                 "error": None,
             }
@@ -229,7 +265,121 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
     return functions
 
 
-def verify_object_function(obj_path: Path, function: dict[str, object]) -> dict[str, object]:
+def elf_text_relocs(path: Path) -> list[dict[str, object]]:
+    data = path.read_bytes()
+    if data[:4] != ELF_MAGIC or data[4] != 2 or data[5] != 1:
+        raise RuntimeError(f"{path} is not a little-endian ELF64 object")
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize = struct.unpack_from("<H", data, 58)[0]
+    e_shnum = struct.unpack_from("<H", data, 60)[0]
+    e_shstrndx = struct.unpack_from("<H", data, 62)[0]
+    if e_shentsize < 64 or e_shnum == 0:
+        raise RuntimeError(f"{path} has no section headers")
+
+    def section(index: int) -> tuple[int, int, int, int, int, int]:
+        off = e_shoff + index * e_shentsize
+        sh_name, sh_type = struct.unpack_from("<II", data, off)
+        sh_offset = struct.unpack_from("<Q", data, off + 24)[0]
+        sh_size = struct.unpack_from("<Q", data, off + 32)[0]
+        sh_link = struct.unpack_from("<I", data, off + 40)[0]
+        sh_info = struct.unpack_from("<I", data, off + 44)[0]
+        return sh_name, sh_type, sh_offset, sh_size, sh_link, sh_info
+
+    shstr = section(e_shstrndx)
+    shstrtab = data[shstr[2] : shstr[2] + shstr[3]]
+
+    def section_name(name_off: int) -> str:
+        end = shstrtab.find(b"\x00", name_off)
+        return shstrtab[name_off:end].decode("utf-8", "replace")
+
+    sections = [section(i) for i in range(e_shnum)]
+    names = [section_name(item[0]) for item in sections]
+    try:
+        text_index = names.index(".text")
+    except ValueError as err:
+        raise RuntimeError(f"{path} has no .text section") from err
+    rela = next(
+        (
+            item
+            for item in sections
+            if item[1] == SHT_RELA and item[5] == text_index
+        ),
+        None,
+    )
+    if rela is None:
+        return []
+    symtab = sections[rela[4]]
+    strtab = sections[symtab[4]]
+    strtab_bytes = data[strtab[2] : strtab[2] + strtab[3]]
+    entsize = 24
+    symbols: list[tuple[str, int]] = []
+    sym_entsize = 24
+    for offset in range(0, symtab[3], sym_entsize):
+        entry = symtab[2] + offset
+        st_name = struct.unpack_from("<I", data, entry)[0]
+        st_shndx = struct.unpack_from("<H", data, entry + 6)[0]
+        end = strtab_bytes.find(b"\x00", st_name)
+        name = strtab_bytes[st_name:end].decode("utf-8", "replace")
+        symbols.append((name, st_shndx))
+    relocs: list[dict[str, object]] = []
+    for offset in range(0, rela[3], entsize):
+        entry = rela[2] + offset
+        r_offset = struct.unpack_from("<Q", data, entry)[0]
+        r_info = struct.unpack_from("<Q", data, entry + 8)[0]
+        sym_index = r_info >> 32
+        if sym_index >= len(symbols):
+            continue
+        name, shndx = symbols[sym_index]
+        relocs.append(
+            {
+                "offset": r_offset,
+                "symbol": name,
+                "undefined": shndx == SHN_UNDEF,
+            }
+        )
+    return relocs
+
+
+def control_reloc_site(blob: bytes, insn_off: int) -> int | None:
+    if insn_off < 0 or insn_off >= len(blob):
+        return None
+    opcode = blob[insn_off]
+    if opcode in {0xE8, 0xE9}:
+        return insn_off + 1
+    if opcode == 0x0F and insn_off + 1 < len(blob) and 0x80 <= blob[insn_off + 1] <= 0x8F:
+        return insn_off + 2
+    return None
+
+
+def calls_out_relocation(
+    function: dict[str, object],
+    report: object,
+    relocs: list[dict[str, object]],
+) -> dict[str, object] | None:
+    blob = function.get("bytes")
+    start = function.get("start")
+    if not isinstance(blob, (bytes, bytearray)) or not isinstance(start, int):
+        return None
+    if not isinstance(report, dict):
+        return None
+    insn_off = report.get("offset")
+    if not isinstance(insn_off, int):
+        return None
+    site = control_reloc_site(bytes(blob), insn_off)
+    if site is None:
+        return None
+    text_off = start + site
+    for reloc in relocs:
+        if reloc.get("offset") == text_off and reloc.get("undefined"):
+            return reloc
+    return None
+
+
+def verify_object_function(
+    obj_path: Path,
+    function: dict[str, object],
+    relocs: list[dict[str, object]],
+) -> dict[str, object]:
     name = str(function["function"])
     elf_try = run(
         [
@@ -298,9 +448,10 @@ def verify_object_function(obj_path: Path, function: dict[str, object]) -> dict[
     ok = isinstance(hex_json, dict) and bool(hex_json.get("ok"))
     code = None if ok else (hex_json.get("code") if isinstance(hex_json, dict) else "invalid-json")
     message = hex_json.get("message") if isinstance(hex_json, dict) else hex_try.stdout
-    return {
+    row = {
         "function": name,
         "status": "accepted" if ok else "refused",
+        "label": "accepted" if ok else "refused",
         "code": code,
         "message": message,
         "size": function["size"],
@@ -308,7 +459,21 @@ def verify_object_function(obj_path: Path, function: dict[str, object]) -> dict[
         "elf_code": elf_code,
         "method": "hex-from-object",
         "report": hex_json,
+        "relocation": None,
     }
+    if not ok and code == "edge-out-of-range":
+        reloc = calls_out_relocation(function, hex_json, relocs)
+        if reloc is not None:
+            row["label"] = CALLS_OUT
+            row["relocation"] = reloc
+    return row
+
+
+def row_label(row: dict[str, object]) -> str:
+    label = row.get("label")
+    if isinstance(label, str) and label:
+        return label
+    return str(row.get("status") or "refused")
 
 
 def objects() -> int:
@@ -316,68 +481,101 @@ def objects() -> int:
     summary_lines = [
         "## zerolang verify-leaf on unlinked corpus objects",
         "",
-        "This report never fails the job. Each row is one function from a `cc -c` object. `verify-leaf --elf` refuses relocatable objects (`elf-type`), so the report checks the function bytes taken from that object. Acceptance covers only the leaf functions zerolang checks. Lemma and `cc` output are not zerolang-verified.",
+        "This report never fails the job. Each row is one function from a `cc -c` object built with the same flags as the bench O0 and O2 profiles. `verify-leaf --elf` refuses relocatable objects (`elf-type`), so the report checks the function bytes taken from that object. An `edge-out-of-range` row whose jump or call targets an unresolved relocation is labeled `calls out (relocation)`; the raw refusal code stays in its own column. An accepted function is the only positive claim this report makes. Lemma and `cc` output are not zerolang-verified.",
         "",
-        "| Program | Function | Result | Refusal code |",
-        "| --- | --- | --- | --- |",
+        "| Program | Profile | Function | Result | Refusal code |",
+        "| --- | --- | --- | --- | --- |",
     ]
     payload: dict[str, object] = {
         "check": "verify-leaf-unlinked-object",
-        "note": "Acceptance covers only the leaf functions zerolang checks. Lemma and cc output are not zerolang-verified.",
+        "note": "An accepted function is the only positive claim this report makes. Lemma and cc output are not zerolang-verified.",
         "later": "PR B may add lemma check-bin beside this report. This file stays the per-function leaf table.",
+        "profiles": [],
         "programs": [],
-        "counts": {"accepted": 0, "refused": 0},
+        "counts": {},
         "codes": {},
+        "calls_out": 0,
         "errors": [],
     }
     try:
         if not ZERO.is_file():
             raise RuntimeError(f"missing {ZERO}")
         compiler = ensure_cc()
-        accepted = 0
-        refused = 0
+        profiles = bench_profiles()
+        payload["profiles"] = list(profiles)
+        counts: dict[str, dict[str, int]] = {
+            profile: {"accepted": 0, "refused": 0, "calls_out": 0} for profile in profiles
+        }
         codes: dict[str, int] = {}
+        calls_out = 0
         programs_out: list[dict[str, object]] = []
         for program in corpus_programs():
             program_row: dict[str, object] = {
                 "program": program,
-                "object": f"{program}.o",
-                "functions": [],
+                "profiles": {},
                 "error": None,
             }
             try:
-                obj_path = emit_and_compile_object(program, compiler)
-                functions = elf_functions(obj_path)
-                rows: list[dict[str, object]] = []
-                for function in functions:
-                    row = verify_object_function(obj_path, function)
-                    rows.append(row)
-                    if row["status"] == "accepted":
-                        accepted += 1
-                    else:
-                        refused += 1
-                        code = str(row.get("code") or "unknown")
-                        codes[code] = codes.get(code, 0) + 1
-                    code_cell = row.get("code") or ""
-                    summary_lines.append(
-                        f"| `{program}` | `{row['function']}` | {row['status']} | `{code_cell}` |"
-                    )
-                program_row["functions"] = rows
+                c_path = emit_corpus_c(program)
+                for profile in profiles:
+                    profile_row: dict[str, object] = {
+                        "object": f"{program}-{profile}.o",
+                        "flags": list(bench_flags(profile)),
+                        "functions": [],
+                    }
+                    obj_path = compile_object(program, compiler, profile, c_path)
+                    functions = elf_functions(obj_path)
+                    relocs = elf_text_relocs(obj_path)
+                    rows: list[dict[str, object]] = []
+                    for function in functions:
+                        row = verify_object_function(obj_path, function, relocs)
+                        row["profile"] = profile
+                        rows.append(row)
+                        label = row_label(row)
+                        if row["status"] == "accepted":
+                            counts[profile]["accepted"] += 1
+                        else:
+                            counts[profile]["refused"] += 1
+                            code = str(row.get("code") or "unknown")
+                            codes[code] = codes.get(code, 0) + 1
+                            if label == CALLS_OUT:
+                                counts[profile]["calls_out"] += 1
+                                calls_out += 1
+                        code_cell = row.get("code") or ""
+                        summary_lines.append(
+                            f"| `{program}` | `{profile}` | `{row['function']}` | {label} | `{code_cell}` |"
+                        )
+                    profile_row["functions"] = rows
+                    program_row["profiles"][profile] = profile_row
             except (Exception, SystemExit) as err:
                 program_row["error"] = str(err)
                 payload["errors"].append(f"{program}: {err}")
-                summary_lines.append(f"| `{program}` |  | refused | `report-error` |")
-                refused += 1
+                for profile in profiles:
+                    summary_lines.append(
+                        f"| `{program}` | `{profile}` |  | refused | `report-error` |"
+                    )
+                    counts[profile]["refused"] += 1
                 codes["report-error"] = codes.get("report-error", 0) + 1
             programs_out.append(program_row)
         payload["programs"] = programs_out
-        payload["counts"] = {"accepted": accepted, "refused": refused}
+        payload["counts"] = counts
         payload["codes"] = codes
+        payload["calls_out"] = calls_out
+        summary_lines.append("")
+        for profile in profiles:
+            profile_counts = counts[profile]
+            summary_lines.append(
+                f"- {profile} accepted: {profile_counts['accepted']}"
+            )
+            summary_lines.append(
+                f"- {profile} refused: {profile_counts['refused']}"
+            )
+            summary_lines.append(
+                f"- {profile} calls out (relocation): {profile_counts['calls_out']}"
+            )
         summary_lines.extend(
             [
-                "",
-                f"- accepted: {accepted}",
-                f"- refused: {refused}",
+                f"- calls-out: {calls_out}",
                 f"- refusal codes: {json.dumps(codes, sort_keys=True)}",
                 "",
             ]
@@ -477,13 +675,7 @@ def compare() -> int:
     built = run(
         [
             compiler,
-            "-std=c11",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-Wno-unused-function",
-            "-Wno-unused-variable",
-            "-Wno-unused-parameter",
+            *bench_flags("O0"),
             "-o",
             str(c_bin),
             str(ROOT / "bench/corpus/range_sum.c"),
