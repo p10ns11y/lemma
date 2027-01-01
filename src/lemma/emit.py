@@ -79,6 +79,7 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer.line("static void lm_trap(const char *msg) {")
     writer.level += 1
     writer.line('fprintf(stderr, "panic: %s\\n", msg);')
+    writer.line("fflush(stderr);")
     writer.line("abort();")
     writer.level -= 1
     writer.line("}")
@@ -198,6 +199,42 @@ def _emit_arith_helpers(writer: Writer) -> None:
     writer.level -= 1
     writer.line("}")
     writer.line()
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {"
+    )
+    writer.level += 1
+    writer.line("if (b == 0) {")
+    writer.level += 1
+    writer.line('lm_trap("division by zero");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("if (a == INT32_MIN && b == -1) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return a / b;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {"
+    )
+    writer.level += 1
+    writer.line("if (b == 0) {")
+    writer.level += 1
+    writer.line('lm_trap("modulo by zero");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("if (a == INT32_MIN && b == -1) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return a % b;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
 
 
 def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
@@ -220,6 +257,7 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
         'fprintf(stderr, "panic: slice index %" PRId32 '
         '" out of bounds (len %" PRId32 ")\\n", i, s.len);'
     )
+    writer.line("fflush(stderr);")
     writer.line("abort();")
     writer.level -= 1
     writer.line("}")
@@ -1195,6 +1233,14 @@ def _combine_expr(
             if proven:
                 return f"({left} * {right})"
             return f"lm_mul_i32({left}, {right})"
+        if expr.op == "/":
+            if proven:
+                return f"({left} / {right})"
+            return f"lm_div_i32({left}, {right})"
+        if expr.op == "%":
+            if proven:
+                return f"({left} % {right})"
+            return f"lm_mod_i32({left}, {right})"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
         callee = expr.callee

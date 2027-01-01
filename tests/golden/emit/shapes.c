@@ -6,6 +6,7 @@
 
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
+    fflush(stderr);
     abort();
 }
 
@@ -41,6 +42,26 @@ static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
     return r;
 }
 
+static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {
+    if (b == 0) {
+        lm_trap("division by zero");
+    }
+    if (a == INT32_MIN && b == -1) {
+        lm_trap("integer overflow");
+    }
+    return a / b;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {
+    if (b == 0) {
+        lm_trap("modulo by zero");
+    }
+    if (a == INT32_MIN && b == -1) {
+        lm_trap("integer overflow");
+    }
+    return a % b;
+}
+
 typedef enum {
     lm_e_geom_Quadrant_Origin,
     lm_e_geom_Quadrant_First,
@@ -60,6 +81,7 @@ typedef struct {
 static lm_t_geom_Point lm_idx_geom_Point(lm_slice_geom_Point s, int32_t i) {
     if (i < 0 || i >= s.len) {
         fprintf(stderr, "panic: slice index %" PRId32 " out of bounds (len %" PRId32 ")\n", i, s.len);
+        fflush(stderr);
         abort();
     }
     return s.data[i];

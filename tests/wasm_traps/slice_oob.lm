@@ -1,0 +1,5 @@
+module slice_oob
+
+fn main() -> i32
+    let xs: []i32 = [1, 2]
+    return xs[2]
