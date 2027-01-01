@@ -1442,6 +1442,15 @@ def test_bench_regression_floor() -> None:
     )
     expect(mix_quiet == [], str(mix_quiet))
 
+    profile_floors = config["profile_noise_floor_ms"]
+    expect(isinstance(profile_floors, dict), "profile noise floors missing")
+    expect("O2" in profile_floors, "O2 noise floors missing")
+    o2_stored = profile_floors["O2"]
+    expect(isinstance(o2_stored, dict), "O2 noise floors missing")
+    o2_mix = o2_stored["program_noise_floor_ms"]
+    expect(isinstance(o2_mix, dict), "O2 program noise floors missing")
+    expect("mix_points" in o2_mix, "O2 mix_points noise floors missing")
+
     expect(bench_run.flags_for("O0") == bench_run.C_FLAGS, "O0 flags changed")
     expect("-O2" in bench_run.flags_for("O2"), "O2 flags missing -O2")
     expect("-O2" not in bench_run.flags_for("O0"), "O0 flags include -O2")

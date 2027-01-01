@@ -1,5 +1,5 @@
 {
-  "commit": "f1c3a16c30d256fb344a328fd5ee60a443f215b5",
+  "commit": "d6795403110a390cc86cb33d0dced1cd09bc94c3",
   "date": "2027-01-01",
   "machine_class": "Linux x86_64, 4 CPU",
   "runs": 31,
@@ -45,5 +45,95 @@
       "runtime_ms": 0.649,
       "c_runtime_ms": 0.497
     }
-  ]
+  ],
+  "profiles": {
+    "O0": {
+      "programs": [
+        {
+          "name": "calc",
+          "front_end_ms": 1.591,
+          "check_ms": 0.286,
+          "cc_ms": 32.843,
+          "runtime_ms": 0.671,
+          "c_runtime_ms": 0.506
+        },
+        {
+          "name": "hello",
+          "front_end_ms": 0.383,
+          "check_ms": 0.070,
+          "cc_ms": 31.015,
+          "runtime_ms": 0.682,
+          "c_runtime_ms": 0.496
+        },
+        {
+          "name": "mix_points",
+          "front_end_ms": 1.192,
+          "check_ms": 0.221,
+          "cc_ms": 35.230,
+          "runtime_ms": 155.924,
+          "c_runtime_ms": 121.688
+        },
+        {
+          "name": "range_sum",
+          "front_end_ms": 0.479,
+          "check_ms": 0.088,
+          "cc_ms": 31.590,
+          "runtime_ms": 0.792,
+          "c_runtime_ms": 0.623
+        },
+        {
+          "name": "shapes",
+          "front_end_ms": 2.870,
+          "check_ms": 0.529,
+          "cc_ms": 35.874,
+          "runtime_ms": 0.649,
+          "c_runtime_ms": 0.497
+        }
+      ]
+    },
+    "O2": {
+      "programs": [
+        {
+          "name": "calc",
+          "front_end_ms": 1.591,
+          "check_ms": 0.294,
+          "cc_ms": 36.178,
+          "runtime_ms": 0.723,
+          "c_runtime_ms": 0.515
+        },
+        {
+          "name": "hello",
+          "front_end_ms": 0.381,
+          "check_ms": 0.070,
+          "cc_ms": 35.080,
+          "runtime_ms": 0.719,
+          "c_runtime_ms": 0.519
+        },
+        {
+          "name": "mix_points",
+          "front_end_ms": 1.194,
+          "check_ms": 0.240,
+          "cc_ms": 49.342,
+          "runtime_ms": 77.696,
+          "c_runtime_ms": 77.621
+        },
+        {
+          "name": "range_sum",
+          "front_end_ms": 0.498,
+          "check_ms": 0.118,
+          "cc_ms": 39.374,
+          "runtime_ms": 0.799,
+          "c_runtime_ms": 0.584
+        },
+        {
+          "name": "shapes",
+          "front_end_ms": 2.983,
+          "check_ms": 0.556,
+          "cc_ms": 40.555,
+          "runtime_ms": 0.701,
+          "c_runtime_ms": 0.515
+        }
+      ]
+    }
+  }
 }
