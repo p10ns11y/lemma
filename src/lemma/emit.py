@@ -67,7 +67,7 @@ class Writer:
         return "\n".join(self.lines) + "\n"
 
 
-def emit_c(program: Program) -> str:
+def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer = Writer()
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
@@ -127,13 +127,13 @@ def emit_c(program: Program) -> str:
     # 5. Prototypes
     for name in order:
         for func in program.modules[name].source.funcs:
-            writer.line(f"{_prototype(program, name, func)};")
+            writer.line(f"{_prototype(program, name, func, entry_name)};")
     writer.line()
 
     # 6. Function definitions
     for name in order:
         for func in program.modules[name].source.funcs:
-            _emit_function(writer, program, name, func)
+            _emit_function(writer, program, name, func, entry_name)
             writer.line()
 
     return writer.text()
@@ -441,9 +441,19 @@ def _order(program: Program) -> list[str]:
     return ordered
 
 
-def _prototype(program: Program, module: str, func: Func) -> str:
+def _c_entry_name(entry_name: str | None) -> str:
+    if entry_name is None:
+        return "main"
+    return entry_name
+
+
+def _prototype(
+    program: Program, module: str, func: Func, entry_name: str | None = None
+) -> str:
     if module == program.entry and func.name == "main":
-        return "int main(void)"
+        if entry_name is None:
+            return "int main(void)"
+        return f"static int {_c_entry_name(entry_name)}(void)"
     params = ", ".join(
         f"{_c_type(_resolve_typeref(program, module, param.type))} {_var(param.name)}"
         for param in func.params
@@ -451,14 +461,21 @@ def _prototype(program: Program, module: str, func: Func) -> str:
     if not params:
         params = "void"
     ret_c = _c_type(_resolve_typeref(program, module, func.ret))
-    return f"static {ret_c} {_func(program, module, func.name)}({params})"
+    return f"static {ret_c} {_func(program, module, func.name, entry_name)}({params})"
 
 
 class _Emitter:
-    def __init__(self, writer: Writer, program: Program, module: str) -> None:
+    def __init__(
+        self,
+        writer: Writer,
+        program: Program,
+        module: str,
+        entry_name: str | None = None,
+    ) -> None:
         self.writer = writer
         self.program = program
         self.module = module
+        self.entry_name = entry_name
         self.temps = 0
         self.func: Func | None = None
         self.measure_name = ""
@@ -579,7 +596,9 @@ class _Emitter:
                         self.writer.line(
                             f"if (!({rendered[0]}).some) {{ lm_trap(\"get of none\"); }}"
                         )
-                combined = _combine_expr(self.program, self.module, node, rendered)
+                combined = _combine_expr(
+                    self.program, self.module, node, rendered, self.entry_name
+                )
                 temp = self.fresh(node.ty)
                 self.writer.line(f"{temp} = {combined};")
                 values.append(temp)
@@ -761,7 +780,11 @@ def _emit_children(expr: Expr) -> list[Expr]:
 
 
 def _combine_expr(
-    program: Program, module: str, expr: Expr, rendered: list[str]
+    program: Program,
+    module: str,
+    expr: Expr,
+    rendered: list[str],
+    entry_name: str | None = None,
 ) -> str:
     if isinstance(expr, Unary):
         return f"({expr.op}({rendered[0]}))"
@@ -784,9 +807,9 @@ def _combine_expr(
             return f"({rendered[0]}).value"
         args = ", ".join(rendered)
         if isinstance(callee, Name):
-            return f"{_func(program, module, callee.name)}({args})"
+            return f"{_func(program, module, callee.name, entry_name)}({args})"
         if isinstance(callee, Select):
-            return f"{_func(program, callee.module, callee.name)}({args})"
+            return f"{_func(program, callee.module, callee.name, entry_name)}({args})"
         raise AssertionError(type(callee))
     if isinstance(expr, FieldAccess):
         return f"({rendered[0]}).{_field(expr.field)}"
@@ -817,10 +840,16 @@ def _combine_expr(
     raise AssertionError(type(expr))
 
 
-def _emit_function(writer: Writer, program: Program, module: str, func: Func) -> None:
-    writer.line(_prototype(program, module, func) + " {")
+def _emit_function(
+    writer: Writer,
+    program: Program,
+    module: str,
+    func: Func,
+    entry_name: str | None = None,
+) -> None:
+    writer.line(_prototype(program, module, func, entry_name) + " {")
     writer.level += 1
-    emitter = _Emitter(writer, program, module)
+    emitter = _Emitter(writer, program, module, entry_name)
     emitter.func = func
     if func.decreases is not None:
         emitter.measure_name = "lm_measure"
@@ -954,7 +983,9 @@ def _var(name: str) -> str:
     return f"v_{c_ident(name)}"
 
 
-def _func(program: Program, module: str, name: str) -> str:
+def _func(
+    program: Program, module: str, name: str, entry_name: str | None = None
+) -> str:
     if module == program.entry and name == "main":
-        return "main"
+        return _c_entry_name(entry_name)
     return f"lm_{c_ident(module)}_{c_ident(name)}"
