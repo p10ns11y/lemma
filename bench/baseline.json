@@ -1,0 +1,41 @@
+{
+  "commit": "286cdbab9c43351e6b4821f23e3689221bc9cceb",
+  "date": "2027-01-01",
+  "machine_class": "Linux x86_64, 4 CPU",
+  "runs": 10,
+  "compiler": "cc",
+  "programs": [
+    {
+      "name": "calc",
+      "front_end_ms": 1.281,
+      "check_ms": 0.211,
+      "cc_ms": 30.049,
+      "runtime_ms": 0.649,
+      "c_runtime_ms": 0.568
+    },
+    {
+      "name": "hello",
+      "front_end_ms": 0.272,
+      "check_ms": 0.049,
+      "cc_ms": 28.177,
+      "runtime_ms": 0.634,
+      "c_runtime_ms": 0.558
+    },
+    {
+      "name": "range_sum",
+      "front_end_ms": 0.369,
+      "check_ms": 0.064,
+      "cc_ms": 29.232,
+      "runtime_ms": 0.732,
+      "c_runtime_ms": 0.658
+    },
+    {
+      "name": "shapes",
+      "front_end_ms": 2.462,
+      "check_ms": 0.387,
+      "cc_ms": 32.930,
+      "runtime_ms": 0.646,
+      "c_runtime_ms": 0.573
+    }
+  ]
+}

@@ -132,14 +132,14 @@ Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes
 
 `python3 bench/run` measures a small corpus in `bench/corpus`. Each Lemma program has a hand-written C equivalent. The script records front-end time (load, `verify`, C emit), check time (`verify` alone), `cc` time, Lemma runtime, and hand-written C runtime. It takes the median of the run count in `bench/config.json` and writes JSON plus a Markdown table.
 
-The table below is from an actual run on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 10 runs. Times are milliseconds.
+The table below is from the CI bench job on 1 January 2027. Machine class: Linux x86_64, 4 CPU. Median of 10 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| calc | 1.785 | 0.266 | 49.500 | 0.624 | 0.576 |
-| hello | 0.309 | 0.044 | 45.682 | 0.521 | 0.461 |
-| range_sum | 0.406 | 0.062 | 43.781 | 0.691 | 0.573 |
-| shapes | 2.409 | 0.362 | 45.177 | 0.548 | 0.466 |
+| calc | 1.281 | 0.211 | 30.049 | 0.649 | 0.568 |
+| hello | 0.272 | 0.049 | 28.177 | 0.634 | 0.558 |
+| range_sum | 0.369 | 0.064 | 29.232 | 0.732 | 0.658 |
+| shapes | 2.462 | 0.387 | 32.930 | 0.646 | 0.573 |
 
 ```sh
 python3 bench/run
