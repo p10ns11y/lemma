@@ -33,6 +33,7 @@ SHT_SYMTAB = 2
 SHT_RELA = 4
 STT_FUNC = 2
 SHN_UNDEF = 0
+SHF_EXECINSTR = 0x4
 CALLS_OUT = "calls out (relocation)"
 
 
@@ -184,17 +185,19 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
     if e_shentsize < 64 or e_shnum == 0:
         raise RuntimeError(f"{path} has no section headers")
 
-    def section(index: int) -> tuple[int, int, int, int, int, int, int]:
+    def section(index: int) -> tuple[int, int, int, int, int, int, int, int]:
         off = e_shoff + index * e_shentsize
         sh_name, sh_type = struct.unpack_from("<II", data, off)
+        sh_flags = struct.unpack_from("<Q", data, off + 8)[0]
+        sh_addr = struct.unpack_from("<Q", data, off + 16)[0]
         sh_offset = struct.unpack_from("<Q", data, off + 24)[0]
         sh_size = struct.unpack_from("<Q", data, off + 32)[0]
         sh_link = struct.unpack_from("<I", data, off + 40)[0]
         sh_entsize = struct.unpack_from("<Q", data, off + 56)[0]
-        return sh_name, sh_type, sh_offset, sh_size, sh_link, sh_entsize, index
+        return sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_entsize
 
     shstr = section(e_shstrndx)
-    shstrtab = data[shstr[2] : shstr[2] + shstr[3]]
+    shstrtab = data[shstr[4] : shstr[4] + shstr[5]]
 
     def section_name(name_off: int) -> str:
         end = shstrtab.find(b"\x00", name_off)
@@ -202,23 +205,23 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
 
     sections = [section(i) for i in range(e_shnum)]
     names = [section_name(item[0]) for item in sections]
-    try:
-        text_index = names.index(".text")
-    except ValueError as err:
-        raise RuntimeError(f"{path} has no .text section") from err
-    text = sections[text_index]
-    text_addr = struct.unpack_from("<Q", data, e_shoff + text_index * e_shentsize + 16)[0]
-    text_bytes = data[text[2] : text[2] + text[3]]
+    exec_sections = {
+        index
+        for index, item in enumerate(sections)
+        if item[2] & SHF_EXECINSTR and item[5] > 0
+    }
+    if not exec_sections:
+        raise RuntimeError(f"{path} has no executable section")
 
     symtab = next((item for item in sections if item[1] == SHT_SYMTAB), None)
     if symtab is None:
         raise RuntimeError(f"{path} has no symbol table")
-    strtab = sections[symtab[4]]
-    strtab_bytes = data[strtab[2] : strtab[2] + strtab[3]]
-    entsize = symtab[5] or 24
+    strtab = sections[symtab[6]]
+    strtab_bytes = data[strtab[4] : strtab[4] + strtab[5]]
+    entsize = symtab[7] or 24
     functions: list[dict[str, object]] = []
-    for offset in range(0, symtab[3], entsize):
-        entry = symtab[2] + offset
+    for offset in range(0, symtab[5], entsize):
+        entry = symtab[4] + offset
         st_name = struct.unpack_from("<I", data, entry)[0]
         st_info = data[entry + 4]
         st_shndx = struct.unpack_from("<H", data, entry + 6)[0]
@@ -230,17 +233,19 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
         name = strtab_bytes[st_name:end].decode("utf-8", "replace")
         if not name:
             continue
-        if st_shndx != text_index:
+        if st_shndx not in exec_sections:
             functions.append(
                 {
                     "function": name,
                     "size": st_size,
                     "bytes": b"",
-                    "error": f"function is in section {st_shndx}, not .text",
+                    "error": f"function is in section {names[st_shndx] if st_shndx < len(names) else st_shndx}, not an executable text section",
                 }
             )
             continue
-        start = st_value - text_addr
+        text = sections[st_shndx]
+        text_bytes = data[text[4] : text[4] + text[5]]
+        start = st_value - text[3]
         stop = start + st_size
         if start < 0 or stop > len(text_bytes):
             functions.append(
@@ -248,7 +253,7 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
                     "function": name,
                     "size": st_size,
                     "bytes": b"",
-                    "error": "function bytes fall outside .text",
+                    "error": f"function bytes fall outside {names[st_shndx]}",
                 }
             )
             continue
@@ -256,6 +261,7 @@ def elf_functions(path: Path) -> list[dict[str, object]]:
             {
                 "function": name,
                 "size": st_size,
+                "section": st_shndx,
                 "start": start,
                 "bytes": text_bytes[start:stop],
                 "error": None,
@@ -294,49 +300,44 @@ def elf_text_relocs(path: Path) -> list[dict[str, object]]:
 
     sections = [section(i) for i in range(e_shnum)]
     names = [section_name(item[0]) for item in sections]
-    try:
-        text_index = names.index(".text")
-    except ValueError as err:
-        raise RuntimeError(f"{path} has no .text section") from err
-    rela = next(
-        (
-            item
-            for item in sections
-            if item[1] == SHT_RELA and item[5] == text_index
-        ),
-        None,
-    )
-    if rela is None:
+    rela_sections = [
+        item
+        for item in sections
+        if item[1] == SHT_RELA
+        and item[5] < len(names)
+        and (names[item[5]] == ".text" or names[item[5]].startswith(".text."))
+    ]
+    if not rela_sections:
         return []
-    symtab = sections[rela[4]]
-    strtab = sections[symtab[4]]
-    strtab_bytes = data[strtab[2] : strtab[2] + strtab[3]]
-    entsize = 24
-    symbols: list[tuple[str, int]] = []
-    sym_entsize = 24
-    for offset in range(0, symtab[3], sym_entsize):
-        entry = symtab[2] + offset
-        st_name = struct.unpack_from("<I", data, entry)[0]
-        st_shndx = struct.unpack_from("<H", data, entry + 6)[0]
-        end = strtab_bytes.find(b"\x00", st_name)
-        name = strtab_bytes[st_name:end].decode("utf-8", "replace")
-        symbols.append((name, st_shndx))
     relocs: list[dict[str, object]] = []
-    for offset in range(0, rela[3], entsize):
-        entry = rela[2] + offset
-        r_offset = struct.unpack_from("<Q", data, entry)[0]
-        r_info = struct.unpack_from("<Q", data, entry + 8)[0]
-        sym_index = r_info >> 32
-        if sym_index >= len(symbols):
-            continue
-        name, shndx = symbols[sym_index]
-        relocs.append(
-            {
-                "offset": r_offset,
-                "symbol": name,
-                "undefined": shndx == SHN_UNDEF,
-            }
-        )
+    for rela in rela_sections:
+        symtab = sections[rela[4]]
+        strtab = sections[symtab[4]]
+        strtab_bytes = data[strtab[2] : strtab[2] + strtab[3]]
+        symbols: list[tuple[str, int]] = []
+        for offset in range(0, symtab[3], 24):
+            entry = symtab[2] + offset
+            st_name = struct.unpack_from("<I", data, entry)[0]
+            st_shndx = struct.unpack_from("<H", data, entry + 6)[0]
+            end = strtab_bytes.find(b"\x00", st_name)
+            name = strtab_bytes[st_name:end].decode("utf-8", "replace")
+            symbols.append((name, st_shndx))
+        for offset in range(0, rela[3], 24):
+            entry = rela[2] + offset
+            r_offset = struct.unpack_from("<Q", data, entry)[0]
+            r_info = struct.unpack_from("<Q", data, entry + 8)[0]
+            sym_index = r_info >> 32
+            if sym_index >= len(symbols):
+                continue
+            name, shndx = symbols[sym_index]
+            relocs.append(
+                {
+                    "section": rela[5],
+                    "offset": r_offset,
+                    "symbol": name,
+                    "undefined": shndx == SHN_UNDEF,
+                }
+            )
     return relocs
 
 
@@ -358,7 +359,12 @@ def calls_out_relocation(
 ) -> dict[str, object] | None:
     blob = function.get("bytes")
     start = function.get("start")
-    if not isinstance(blob, (bytes, bytearray)) or not isinstance(start, int):
+    section = function.get("section")
+    if (
+        not isinstance(blob, (bytes, bytearray))
+        or not isinstance(start, int)
+        or not isinstance(section, int)
+    ):
         return None
     if not isinstance(report, dict):
         return None
@@ -370,7 +376,11 @@ def calls_out_relocation(
         return None
     text_off = start + site
     for reloc in relocs:
-        if reloc.get("offset") == text_off and reloc.get("undefined"):
+        if (
+            reloc.get("section") == section
+            and reloc.get("offset") == text_off
+            and reloc.get("undefined")
+        ):
             return reloc
     return None
 
