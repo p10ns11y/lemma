@@ -292,3 +292,97 @@ pub struct Module {
     pub notations: Vec<NotationDecl>,
     pub allow_escape: bool,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub path: String,
+    pub line: usize,
+    pub column: usize,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModulePair {
+    pub source: Module,
+    pub interface: Option<Module>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub entry: String,
+    pub modules: Vec<(String, ModulePair)>,
+}
+
+impl Program {
+    pub fn pair(&self, name: &str) -> Option<&ModulePair> {
+        self.modules
+            .iter()
+            .find(|(module_name, _)| module_name == name)
+            .map(|(_, pair)| pair)
+    }
+
+    pub fn contains(&self, name: &str) -> bool {
+        self.pair(name).is_some()
+    }
+}
+
+impl Expr {
+    pub fn span(&self) -> &Span {
+        match self {
+            Expr::IntLit { span, .. }
+            | Expr::BoolLit { span, .. }
+            | Expr::StringLit { span, .. }
+            | Expr::Name { span, .. }
+            | Expr::Unary { span, .. }
+            | Expr::Binary { span, .. }
+            | Expr::Call { span, .. }
+            | Expr::FieldAccess { span, .. }
+            | Expr::StructLit { span, .. }
+            | Expr::SliceLit { span, .. }
+            | Expr::Index { span, .. }
+            | Expr::NotationAtom { span, .. }
+            | Expr::NotationPrefix { span, .. }
+            | Expr::NotationInfix { span, .. }
+            | Expr::Range { span, .. }
+            | Expr::Fold { span, .. }
+            | Expr::NoneLit { span } => span,
+        }
+    }
+}
+
+impl Stmt {
+    pub fn span(&self) -> &Span {
+        match self {
+            Stmt::Let { span, .. }
+            | Stmt::Assign { span, .. }
+            | Stmt::Return { span, .. }
+            | Stmt::If { span, .. }
+            | Stmt::While { span, .. }
+            | Stmt::Forever { span, .. }
+            | Stmt::Escape { span, .. }
+            | Stmt::Expr { span, .. } => span,
+        }
+    }
+}
+
+pub fn format_diagnostic(diagnostic: &Diagnostic, sources: &[(String, String)]) -> String {
+    let header = format!(
+        "{}:{}:{}: error: {}",
+        diagnostic.path, diagnostic.line, diagnostic.column, diagnostic.message
+    );
+    let Some((_, text)) = sources.iter().find(|(path, _)| path == &diagnostic.path) else {
+        return header;
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    if diagnostic.line < 1 || diagnostic.line > lines.len() {
+        return header;
+    }
+    let source = lines[diagnostic.line - 1];
+    let column = if diagnostic.column > 0 {
+        diagnostic.column
+    } else {
+        1
+    };
+    let caret = format!("{}{}", " ".repeat(column - 1), "^");
+    format!("{header}\n{source}\n{caret}")
+}

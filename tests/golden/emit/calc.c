@@ -1,0 +1,66 @@
+#include <stdbool.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void lm_trap(const char *msg) {
+    fprintf(stderr, "panic: %s\n", msg);
+    abort();
+}
+
+static int32_t lm_math_add(int32_t v_a, int32_t v_b);
+static int32_t lm_math_sub(int32_t v_a, int32_t v_b);
+static bool lm_math_both_u5f_positive(int32_t v_a, int32_t v_b);
+static bool lm_math_is_u5f_positive(int32_t v_n);
+int main(void);
+
+static int32_t lm_math_add(int32_t v_a, int32_t v_b) {
+    int32_t t_1;
+    t_1 = (v_a + v_b);
+    return (int32_t)(t_1);
+}
+
+static int32_t lm_math_sub(int32_t v_a, int32_t v_b) {
+    int32_t t_1;
+    t_1 = (v_a - v_b);
+    return (int32_t)(t_1);
+}
+
+static bool lm_math_both_u5f_positive(int32_t v_a, int32_t v_b) {
+    bool t_1;
+    t_1 = lm_math_is_u5f_positive(v_a);
+    bool t_2;
+    t_2 = t_1;
+    if (t_2) {
+        bool t_3;
+        t_3 = lm_math_is_u5f_positive(v_b);
+        t_2 = t_3;
+    } else {
+        t_2 = false;
+    }
+    return (bool)(t_2);
+}
+
+static bool lm_math_is_u5f_positive(int32_t v_n) {
+    bool t_1;
+    t_1 = (v_n > INT32_C(0));
+    return (bool)(t_1);
+}
+
+int main(void) {
+    int32_t t_1;
+    t_1 = lm_math_add(INT32_C(40), INT32_C(2));
+    int32_t v_total = t_1;
+    int32_t t_2;
+    t_2 = lm_math_sub(v_total, INT32_C(2));
+    int32_t v_diff = t_2;
+    bool t_3;
+    t_3 = lm_math_both_u5f_positive(v_total, v_diff);
+    bool v_ok = t_3;
+    printf("%" PRId32 "\n", v_total);
+    printf("%" PRId32 "\n", v_diff);
+    printf("%s\n", (v_ok) ? "true" : "false");
+    return (int)(INT32_C(0));
+}
+

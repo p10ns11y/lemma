@@ -1,0 +1,6 @@
+# Named DDC skips for lemma0.
+# Each non-comment line is a construct or corpus program that lemma0 does
+# not cover yet. The DDC job prints this list. A corpus program that hits
+# an uncovered construct must be named here; a silent pass is a job failure.
+#
+# No skips: lemma0 typechecks and emits C for every bench/corpus program.
