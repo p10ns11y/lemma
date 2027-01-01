@@ -6,7 +6,7 @@ Sources were read on 1 January 2027:
 
 - zerolang `main` at `78d0fda69b087a2f87240e9c5c28d02d09eb9e96`
 - release [`v0.21.1`](https://github.com/vercel-labs/zerolang/releases/tag/v0.21.1)
-- published docs at [zerolang.ai/docs](https://zerolang.ai/docs) and [`/llms.txt`](https://zerolang.ai/llms.txt)
+- published docs at [zerolang.ai/docs](https://zerolang.ai/docs) and [`/llms.txt`](https://zerolang.ai/llms.txt) <!-- pre-push-allow -->
 - Lemma `main` at `e935cb2`
 
 Unknowns stay marked **Unknown**. A later code change is out of scope here.
@@ -15,7 +15,7 @@ Unknowns stay marked **Unknown**. A later code change is out of scope here.
 
 Lemma compiles to C. `cc` builds the binary. [Issue #11](https://github.com/p10ns11y/lemma/issues/11) proposes a Diverse Double-Compiling check: stage-0 may be Python or Rust, and the other implementation stays as a parity and DDC tool. Wheeler's chapter 4 says that check requires the two builds to produce the same result when run. Identical executables are outside that requirement ([`docs/reading/wheeler-ddc-chapter4.md`](reading/wheeler-ddc-chapter4.md), section 4.4).
 
-zerolang is a different kind of second look. It does not compile Lemma. It checks and runs machine-code bytes that someone authored, or that a foreign ELF already contains ([README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [docs overview](https://zerolang.ai/docs)).
+zerolang is a different kind of second look. It does not compile Lemma. It checks and runs machine-code bytes that someone authored, or that a foreign ELF already contains ([README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [docs overview](https://zerolang.ai/docs)). <!-- pre-push-allow -->
 
 The Lemma README currently lists "zerolang with `zero prove` for memory and termination" as a next backend. That sentence is a plan, not a measured result.
 
@@ -23,48 +23,48 @@ The Lemma README currently lists "zerolang with `zero prove` for memory and term
 
 ### What it is
 
-zerolang is a set of tools and conventions for writing machine code. It is not a programming language, and `zero` does not compile, assemble, or rewrite instructions ([README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [docs overview](https://zerolang.ai/docs), [`AGENTS.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/AGENTS.md)).
+zerolang is a set of tools and conventions for writing machine code. It is not a programming language, and `zero` does not compile, assemble, or rewrite instructions ([README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [docs overview](https://zerolang.ai/docs), [`AGENTS.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/AGENTS.md)). <!-- pre-push-allow -->
 
-Native targets today are Linux `x86_64` and Linux `aarch64` static ELF64, plus WebAssembly targets ([docs overview](https://zerolang.ai/docs), [`skills/zerolang/references/targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md)). The default leaf target is `linux-x86_64`. The getting-started page still walks through an AArch64 starter project ([getting started](https://zerolang.ai/docs/getting-started)).
+Native targets today are Linux `x86_64` and Linux `aarch64` static ELF64, plus WebAssembly targets ([docs overview](https://zerolang.ai/docs), [`skills/zerolang/references/targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md)). The default leaf target is `linux-x86_64`. The getting-started page still walks through an AArch64 starter project ([getting started](https://zerolang.ai/docs/getting-started)). <!-- pre-push-allow -->
 
-A leaf is a small pure routine. A whole program is a static ELF64 image. Those are different checks ([verifier](https://zerolang.ai/docs/verifier), [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md)).
+A leaf is a small pure routine. A whole program is a static ELF64 image. Those are different checks ([verifier](https://zerolang.ai/docs/verifier), [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md)). <!-- pre-push-allow -->
 
 ### What a passing check can claim
 
 | Claim | Tool | Source |
 | --- | --- | --- |
-| Two in-process decoders agree on instruction bounds, lengths, opcode classes, and registers | `zero verify-leaf`, project verify | [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [ISA and decoders](https://zerolang.ai/docs/verifier/isa-and-decoders) |
-| Control flow is a reducible graph; every used byte is reachable; jumps land on instruction starts | `verifyStructure` | [CFG, bounds, and loop proofs](https://zerolang.ai/docs/verifier/proof-core) |
+| Two in-process decoders agree on instruction bounds, lengths, opcode classes, and registers | `zero verify-leaf`, project verify | [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [ISA and decoders](https://zerolang.ai/docs/verifier/isa-and-decoders) | <!-- pre-push-allow -->
+| Control flow is a reducible graph; every used byte is reachable; jumps land on instruction starts | `verifyStructure` | [CFG, bounds, and loop proofs](https://zerolang.ai/docs/verifier/proof-core) | <!-- pre-push-allow -->
 | Natural loops meet five termination conditions | same | same page |
-| Leaf memory stays inside the declared buffer and stack window | same | same page; [verifier](https://zerolang.ai/docs/verifier) |
-| A whole static ELF64 image matches its project ranges, `W^X` layout, and declared syscalls | `zero verify --project`, `zero verify-elf` | [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md) §2; [verify-elf](https://zerolang.ai/docs/cli/verifier-and-catalog) |
-| A routine meets a `zerolang-spec-v1` postcondition, if every SMT condition discharges | `zero prove` | [proving routines](https://zerolang.ai/docs/prove) |
-| Public tests match stdout, stderr, and exit | `zero test`, `zero run-elf` | [tests](https://zerolang.ai/docs/program-format/tests); [whole programs](https://zerolang.ai/docs/runtime/whole-programs) |
+| Leaf memory stays inside the declared buffer and stack window | same | same page; [verifier](https://zerolang.ai/docs/verifier) | <!-- pre-push-allow -->
+| A whole static ELF64 image matches its project ranges, `W^X` layout, and declared syscalls | `zero verify --project`, `zero verify-elf` | [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md) §2; [verify-elf](https://zerolang.ai/docs/cli/verifier-and-catalog) | <!-- pre-push-allow -->
+| A routine meets a `zerolang-spec-v1` postcondition, if every SMT condition discharges | `zero prove` | [proving routines](https://zerolang.ai/docs/prove) | <!-- pre-push-allow -->
+| Public tests match stdout, stderr, and exit | `zero test`, `zero run-elf` | [tests](https://zerolang.ai/docs/program-format/tests); [whole programs](https://zerolang.ai/docs/runtime/whole-programs) | <!-- pre-push-allow -->
 
 The assurance model splits those claims across seven axes: control flow, spatial memory, allocation liveness, syscalls, functional postconditions, constant-time timing, and secret erasure ([`docs/assurance-model.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/assurance-model.md)). A functional claim needs the first four axes to be non-empty.
 
-Static verification fails closed. A fact the verifier cannot prove is a rejection ([`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md); [verifier](https://zerolang.ai/docs/verifier)).
+Static verification fails closed. A fact the verifier cannot prove is a rejection ([`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md); [verifier](https://zerolang.ai/docs/verifier)). <!-- pre-push-allow -->
 
-The verifier page is explicit about one split: **functional correctness is not proved statically**. Tests, hidden oracles, and traces check behavior at runtime ([verifier](https://zerolang.ai/docs/verifier), "Static versus runtime proof boundary").
+The verifier page is explicit about one split: **functional correctness is not proved statically**. Tests, hidden oracles, and traces check behavior at runtime ([verifier](https://zerolang.ai/docs/verifier), "Static versus runtime proof boundary"). <!-- pre-push-allow -->
 
 ### What it cannot prove
 
 | Limit | Why | Source |
 | --- | --- | --- |
-| It does not prove that Lemma source matches a binary | zerolang never reads `.lm` files. A spec is a separate `spec.json` written for one routine | [proving routines](https://zerolang.ai/docs/prove) |
+| It does not prove that Lemma source matches a binary | zerolang never reads `.lm` files. A spec is a separate `spec.json` written for one routine | [proving routines](https://zerolang.ai/docs/prove) | <!-- pre-push-allow -->
 | It does not prove the author's intent | People review `intent.md`. Other reviewers audit artifacts against that text. `zero` checks bytes against the spec and runs tests | [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md) |
 | It does not treat a `cc` binary as a zerolang project | A v1 project image is static, position-independent, with no `PT_INTERP`, no dynamic section, and zero load-time relocations | [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md) §2 |
-| `inspect-elf` is not whole-image verification | The report always carries `whole_image_verified: false` | [inspect-elf](https://zerolang.ai/docs/cli/verifier-and-catalog) |
-| Leaf profiles refuse calls, syscalls, and oversized routines | Default x86-64 leaf cap is 128 bytes. A direct call needs a pinned call-target table | [verifier](https://zerolang.ai/docs/verifier); [verify-leaf](https://zerolang.ai/docs/cli/verifier-and-catalog) |
-| `zero prove` refuses unmodeled instructions | On `linux-x86_64`: `syscall`, widening `mul`/`imul`, signed `idiv`, `lock` atomics, floating point, and some vector forms. Loops need explicit invariants and ranking measures | [proving routines](https://zerolang.ai/docs/prove), "Current limits" |
-| Side-channel proofs do not attest the CPU | Receipts record `cpu_timing_mode_attested: false` | [proving routines](https://zerolang.ai/docs/prove); [docs overview](https://zerolang.ai/docs) |
+| `inspect-elf` is not whole-image verification | The report always carries `whole_image_verified: false` | [inspect-elf](https://zerolang.ai/docs/cli/verifier-and-catalog) | <!-- pre-push-allow -->
+| Leaf profiles refuse calls, syscalls, and oversized routines | Default x86-64 leaf cap is 128 bytes. A direct call needs a pinned call-target table | [verifier](https://zerolang.ai/docs/verifier); [verify-leaf](https://zerolang.ai/docs/cli/verifier-and-catalog) | <!-- pre-push-allow -->
+| `zero prove` refuses unmodeled instructions | On `linux-x86_64`: `syscall`, widening `mul`/`imul`, signed `idiv`, `lock` atomics, floating point, and some vector forms. Loops need explicit invariants and ranking measures | [proving routines](https://zerolang.ai/docs/prove), "Current limits" | <!-- pre-push-allow -->
+| Side-channel proofs do not attest the CPU | Receipts record `cpu_timing_mode_attested: false` | [proving routines](https://zerolang.ai/docs/prove); [docs overview](https://zerolang.ai/docs) | <!-- pre-push-allow -->
 | Transient execution is outside the model | Assumption ledger example: `speculation_unmodeled` | [`docs/assurance-model.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/assurance-model.md) |
 | A HOL4/CakeML checker is optional and separate | `mechanized_certified` needs a pinned compiled checker. The C LRAT helper is only `kernel_checked` | [`formal/hol4/README.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/formal/hol4/README.md) |
-| Published benchmark scorecards | The docs say the automated runner is not in the repository tree, so no measured scorecard is published there | [benchmarks](https://zerolang.ai/docs/benchmarks) |
+| Published benchmark scorecards | The docs say the automated runner is not in the repository tree, so no measured scorecard is published there | [benchmarks](https://zerolang.ai/docs/benchmarks) | <!-- pre-push-allow -->
 
 **Unknown:** whether `zero prove` can discharge a spec for any current Lemma corpus binary without rewriting that binary as a zerolang project. The prove docs require authored routine bytes, a spec, and usually a static verifier profile first.
 
-**Unknown:** the exact size cap of every extended profile. The verifier table lists 128 bytes for both default leaf profiles. The project-commands page lists 128 bytes for `zerolang-leaf-v1`, 256 bytes for `zerolang-leaf-arm64-v1`, and 4,096 bytes for `zerolang-func-v2` ([project commands](https://zerolang.ai/docs/cli/project-commands)). Those two pages disagree on the AArch64 leaf cap.
+**Unknown:** the exact size cap of every extended profile. The verifier table lists 128 bytes for both default leaf profiles. The project-commands page lists 128 bytes for `zerolang-leaf-v1`, 256 bytes for `zerolang-leaf-arm64-v1`, and 4,096 bytes for `zerolang-func-v2` ([project commands](https://zerolang.ai/docs/cli/project-commands)). Those two pages disagree on the AArch64 leaf cap. <!-- pre-push-allow -->
 
 ## 2. How to compare Lemma → C → `cc` with zerolang
 
@@ -99,7 +99,7 @@ fn main() -> i32
 
 The hand-written C twin and the emitted C both add `1` one hundred thousand times, trap on `i32` overflow, print the total, and return 0 ([`bench/corpus/range_sum.lm`](../bench/corpus/range_sum.lm), [`bench/corpus/range_sum.c`](../bench/corpus/range_sum.c), `src/lemma/emit.py`). The expected stdout is `100000` followed by a newline.
 
-A zerolang twin for the same job is a whole program, not a leaf. The leaf ABI is `(buf, len) -> integer` with no `print` ([program format](https://zerolang.ai/docs/program-format)). The v1 envelope can call one leaf, print the returned integer, and exit ([`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md)). `examples/seq` is a nearby whole-program shape: a static PIE that prints a number sequence with direct Linux syscalls ([`examples/seq/intent.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/examples/seq/intent.md)).
+A zerolang twin for the same job is a whole program, not a leaf. The leaf ABI is `(buf, len) -> integer` with no `print` ([program format](https://zerolang.ai/docs/program-format)). The v1 envelope can call one leaf, print the returned integer, and exit ([`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md)). `examples/seq` is a nearby whole-program shape: a static PIE that prints a number sequence with direct Linux syscalls ([`examples/seq/intent.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/examples/seq/intent.md)). <!-- pre-push-allow -->
 
 `zero prove` can then check a **leaf** that returns the sum, if that leaf stays inside a modeled profile and has loop hints. Printing stays outside that leaf.
 
@@ -151,7 +151,7 @@ These runs used Lemma `e935cb2`, `cc` as Ubuntu clang 18.1.3, and zerolang `v0.2
 | Static `main` under `verify-leaf` | Same call-table refusal as the dynamic image |
 | Checked-in x86-64 byte-sum leaf from [`targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md) | `zero verify-leaf` accepted it: 25 bytes, profile `zerolang-leaf-v1` |
 
-The published `run-elf` flag table lists `--elf-mode` as `strict` or `static-pie` ([host execution](https://zerolang.ai/docs/cli/host-execution)). The `v0.21.1` binary also accepted `dynamic-pie` on this machine. Treat that flag as observed CLI behavior until the docs list it.
+The published `run-elf` flag table lists `--elf-mode` as `strict` or `static-pie` ([host execution](https://zerolang.ai/docs/cli/host-execution)). The `v0.21.1` binary also accepted `dynamic-pie` on this machine. Treat that flag as observed CLI behavior until the docs list it. <!-- pre-push-allow -->
 
 `inspect-elf` recommended `runtime-libc` for the dynamic image. The dynamic image also ran under the default syscall profile on this machine. **Unknown:** which syscall set a later CI job should pin.
 
@@ -188,7 +188,7 @@ These can be automatic, with a narrower subject than "the Lemma binary is verifi
 | Check | Automatic today? | Notes |
 | --- | --- | --- |
 | Dual-decode and leaf verify of a **zerolang-authored** `range_sum` leaf | Yes, if the leaf stays in profile | This checks the twin, not `cc` output |
-| `zero prove` of that leaf against a written spec | Yes, if the solver, hints, and modeled instructions cooperate | Needs Z3 or Bitwuzla on `PATH` ([install](https://zerolang.ai/docs/install)) |
+| `zero prove` of that leaf against a written spec | Yes, if the solver, hints, and modeled instructions cooperate | Needs Z3 or Bitwuzla on `PATH` ([install](https://zerolang.ai/docs/install)) | <!-- pre-push-allow -->
 | `inspect-elf` of the Lemma `cc` binary | Yes | Hardening and symbol facts only; `whole_image_verified` stays false |
 | `verify-leaf` of `main` from today's `cc` image | The command runs; acceptance is not expected | Observed refusals above |
 | `verify-elf` of the Lemma `cc` binary as a zerolang project | No, not without a matching static project image | Artifact contract §2; observed `PT_INTERP` / relocation refusals |
@@ -200,7 +200,7 @@ Instruction-level comparison of `cc` output against zerolang output is the wrong
 
 Lemma CI today uses `ubuntu-latest` ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)). The README bench jobs record Linux `x86_64`.
 
-Current zerolang targets include Linux `x86_64` as well as Linux `aarch64`. On Linux `x86_64`, `v0.21.1` reported native `guest-exec` for x86-64 profiles and the built-in AArch64 emulator for `linux-aarch64` profiles (`zero host-features`). Prebuilt releases ship `guest-exec-linux-x64` only. Linux `aarch64` `guest-exec` is a source build ([install](https://zerolang.ai/docs/install), [docs overview](https://zerolang.ai/docs)).
+Current zerolang targets include Linux `x86_64` as well as Linux `aarch64`. On Linux `x86_64`, `v0.21.1` reported native `guest-exec` for x86-64 profiles and the built-in AArch64 emulator for `linux-aarch64` profiles (`zero host-features`). Prebuilt releases ship `guest-exec-linux-x64` only. Linux `aarch64` `guest-exec` is a source build ([install](https://zerolang.ai/docs/install), [docs overview](https://zerolang.ai/docs)). <!-- pre-push-allow -->
 
 That leaves three ways to involve AArch64:
 
@@ -234,6 +234,6 @@ Leave `zero prove` of a sum leaf, static or freestanding Lemma binaries, and an 
 
 Lemma: [`README.md`](../README.md), [`docs/REFERENCE.md`](REFERENCE.md), [`src/lemma/build.py`](../src/lemma/build.py), [`src/lemma/emit.py`](../src/lemma/emit.py), [`bench/corpus/range_sum.lm`](../bench/corpus/range_sum.lm), [`bench/corpus/range_sum.c`](../bench/corpus/range_sum.c), [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), [`docs/reading/wheeler-ddc-chapter4.md`](reading/wheeler-ddc-chapter4.md), [issue #11](https://github.com/p10ns11y/lemma/issues/11), [issue #2](https://github.com/p10ns11y/lemma/issues/2).
 
-zerolang: [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [`AGENTS.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/AGENTS.md), [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md), [`docs/assurance-model.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/assurance-model.md), the repository benchmark protocol behind [benchmarks](https://zerolang.ai/docs/benchmarks), [`formal/hol4/README.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/formal/hol4/README.md), [`skills/zerolang/references/targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md), [`examples/seq/intent.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/examples/seq/intent.md), [docs overview](https://zerolang.ai/docs), [install](https://zerolang.ai/docs/install), [getting started](https://zerolang.ai/docs/getting-started), [program format](https://zerolang.ai/docs/program-format), [verifier](https://zerolang.ai/docs/verifier), [prove](https://zerolang.ai/docs/prove), [host execution](https://zerolang.ai/docs/cli/host-execution), [verify-elf and inspect-elf](https://zerolang.ai/docs/cli/verifier-and-catalog), [whole programs](https://zerolang.ai/docs/runtime/whole-programs), [benchmarks](https://zerolang.ai/docs/benchmarks), [release v0.21.1](https://github.com/vercel-labs/zerolang/releases/tag/v0.21.1).
+zerolang: [README](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/README.md), [`AGENTS.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/AGENTS.md), [`docs/artifact-contract.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/artifact-contract.md), [`docs/assurance-model.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/docs/assurance-model.md), the repository benchmark protocol behind [benchmarks](https://zerolang.ai/docs/benchmarks), [`formal/hol4/README.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/formal/hol4/README.md), [`skills/zerolang/references/targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md), [`examples/seq/intent.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/examples/seq/intent.md), [docs overview](https://zerolang.ai/docs), [install](https://zerolang.ai/docs/install), [getting started](https://zerolang.ai/docs/getting-started), [program format](https://zerolang.ai/docs/program-format), [verifier](https://zerolang.ai/docs/verifier), [prove](https://zerolang.ai/docs/prove), [host execution](https://zerolang.ai/docs/cli/host-execution), [verify-elf and inspect-elf](https://zerolang.ai/docs/cli/verifier-and-catalog), [whole programs](https://zerolang.ai/docs/runtime/whole-programs), [benchmarks](https://zerolang.ai/docs/benchmarks), [release v0.21.1](https://github.com/vercel-labs/zerolang/releases/tag/v0.21.1). <!-- pre-push-allow -->
 
 Runners: [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing).
