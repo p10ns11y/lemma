@@ -1442,6 +1442,130 @@ def test_bench_regression_floor() -> None:
     )
     expect(mix_quiet == [], str(mix_quiet))
 
+    expect(bench_run.flags_for("O0") == bench_run.C_FLAGS, "O0 flags changed")
+    expect("-O2" in bench_run.flags_for("O2"), "O2 flags missing -O2")
+    expect("-O2" not in bench_run.flags_for("O0"), "O0 flags include -O2")
+
+    o2_floors = {
+        "front_end_ms": 1.0,
+        "check_ms": 1.0,
+        "cc_ms": 1.0,
+        "runtime_ms": 1.0,
+        "c_runtime_ms": 1.0,
+    }
+    o2_program_floors = {
+        "mix_points": {"runtime_ms": 5.0, "c_runtime_ms": 5.0}
+    }
+    o2_config = {
+        "noise_floor_ms": floors,
+        "program_noise_floor_ms": program_floors,
+        "profile_noise_floor_ms": {
+            "O2": {
+                "noise_floor_ms": o2_floors,
+                "program_noise_floor_ms": o2_program_floors,
+            }
+        },
+    }
+    o2_baseline = {
+        "programs": mix_baseline["programs"],
+        "profiles": {
+            "O0": {"programs": mix_baseline["programs"]},
+            "O2": {
+                "programs": [
+                    {
+                        "name": "mix_points",
+                        "front_end_ms": 10.0,
+                        "check_ms": 10.0,
+                        "cc_ms": 10.0,
+                        "runtime_ms": 50.0,
+                        "c_runtime_ms": 50.0,
+                    }
+                ]
+            },
+        },
+    }
+    o2_grown = {
+        "programs": mix_baseline["programs"],
+        "profiles": {
+            "O0": {"programs": mix_baseline["programs"]},
+            "O2": {
+                "programs": [
+                    {
+                        "name": "mix_points",
+                        "front_end_ms": 10.0,
+                        "check_ms": 10.0,
+                        "cc_ms": 10.0,
+                        "runtime_ms": 50.0 * 1.15,
+                        "c_runtime_ms": 50.0,
+                    }
+                ]
+            },
+        },
+    }
+    o2_found = bench_run.profile_regressions(
+        o2_grown, o2_baseline, threshold, o2_config
+    )
+    expect(o2_found != [], "O2 mix_points growth above its noise floor passed")
+    expect(
+        any(item.startswith("O2.mix_points.runtime_ms:") for item in o2_found),
+        str(o2_found),
+    )
+    o2_quiet_run = {
+        "programs": mix_baseline["programs"],
+        "profiles": {
+            "O0": {"programs": mix_baseline["programs"]},
+            "O2": {
+                "programs": [
+                    {
+                        "name": "mix_points",
+                        "front_end_ms": 10.0,
+                        "check_ms": 10.0,
+                        "cc_ms": 10.0,
+                        "runtime_ms": 50.0 + 5.0 - 0.01,
+                        "c_runtime_ms": 50.0,
+                    }
+                ]
+            },
+        },
+    }
+    o2_quiet = bench_run.profile_regressions(
+        o2_quiet_run, o2_baseline, threshold, o2_config
+    )
+    expect(o2_quiet == [], str(o2_quiet))
+
+
+def test_mix_points_o2_keeps_checksum(tmp: Path) -> None:
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    loaded = load_program("bench/corpus/mix_points.lm")
+    expect(loaded.program is not None, str(loaded.diagnostics))
+    expect(verify(loaded.program) == [], "mix_points failed static checks")
+    work = tmp / "mix_points_o2"
+    work.mkdir()
+    generated = work / "mix_points.generated.c"
+    generated.write_text(emit_c(loaded.program), encoding="utf-8")
+    lemma_bin = work / "mix_points.lemma"
+    hand_bin = work / "mix_points.hand"
+    flags = bench_run.flags_for("O2")
+    for source, output in (
+        (generated, lemma_bin),
+        (ROOT / "bench" / "corpus" / "mix_points.c", hand_bin),
+    ):
+        proc = subprocess.run(
+            [compiler, *flags, "-o", str(output), str(source)],
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 0, proc.stderr)
+    lemma_out = subprocess.run(
+        [str(lemma_bin)], capture_output=True, text=True, check=True
+    ).stdout
+    hand_out = subprocess.run(
+        [str(hand_bin)], capture_output=True, text=True, check=True
+    ).stdout
+    expect(lemma_out == "36294824\n", lemma_out)
+    expect(hand_out == "36294824\n", hand_out)
+
 
 def test_emit_c_keeps_generated_c(tmp: Path) -> None:
     default_bin = tmp / "hello_default"
@@ -2010,6 +2134,7 @@ def main() -> int:
             lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
             lambda: test_bench_regression_floor(),
+            lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),
             lambda: test_emit_custom_entry_links_dispatcher(tmp),

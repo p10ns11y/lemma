@@ -32,21 +32,32 @@ BASELINE_PATH = ROOT / "bench" / "baseline.json"
 DEFAULT_JSON = ROOT / "bench" / "results.json"
 DEFAULT_MARKDOWN = ROOT / "bench" / "results.md"
 METRICS = ("front_end_ms", "check_ms", "cc_ms", "runtime_ms", "c_runtime_ms")
+PROFILES = ("O0", "O2")
 
 
-def load_config() -> dict[str, object]:
-    data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    runs = int(data["runs"])
-    threshold = float(data["threshold"])
-    floors_raw = data["noise_floor_ms"]
-    if not isinstance(floors_raw, dict):
-        raise SystemExit("bench/config.json: noise_floor_ms must be an object")
-    floors = {str(metric): float(floors_raw[metric]) for metric in METRICS}
-    program_floors_raw = data.get("program_noise_floor_ms", {})
-    if not isinstance(program_floors_raw, dict):
-        raise SystemExit("bench/config.json: program_noise_floor_ms must be an object")
+def flags_for(profile: str) -> tuple[str, ...]:
+    if profile == "O0":
+        return C_FLAGS
+    if profile == "O2":
+        return (*C_FLAGS, "-O2")
+    raise SystemExit(f"unknown bench profile {profile}")
+
+
+def _parse_floors(raw: object, label: str) -> dict[str, float]:
+    if not isinstance(raw, dict):
+        raise SystemExit(f"bench/config.json: {label} must be an object")
+    floors = {str(metric): float(raw[metric]) for metric in METRICS}
+    for metric, floor in floors.items():
+        if floor <= 0:
+            raise SystemExit(f"bench/config.json: noise floor for {metric} must be positive")
+    return floors
+
+
+def _parse_program_floors(raw: object, label: str) -> dict[str, dict[str, float]]:
+    if not isinstance(raw, dict):
+        raise SystemExit(f"bench/config.json: {label} must be an object")
     program_floors: dict[str, dict[str, float]] = {}
-    for name, metrics_raw in program_floors_raw.items():
+    for name, metrics_raw in raw.items():
         if not isinstance(metrics_raw, dict):
             raise SystemExit(
                 f"bench/config.json: program noise floor for {name} must be an object"
@@ -54,13 +65,6 @@ def load_config() -> dict[str, object]:
         program_floors[str(name)] = {
             str(metric): float(metrics_raw[metric]) for metric in metrics_raw
         }
-    if runs < 1:
-        raise SystemExit("bench/config.json: runs must be at least 1")
-    if threshold <= 0:
-        raise SystemExit("bench/config.json: threshold must be positive")
-    for metric, floor in floors.items():
-        if floor <= 0:
-            raise SystemExit(f"bench/config.json: noise floor for {metric} must be positive")
     for name, metrics in program_floors.items():
         for metric, floor in metrics.items():
             if metric not in METRICS:
@@ -71,11 +75,47 @@ def load_config() -> dict[str, object]:
                 raise SystemExit(
                     f"bench/config.json: noise floor for {name}.{metric} must be positive"
                 )
+    return program_floors
+
+
+def load_config() -> dict[str, object]:
+    data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    runs = int(data["runs"])
+    threshold = float(data["threshold"])
+    floors = _parse_floors(data["noise_floor_ms"], "noise_floor_ms")
+    program_floors = _parse_program_floors(
+        data.get("program_noise_floor_ms", {}), "program_noise_floor_ms"
+    )
+    profile_raw = data.get("profile_noise_floor_ms", {})
+    if not isinstance(profile_raw, dict):
+        raise SystemExit("bench/config.json: profile_noise_floor_ms must be an object")
+    profile_floors: dict[str, dict[str, object]] = {}
+    for profile, body in profile_raw.items():
+        if str(profile) not in PROFILES:
+            raise SystemExit(f"bench/config.json: unknown profile {profile}")
+        if not isinstance(body, dict):
+            raise SystemExit(
+                f"bench/config.json: profile noise floor for {profile} must be an object"
+            )
+        profile_floors[str(profile)] = {
+            "noise_floor_ms": _parse_floors(
+                body["noise_floor_ms"], f"{profile}.noise_floor_ms"
+            ),
+            "program_noise_floor_ms": _parse_program_floors(
+                body.get("program_noise_floor_ms", {}),
+                f"{profile}.program_noise_floor_ms",
+            ),
+        }
+    if runs < 1:
+        raise SystemExit("bench/config.json: runs must be at least 1")
+    if threshold <= 0:
+        raise SystemExit("bench/config.json: threshold must be positive")
     return {
         "runs": runs,
         "threshold": threshold,
         "noise_floor_ms": floors,
         "program_noise_floor_ms": program_floors,
+        "profile_noise_floor_ms": profile_floors,
     }
 
 
@@ -114,8 +154,10 @@ def time_call(fn: Callable[[], object]) -> float:
     return time.perf_counter() - start
 
 
-def compile_c_file(compiler: str, source: Path, output: Path) -> None:
-    command = [compiler, *C_FLAGS, "-o", str(output), str(source)]
+def compile_c_file(
+    compiler: str, source: Path, output: Path, flags: tuple[str, ...]
+) -> None:
+    command = [compiler, *flags, "-o", str(output), str(source)]
     proc = subprocess.run(command, capture_output=True, text=True)
     if proc.returncode != 0:
         raise SystemExit(f"cc failed for {source.name}: {proc.stderr.strip()}")
@@ -158,10 +200,12 @@ def measure_program(
     compiler: str,
     runs: int,
     work: Path,
+    flags: tuple[str, ...],
+    profile: str,
 ) -> dict[str, object]:
-    generated = work / f"{name}.generated.c"
-    lemma_bin = work / f"{name}.lemma"
-    hand_bin = work / f"{name}.hand"
+    generated = work / f"{name}.{profile}.generated.c"
+    lemma_bin = work / f"{name}.{profile}.lemma"
+    hand_bin = work / f"{name}.{profile}.hand"
 
     source_holder = {"text": ""}
 
@@ -170,8 +214,8 @@ def measure_program(
 
     emit()
     generated.write_text(source_holder["text"], encoding="utf-8")
-    compile_c_file(compiler, generated, lemma_bin)
-    compile_c_file(compiler, c_path, hand_bin)
+    compile_c_file(compiler, generated, lemma_bin, flags)
+    compile_c_file(compiler, c_path, hand_bin, flags)
     lemma_out = run_binary(lemma_bin)
     hand_out = run_binary(hand_bin)
     if lemma_out != hand_out:
@@ -194,8 +238,8 @@ def measure_program(
         check_samples.append(time_call(lambda program=checked: check_only(program)))
         cc_samples.append(
             time_call(
-                lambda src=generated, out=lemma_bin: compile_c_file(
-                    compiler, src, out
+                lambda src=generated, out=lemma_bin, use=flags: compile_c_file(
+                    compiler, src, out, use
                 )
             )
         )
@@ -213,12 +257,12 @@ def measure_program(
     }
 
 
-def markdown_table(results: dict[str, object]) -> str:
+def markdown_table(programs: list[object]) -> str:
     lines = [
         "| Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",
     ]
-    for program in results["programs"]:
+    for program in programs:
         lines.append(
             "| {name} | {front_end_ms:.3f} | {check_ms:.3f} | {cc_ms:.3f} | "
             "{runtime_ms:.3f} | {c_runtime_ms:.3f} |".format(**program)
@@ -226,15 +270,34 @@ def markdown_table(results: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def profile_programs(results: dict[str, object], profile: str) -> list[object]:
+    profiles = results.get("profiles")
+    if isinstance(profiles, dict) and profile in profiles:
+        body = profiles[profile]
+        if isinstance(body, dict) and isinstance(body.get("programs"), list):
+            return list(body["programs"])
+        if isinstance(body, list):
+            return list(body)
+    if profile == "O0" and isinstance(results.get("programs"), list):
+        return list(results["programs"])
+    raise SystemExit(f"bench results missing profile {profile}")
+
+
 def run_bench(runs: int) -> dict[str, object]:
     compiler = compiler_path()
-    measured: list[dict[str, object]] = []
+    profiles: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="lemma-bench-") as directory:
         work = Path(directory)
-        for name, lm_path, c_path in programs():
-            measured.append(
-                measure_program(name, lm_path, c_path, compiler, runs, work)
-            )
+        for profile in PROFILES:
+            measured: list[dict[str, object]] = []
+            flags = flags_for(profile)
+            for name, lm_path, c_path in programs():
+                measured.append(
+                    measure_program(
+                        name, lm_path, c_path, compiler, runs, work, flags, profile
+                    )
+                )
+            profiles[profile] = {"programs": measured}
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=ROOT,
@@ -248,13 +311,16 @@ def run_bench(runs: int) -> dict[str, object]:
         "machine_class": machine_class(),
         "runs": runs,
         "compiler": Path(compiler).name,
-        "programs": measured,
+        "programs": profiles["O0"]["programs"],
+        "profiles": profiles,
     }
 
 
-def metric_map(results: dict[str, object]) -> dict[str, float]:
+def metric_map(programs: list[object]) -> dict[str, float]:
     values: dict[str, float] = {}
-    for program in results["programs"]:
+    for program in programs:
+        if not isinstance(program, dict):
+            raise SystemExit("bench program entry must be an object")
         name = str(program["name"])
         for metric in METRICS:
             values[f"{name}.{metric}"] = float(program[metric])
@@ -285,8 +351,16 @@ def regressions(
     noise_floor_ms: dict[str, float],
     program_noise_floor_ms: dict[str, dict[str, float]] | None = None,
 ) -> list[str]:
-    now = metric_map(current)
-    old = metric_map(baseline)
+    now = metric_map(
+        current["programs"]
+        if isinstance(current.get("programs"), list)
+        else profile_programs(current, "O0")
+    )
+    old = metric_map(
+        baseline["programs"]
+        if isinstance(baseline.get("programs"), list)
+        else profile_programs(baseline, "O0")
+    )
     found: list[str] = []
     limit = 1.0 + threshold
     for key, previous in old.items():
@@ -305,8 +379,47 @@ def regressions(
     return found
 
 
+def profile_regressions(
+    current: dict[str, object],
+    baseline: dict[str, object],
+    threshold: float,
+    config: dict[str, object],
+) -> list[str]:
+    floors = config["noise_floor_ms"]
+    program_floors = config["program_noise_floor_ms"]
+    if not isinstance(floors, dict) or not isinstance(program_floors, dict):
+        raise SystemExit("bench/config.json: noise floors missing")
+    found = regressions(current, baseline, threshold, floors, program_floors)
+    baseline_profiles = baseline.get("profiles")
+    if not isinstance(baseline_profiles, dict) or "O2" not in baseline_profiles:
+        return found
+    profile_floors = config["profile_noise_floor_ms"]
+    if not isinstance(profile_floors, dict) or "O2" not in profile_floors:
+        raise SystemExit("bench/config.json: O2 noise floors missing")
+    o2 = profile_floors["O2"]
+    if not isinstance(o2, dict):
+        raise SystemExit("bench/config.json: O2 noise floors missing")
+    o2_floors = o2["noise_floor_ms"]
+    o2_program = o2["program_noise_floor_ms"]
+    if not isinstance(o2_floors, dict) or not isinstance(o2_program, dict):
+        raise SystemExit("bench/config.json: O2 noise floors missing")
+    current_o2 = {"programs": profile_programs(current, "O2")}
+    baseline_o2_body = baseline_profiles["O2"]
+    if isinstance(baseline_o2_body, dict):
+        baseline_o2 = {"programs": profile_programs({"profiles": {"O2": baseline_o2_body}}, "O2")}
+    else:
+        baseline_o2 = {"programs": baseline_o2_body}
+    for line in regressions(current_o2, baseline_o2, threshold, o2_floors, o2_program):
+        found.append(f"O2.{line}")
+    return found
+
+
 def write_outputs(results: dict[str, object], json_path: Path, markdown_path: Path) -> str:
-    table = markdown_table(results)
+    chunks = []
+    for profile in PROFILES:
+        chunks.append(f"{profile}\n")
+        chunks.append(markdown_table(profile_programs(results, profile)))
+    table = "\n".join(chunks)
     json_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     markdown_path.write_text(table, encoding="utf-8")
     return table
@@ -316,16 +429,13 @@ def check_baseline(
     results: dict[str, object],
     runs: int,
     threshold: float,
-    noise_floor_ms: dict[str, float],
-    program_noise_floor_ms: dict[str, dict[str, float]] | None = None,
+    config: dict[str, object],
 ) -> int:
     if not BASELINE_PATH.is_file():
         print("no baseline exists; recorded this run and passed")
         return 0
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    first = regressions(
-        results, baseline, threshold, noise_floor_ms, program_noise_floor_ms
-    )
+    first = profile_regressions(results, baseline, threshold, config)
     if not first:
         print("medians are within the baseline threshold and noise floor")
         return 0
@@ -334,9 +444,7 @@ def check_baseline(
         print(f"  {line}")
     print("confirmation rerun")
     confirmed = run_bench(runs)
-    second = regressions(
-        confirmed, baseline, threshold, noise_floor_ms, program_noise_floor_ms
-    )
+    second = profile_regressions(confirmed, baseline, threshold, config)
     if not second:
         print("confirmation rerun is within the baseline threshold and noise floor")
         return 0
@@ -358,19 +466,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = load_config()
     runs = int(config["runs"])
-    threshold = float(config["threshold"])
-    noise_floor_ms = config["noise_floor_ms"]
-    if not isinstance(noise_floor_ms, dict):
-        raise SystemExit("bench/config.json: noise_floor_ms must be an object")
-    floors = {str(metric): float(noise_floor_ms[metric]) for metric in METRICS}
-    program_floors_raw = config["program_noise_floor_ms"]
-    if not isinstance(program_floors_raw, dict):
-        raise SystemExit("bench/config.json: program_noise_floor_ms must be an object")
-    program_floors = {
-        str(name): {str(metric): float(value) for metric, value in metrics.items()}
-        for name, metrics in program_floors_raw.items()
-        if isinstance(metrics, dict)
-    }
     results = run_bench(runs)
     table = write_outputs(results, args.json, args.markdown)
     print(f"machine class: {results['machine_class']}")
@@ -378,7 +473,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"runs: {runs}")
     print(table, end="")
     if args.check_baseline:
-        return check_baseline(results, runs, threshold, floors, program_floors)
+        threshold = float(config["threshold"])
+        return check_baseline(results, runs, threshold, config)
     return 0
 
 
