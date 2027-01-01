@@ -3,11 +3,18 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT
+#include <unistd.h>
+#endif
 
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     fflush(stderr);
+    #if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)
+    _exit(134);
+    #else
     abort();
+    #endif
 }
 
 int main(void);

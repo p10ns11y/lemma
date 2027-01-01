@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,28 @@ def expect(cond: bool, msg: str) -> None:
 
 def _run(args: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, env=env, check=False)
+
+
+def _rebuild_trap_exit(binary: Path, c_path: Path) -> None:
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    proc = _run(
+        [
+            compiler,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-unused-parameter",
+            "-DLM_TRAP_EXIT=1",
+            "-o",
+            str(binary),
+            str(c_path),
+        ]
+    )
+    expect(proc.returncode == 0, proc.stderr)
 
 
 def _write_lm(tmp: Path, name: str, source: str) -> Path:
@@ -242,10 +265,12 @@ def test_inv_3_slice_bounds_checked(tmp: Path) -> None:
             f"    return 0\n",
         )
         binary = tmp / f"oob_{label}_bin"
-        built = _run(["./lemma", "build", str(src), "-o", str(binary)])
+        c_path = tmp / f"oob_{label}.c"
+        built = _run(["./lemma", "build", str(src), "-o", str(binary), "--emit-c", str(c_path)])
         expect(built.returncode == 0, built.stderr)
         checked = _run(["./lemma", "check-bin", str(binary)])
         expect(checked.returncode == 0, checked.stdout + checked.stderr)
+        _rebuild_trap_exit(binary, c_path)
         ran = _run([str(binary)])
         expect(ran.returncode != 0, f"INV-3 violated: {label} index did not trap")
         expect("out of bounds" in ran.stderr, ran.stderr)
@@ -338,8 +363,10 @@ def test_inv_6_signed_overflow(tmp: Path) -> None:
         "module ovf_sum\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n",
     )
     binary = tmp / "ovf_sum_bin"
-    built = _run(["./lemma", "build", str(src), "-o", str(binary)])
+    c_path = tmp / "ovf_sum.c"
+    built = _run(["./lemma", "build", str(src), "-o", str(binary), "--emit-c", str(c_path)])
     expect(built.returncode == 0, built.stderr)
+    _rebuild_trap_exit(binary, c_path)
     ran = _run([str(binary)])
     expect(ran.returncode != 0, "fold signed overflow did not trap")
     expect("integer overflow" in ran.stderr, ran.stderr)
@@ -363,8 +390,10 @@ def test_inv_6_signed_overflow(tmp: Path) -> None:
         "module ovf_add\n\nfn main() -> i32\n    return 2147483647 + 1\n",
     )
     add_bin = tmp / "ovf_add_bin"
-    add_built = _run(["./lemma", "build", str(add_src), "-o", str(add_bin)])
+    add_c = tmp / "ovf_add.c"
+    add_built = _run(["./lemma", "build", str(add_src), "-o", str(add_bin), "--emit-c", str(add_c)])
     expect(add_built.returncode == 0, add_built.stderr)
+    _rebuild_trap_exit(add_bin, add_c)
     add_ran = _run([str(add_bin)])
     expect(add_ran.returncode != 0, "ordinary signed overflow did not trap")
     expect("integer overflow" in add_ran.stderr, add_ran.stderr)

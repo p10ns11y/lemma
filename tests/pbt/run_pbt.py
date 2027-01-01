@@ -28,6 +28,32 @@ class RunResult:
     reason: str
 
 
+def _compile_trap_exit(c_path: Path, binary: Path) -> subprocess.CompletedProcess[str]:
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if compiler is None:
+        return subprocess.CompletedProcess([], 1, "", "C compiler not found")
+    return subprocess.run(
+        [
+            compiler,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-unused-parameter",
+            "-DLM_TRAP_EXIT=1",
+            "-o",
+            str(binary),
+            str(c_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
 def ensure_lemma0() -> Path:
     if LEMMA0.is_file():
         return LEMMA0
@@ -233,6 +259,19 @@ def check_well_typed_case(source: str, lemma0: Path, work: Path) -> RunResult:
             f"build failed: python={py_build.returncode} ({py_build.stderr.strip()}) "
             f"rust={rs_build.returncode} ({rs_build.stderr.strip()})",
         )
+    py_c = work / "prog_py.c"
+    rs_c = work / "prog_rs.c"
+    # Rebuild from the emitted C so a runtime trap exits without SIGABRT.
+    for binary, c_path, builder in (
+        (py_bin, py_c, ["./lemma", "build", str(lm), "-o", str(py_bin), "--emit-c", str(py_c)]),
+        (rs_bin, rs_c, [str(lemma0), "build", str(lm), "-o", str(rs_bin), "--emit-c", str(rs_c)]),
+    ):
+        emitted = subprocess.run(builder, cwd=ROOT, capture_output=True, text=True, check=False)
+        if emitted.returncode != 0:
+            return RunResult(False, emitted.stderr.strip() or "emit failed")
+        compiled = _compile_trap_exit(c_path, binary)
+        if compiled.returncode != 0:
+            return RunResult(False, compiled.stderr.strip() or "trap-exit compile failed")
     py_run = subprocess.run([str(py_bin)], capture_output=True, text=True, check=False)
     rs_run = subprocess.run([str(rs_bin)], capture_output=True, text=True, check=False)
     if (

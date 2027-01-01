@@ -171,6 +171,9 @@ def emit_c(
     writer.line("#include <inttypes.h>")
     writer.line("#include <stdio.h>")
     writer.line("#include <stdlib.h>")
+    writer.line("#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT")
+    writer.line("#include <unistd.h>")
+    writer.line("#endif")
     writer.line()
     if "lm_trap(" in body_text or used:
         _emit_trap(writer)
@@ -205,13 +208,21 @@ def _note_call(writer: Writer, callee: str) -> None:
         facts.call(callee)
 
 
+def _emit_trap_exit(writer: Writer) -> None:
+    writer.line("#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)")
+    writer.line("_exit(134);")
+    writer.line("#else")
+    writer.line("abort();")
+    writer.line("#endif")
+
+
 def _emit_trap(writer: Writer) -> None:
     _begin(writer, "lm_trap")
     writer.line("static void lm_trap(const char *msg) {")
     writer.level += 1
     writer.line('fprintf(stderr, "panic: %s\\n", msg);')
     writer.line("fflush(stderr);")
-    writer.line("abort();")
+    _emit_trap_exit(writer)
     writer.level -= 1
     writer.line("}")
     writer.line()
@@ -371,7 +382,7 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
         '" out of bounds (len %" PRId32 ")\\n", i, s.len);'
     )
     writer.line("fflush(stderr);")
-    writer.line("abort();")
+    _emit_trap_exit(writer)
     writer.level -= 1
     writer.line("}")
     writer.line("return s.data[i];")
