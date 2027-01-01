@@ -2977,6 +2977,39 @@ def test_domain_may_be_empty_roundtrip(tmp: Path) -> None:
     expect(r"\mathrm{may\_be\_empty}" in latex.stdout, latex.stdout)
 
 
+def test_bbox_contract_sample() -> None:
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/bbox.lmi",
+            "--facts",
+            "contracts/examples/bbox.facts.json",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+
+
+def test_bbox_contract_bad_cases() -> None:
+    cases = [
+        ("contracts/examples/bbox.escape.facts.json", "contained: c=child"),
+        ("contracts/examples/bbox.overlap.facts.json", "no_overlap: a=left"),
+    ]
+    for facts, witness in cases:
+        proc = subprocess.run(
+            ["./lemma", "check-contract", "contracts/bbox.lmi", "--facts", facts],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout + proc.stderr)
+        expect(witness in proc.stdout, proc.stdout)
+
+
 def test_flow_contract_sample(tmp: Path) -> None:
     facts = tmp / "fetch.facts.json"
     extracted = subprocess.run(
@@ -3469,6 +3502,8 @@ def main() -> int:
             lambda: test_check_contract_empty_domain(tmp),
             lambda: test_check_contract_empty_domain_allowed(tmp),
             lambda: test_domain_may_be_empty_roundtrip(tmp),
+            lambda: test_bbox_contract_sample(),
+            lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),
             lambda: test_flow_contract_special_edges(tmp),

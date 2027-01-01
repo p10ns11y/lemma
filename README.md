@@ -45,6 +45,7 @@ rm -f hello
 | Solver-backed checks for hard constraint problems through MiniZinc | Invariants over pure arithmetic functions. Overflowing inputs trap and are excluded | works today | [program functions](docs/REFERENCE.md#program-functions) |
 | Visualizer verification layers | Checks that sit under the Visualizer stack | in progress | |
 | Flow graphs from XState machines | `check-flow` extracts facts and checks that every state is reachable, can reach a final state, and names a known target | works today | [check-contract](docs/check-contract.md) |
+| Layout boxes from facts | `check-contract` checks that every child box stays inside its parent and that sibling boxes do not overlap | works today | [check-contract](docs/check-contract.md) |
 | Dependency and extract audits for JS/Wasm in p10ns11y/imm | Contract checks on audited extracts | planned | [imm](https://github.com/p10ns11y/imm) |
 | Wasm | Emitted C for the bench corpus builds with wasi-sdk and matches native stdout and exit code under wasmtime. Trap programs fail with the same panic line | works today | [wasm](docs/wasm.md) |
 | Wasm modules with an exact import contract | A Wasm seed with a stated import list | planned | [#11](https://github.com/p10ns11y/lemma/issues/11) |

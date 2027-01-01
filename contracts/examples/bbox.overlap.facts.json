@@ -1,0 +1,38 @@
+{
+  "domains": {
+    "Element": ["root", "left", "right"]
+  },
+  "facts": {
+    "x": [
+      {"args": ["root"], "value": 0},
+      {"args": ["left"], "value": 0},
+      {"args": ["right"], "value": 5}
+    ],
+    "y": [
+      {"args": ["root"], "value": 0},
+      {"args": ["left"], "value": 0},
+      {"args": ["right"], "value": 0}
+    ],
+    "w": [
+      {"args": ["root"], "value": 20},
+      {"args": ["left"], "value": 10},
+      {"args": ["right"], "value": 10}
+    ],
+    "h": [
+      {"args": ["root"], "value": 10},
+      {"args": ["left"], "value": 10},
+      {"args": ["right"], "value": 10}
+    ],
+    "parent": [
+      {"args": ["root", "root"], "value": false},
+      {"args": ["root", "left"], "value": false},
+      {"args": ["root", "right"], "value": false},
+      {"args": ["left", "root"], "value": true},
+      {"args": ["left", "left"], "value": false},
+      {"args": ["left", "right"], "value": false},
+      {"args": ["right", "root"], "value": true},
+      {"args": ["right", "left"], "value": false},
+      {"args": ["right", "right"], "value": false}
+    ]
+  }
+}
