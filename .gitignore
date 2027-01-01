@@ -11,4 +11,6 @@ bench/work/
 .zerolang-work/
 .check-bin-work/
 .minizinc-bin/
+.wasi-bin/
+.wasmtime-bin/
 .liturgy-work/

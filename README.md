@@ -46,6 +46,7 @@ rm -f hello
 | Visualizer verification layers | Checks that sit under the Visualizer stack | in progress | |
 | Flow graphs from XState machines | `check-flow` extracts facts and checks that every state is reachable, can reach a final state, and names a known target | works today | [check-contract](docs/check-contract.md) |
 | Dependency and extract audits for JS/Wasm in p10ns11y/imm | Contract checks on audited extracts | planned | [imm](https://github.com/p10ns11y/imm) |
+| Wasm | Emitted C for the bench corpus builds with wasi-sdk and matches native stdout and exit code under wasmtime | works today | [wasm](docs/wasm.md) |
 | Wasm modules with an exact import contract | A Wasm seed with a stated import list | planned | [#11](https://github.com/p10ns11y/lemma/issues/11) |
 | eBPF-style packet filters | An idea: packet filters in the style of Cloudflare programmable flow protection | planned | [Cloudflare](https://developers.cloudflare.com/ddos-protection/advanced-ddos-systems/programmable-flow-protection/) |
 | elomaxz MVU C apps | Contracts for Model-View-Update C apps | planned | [elomaxz](https://github.com/p10ns11y/elomaxz) |
@@ -65,4 +66,5 @@ SI writes the code. A contract label is the `check-contract` result.
 - [Diverse Double-Compiling](docs/ddc.md)
 - [Benchmarks](docs/bench.md)
 - [zerolang](docs/zerolang.md)
+- [Wasm](docs/wasm.md)
 - [Reading](docs/reading/README.md)

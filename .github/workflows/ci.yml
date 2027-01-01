@@ -183,6 +183,29 @@ jobs:
       - name: Check corpus binaries
         run: python3 scripts/check_bin_ci.py
 
+  wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Show the C compiler
+        run: |
+          if ! command -v cc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y gcc
+          fi
+          cc --version
+      - name: Install pinned wasi-sdk 35.0 and wasmtime 52.0.1
+        run: scripts/install_wasi.sh
+      - name: Build Stage-0
+        working-directory: stage0
+        run: cargo build --release
+      - name: Compare corpus stdout and exit code under wasmtime
+        run: python3 scripts/run_wasm_corpus.py
+
   bench:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
