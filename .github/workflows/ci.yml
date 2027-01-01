@@ -165,6 +165,8 @@ jobs:
         run: ./lemma check-contract contracts/examples/math.lmi --program contracts/examples/math.lm
       - name: Check the example flow machine
         run: ./lemma check-flow contracts/examples/fetch.machine.json
+      - name: Close the example layout ancestors
+        run: ./lemma bbox-facts contracts/examples/bbox.facts.json -o /tmp/bbox.closed.json
       - name: Check the example layout boxes
         run: ./lemma check-contract contracts/bbox.lmi --facts contracts/examples/bbox.facts.json
 

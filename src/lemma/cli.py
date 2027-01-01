@@ -62,6 +62,12 @@ def main(argv: list[str] | None = None) -> int:
         "--config",
         help="JSON config for MiniZinc timeout and bounded testing",
     )
+    bbox_facts = sub.add_parser(
+        "bbox-facts",
+        help="add the ancestor closure to a bbox facts file",
+    )
+    bbox_facts.add_argument("file", help="bbox facts JSON")
+    bbox_facts.add_argument("-o", "--output", required=True, help="facts JSON to write")
     flow_facts = sub.add_parser(
         "flow-facts",
         help="extract check-contract facts from an XState v5 machine JSON file",
@@ -109,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
         from lemma.check_contract import run_check_contract
 
         return run_check_contract(args.file, args.facts)
+    if args.command == "bbox-facts":
+        from lemma.bbox_facts import run_bbox_facts
+
+        return run_bbox_facts(args.file, args.output)
     if args.command == "flow-facts":
         from lemma.flow_facts import run_flow_facts
 

@@ -2994,10 +2994,46 @@ def test_bbox_contract_sample() -> None:
     expect(proc.stdout.strip() == "holds over facts", proc.stdout)
 
 
+def test_bbox_facts_closure(tmp: Path) -> None:
+    closed = tmp / "bbox.closed.json"
+    extracted = subprocess.run(
+        [
+            "./lemma",
+            "bbox-facts",
+            "contracts/examples/bbox.facts.json",
+            "-o",
+            str(closed),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(extracted.returncode == 0, extracted.stderr)
+    payload = json.loads(closed.read_text(encoding="utf-8"))
+    rows = {
+        (row["args"][0], row["args"][1]): row["value"]
+        for row in payload["facts"]["ancestor"]
+    }
+    expect(rows[("left", "root")] is True, str(rows))
+    expect(rows[("root", "left")] is False, str(rows))
+    expect(rows[("left", "left")] is False, str(rows))
+    proc = subprocess.run(
+        ["./lemma", "check-contract", "contracts/bbox.lmi", "--facts", str(closed)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+
+
 def test_bbox_contract_bad_cases() -> None:
     cases = [
         ("contracts/examples/bbox.escape.facts.json", "contained: c=child"),
         ("contracts/examples/bbox.overlap.facts.json", "no_overlap: a=left"),
+        ("contracts/examples/bbox.two_parents.facts.json", "one_parent: c=child"),
+        ("contracts/examples/bbox.self_parent.facts.json", "no_self_parent: e=loop"),
+        ("contracts/examples/bbox.cycle.facts.json", "no_cycle: e=a"),
     ]
     for facts, witness in cases:
         proc = subprocess.run(
@@ -3503,6 +3539,7 @@ def main() -> int:
             lambda: test_check_contract_empty_domain_allowed(tmp),
             lambda: test_domain_may_be_empty_roundtrip(tmp),
             lambda: test_bbox_contract_sample(),
+            lambda: test_bbox_facts_closure(tmp),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),

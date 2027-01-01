@@ -24,6 +24,12 @@
       {"args": ["root", "child"], "value": false},
       {"args": ["child", "root"], "value": true},
       {"args": ["child", "child"], "value": false}
+    ],
+    "ancestor": [
+      {"args": ["root", "root"], "value": false},
+      {"args": ["root", "child"], "value": false},
+      {"args": ["child", "root"], "value": true},
+      {"args": ["child", "child"], "value": false}
     ]
   }
 }

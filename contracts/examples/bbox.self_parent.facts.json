@@ -1,0 +1,25 @@
+{
+  "domains": {
+    "Element": ["loop"]
+  },
+  "facts": {
+    "x": [
+      {"args": ["loop"], "value": 0}
+    ],
+    "y": [
+      {"args": ["loop"], "value": 0}
+    ],
+    "w": [
+      {"args": ["loop"], "value": 4}
+    ],
+    "h": [
+      {"args": ["loop"], "value": 4}
+    ],
+    "parent": [
+      {"args": ["loop", "loop"], "value": true}
+    ],
+    "ancestor": [
+      {"args": ["loop", "loop"], "value": true}
+    ]
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "domains": {
+    "Element": ["a", "b"]
+  },
+  "facts": {
+    "x": [
+      {"args": ["a"], "value": 0},
+      {"args": ["b"], "value": 0}
+    ],
+    "y": [
+      {"args": ["a"], "value": 0},
+      {"args": ["b"], "value": 0}
+    ],
+    "w": [
+      {"args": ["a"], "value": 4},
+      {"args": ["b"], "value": 4}
+    ],
+    "h": [
+      {"args": ["a"], "value": 4},
+      {"args": ["b"], "value": 4}
+    ],
+    "parent": [
+      {"args": ["a", "a"], "value": false},
+      {"args": ["a", "b"], "value": true},
+      {"args": ["b", "a"], "value": true},
+      {"args": ["b", "b"], "value": false}
+    ],
+    "ancestor": [
+      {"args": ["a", "a"], "value": true},
+      {"args": ["a", "b"], "value": true},
+      {"args": ["b", "a"], "value": true},
+      {"args": ["b", "b"], "value": true}
+    ]
+  }
+}
