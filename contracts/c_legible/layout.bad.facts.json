@@ -1,0 +1,140 @@
+{
+  "domains": {
+    "Func": [
+      "lm_mainish"
+    ],
+    "Loop": [
+      "lm_mainish_0"
+    ],
+    "Symbol": [
+      "lm_mainish"
+    ],
+    "Lit": [
+      "lit_0"
+    ],
+    "Section": [
+      "helpers",
+      "types"
+    ]
+  },
+  "facts": {
+    "lines": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 4
+      }
+    ],
+    "depth": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 1
+      }
+    ],
+    "has_goto": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          "lm_mainish",
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "lm_mainish",
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "prefixed": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": true
+      }
+    ],
+    "hosted": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "literal_ok": [
+      {
+        "args": [
+          "lit_0"
+        ],
+        "value": true
+      }
+    ],
+    "rank": [
+      {
+        "args": [
+          "helpers"
+        ],
+        "value": 4
+      },
+      {
+        "args": [
+          "types"
+        ],
+        "value": 3
+      }
+    ],
+    "before": [
+      {
+        "args": [
+          "helpers",
+          "helpers"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "helpers",
+          "types"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "types",
+          "helpers"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "types",
+          "types"
+        ],
+        "value": false
+      }
+    ],
+    "bounded": [
+      {
+        "args": [
+          "lm_mainish_0"
+        ],
+        "value": true
+      }
+    ]
+  }
+}

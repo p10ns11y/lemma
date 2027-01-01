@@ -3000,6 +3000,79 @@ def test_bbox_facts_closure(tmp: Path) -> None:
     expect(proc.stdout.strip() == "holds over facts", proc.stdout)
 
 
+def test_c_legible_hello(tmp: Path) -> None:
+    facts = tmp / "hello.c-facts.json"
+    extracted = subprocess.run(
+        ["./lemma", "c-facts", "examples/hello.lm", "-o", str(facts)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(extracted.returncode == 0, extracted.stderr)
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/c_legible.lmi",
+            "--facts",
+            str(facts),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+    payload = json.loads(facts.read_text(encoding="utf-8"))
+    lines = {row["args"][0]: row["value"] for row in payload["facts"]["lines"]}
+    depth = {row["args"][0]: row["value"] for row in payload["facts"]["depth"]}
+    expect(lines["main"] == 4, str(lines))
+    expect(depth["main"] == 0, str(depth))
+    expect(payload["domains"]["Section"] == ["includes", "main"], str(payload["domains"]))
+
+
+def test_c_legible_shapes_depth(tmp: Path) -> None:
+    facts = tmp / "shapes.c-facts.json"
+    extracted = subprocess.run(
+        ["./lemma", "c-facts", "examples/shapes.lm", "-o", str(facts)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(extracted.returncode == 0, extracted.stderr)
+    payload = json.loads(facts.read_text(encoding="utf-8"))
+    depth = {row["args"][0]: row["value"] for row in payload["facts"]["depth"]}
+    expect(depth["lm_geom_sum_u5f_manhattan"] == 2, str(depth))
+    lines = {row["args"][0]: row["value"] for row in payload["facts"]["lines"]}
+    expect(lines["lm_geom_classify"] == 31, str(lines))
+    expect(lines["lm_trap"] == 5, str(lines))
+    expect(payload["domains"]["Section"][:2] == ["includes", "helpers"], str(payload["domains"]))
+
+
+def test_c_legible_bad_cases() -> None:
+    cases = [
+        ("contracts/c_legible/short.bad.facts.json", "short: f=lm_mainish"),
+        ("contracts/c_legible/shallow.bad.facts.json", "shallow: f=lm_mainish"),
+        ("contracts/c_legible/no_recursion.bad.facts.json", "no_recursion: f=lm_a"),
+        ("contracts/c_legible/no_goto.bad.facts.json", "no_goto: f=lm_mainish"),
+        ("contracts/c_legible/prefixed.bad.facts.json", "prefixed: s=plain"),
+        ("contracts/c_legible/literals.bad.facts.json", "literals: n=lit_0"),
+        ("contracts/c_legible/layout.bad.facts.json", "layout: a=helpers"),
+        ("contracts/c_legible/loops.bad.facts.json", "loops: loop=lm_mainish_0"),
+    ]
+    for facts, witness in cases:
+        proc = subprocess.run(
+            ["./lemma", "check-contract", "contracts/c_legible.lmi", "--facts", facts],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout + proc.stderr)
+        expect(witness in proc.stdout, proc.stdout)
+        failed = [line.split(":", 1)[0] for line in proc.stdout.splitlines() if line.strip()]
+        expect(failed == [witness.split(":", 1)[0]], proc.stdout)
+
+
 def test_bbox_contract_bad_cases() -> None:
     cases = [
         ("contracts/examples/bbox.escape.facts.json", "contained: c=child"),
@@ -3514,6 +3587,9 @@ def main() -> int:
             lambda: test_strict_c_shadow_fixture(),
             lambda: test_bbox_contract_sample(),
             lambda: test_bbox_facts_closure(tmp),
+            lambda: test_c_legible_hello(tmp),
+            lambda: test_c_legible_shapes_depth(tmp),
+            lambda: test_c_legible_bad_cases(),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),

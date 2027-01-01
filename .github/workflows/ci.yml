@@ -169,6 +169,8 @@ jobs:
         run: ./lemma bbox-facts contracts/examples/bbox.facts.json -o /tmp/bbox.closed.json
       - name: Check the example layout boxes
         run: ./lemma check-contract contracts/bbox.lmi --facts contracts/examples/bbox.facts.json
+      - name: Report C legibility over the corpus
+        run: python3 scripts/c_legible_ci.py
 
   check-bin:
     runs-on: ubuntu-latest

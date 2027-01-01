@@ -1,0 +1,140 @@
+{
+  "domains": {
+    "Func": [
+      "lm_mainish"
+    ],
+    "Loop": [
+      "lm_mainish_0"
+    ],
+    "Symbol": [
+      "lm_mainish"
+    ],
+    "Lit": [
+      "lit_0"
+    ],
+    "Section": [
+      "includes",
+      "functions"
+    ]
+  },
+  "facts": {
+    "lines": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 4
+      }
+    ],
+    "depth": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 1
+      }
+    ],
+    "has_goto": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          "lm_mainish",
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "lm_mainish",
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "prefixed": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": true
+      }
+    ],
+    "hosted": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "literal_ok": [
+      {
+        "args": [
+          "lit_0"
+        ],
+        "value": false
+      }
+    ],
+    "rank": [
+      {
+        "args": [
+          "includes"
+        ],
+        "value": 1
+      },
+      {
+        "args": [
+          "functions"
+        ],
+        "value": 5
+      }
+    ],
+    "before": [
+      {
+        "args": [
+          "includes",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "includes",
+          "functions"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "functions",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "functions",
+          "functions"
+        ],
+        "value": false
+      }
+    ],
+    "bounded": [
+      {
+        "args": [
+          "lm_mainish_0"
+        ],
+        "value": true
+      }
+    ]
+  }
+}
