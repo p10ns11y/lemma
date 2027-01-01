@@ -1614,64 +1614,6 @@ HELLO_DEFAULT_C = """#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-static void lm_trap(const char *msg) {
-    fprintf(stderr, "panic: %s\\n", msg);
-    fflush(stderr);
-    abort();
-}
-
-static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_add_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_sub_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_mul_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
-    int32_t r;
-    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {
-    if (b == 0) {
-        lm_trap("division by zero");
-    }
-    if (a == INT32_MIN && b == -1) {
-        lm_trap("integer overflow");
-    }
-    return a / b;
-}
-
-static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {
-    if (b == 0) {
-        lm_trap("modulo by zero");
-    }
-    if (a == INT32_MIN && b == -1) {
-        lm_trap("integer overflow");
-    }
-    return a % b;
-}
-
 int main(void);
 
 int main(void) {
@@ -2040,8 +1982,10 @@ def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
     expect(py_ran.returncode == 0, py_ran.stderr)
     expect(py_ran.stdout == "42\n40\n80\n-80\n", repr(py_ran.stdout))
     emitted = py_c.read_text(encoding="utf-8")
-    expect("__builtin_add_overflow" in emitted and "__builtin_sub_overflow" in emitted, emitted)
-    expect("__builtin_mul_overflow" in emitted, emitted)
+    calc_c = _emit_c_text(ROOT / "bench" / "corpus" / "calc.lm", work / "calc_helpers")
+    expect("__builtin_add_overflow" in calc_c and "__builtin_sub_overflow" in calc_c, calc_c)
+    shapes_c = _emit_c_text(ROOT / "bench" / "corpus" / "shapes.lm", work / "shapes_helpers")
+    expect("__builtin_add_overflow" in shapes_c, shapes_c)
 
     lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
     if not lemma0.is_file():
@@ -2977,6 +2921,35 @@ def test_domain_may_be_empty_roundtrip(tmp: Path) -> None:
     expect(r"\mathrm{may\_be\_empty}" in latex.stdout, latex.stdout)
 
 
+def test_strict_c_shadow_fixture() -> None:
+    proc = subprocess.run(
+        [sys.executable, "scripts/strict_c.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect("strict-c: ok" in proc.stdout, proc.stdout)
+    flags = [
+        "-std=c11",
+        "-pedantic-errors",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wconversion",
+        "-Wshadow",
+    ]
+    compiler = "gcc" if shutil.which("gcc") else "cc"
+    bad = subprocess.run(
+        [compiler, *flags, "-O0", "-c", "tests/strict_c/shadow.c", "-o", "/tmp/lemma-shadow.o"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(bad.returncode != 0, bad.stdout + bad.stderr)
+    expect("shadow" in bad.stderr, bad.stderr)
+
+
 def test_bbox_contract_sample() -> None:
     proc = subprocess.run(
         [
@@ -3502,6 +3475,7 @@ def main() -> int:
             lambda: test_check_contract_empty_domain(tmp),
             lambda: test_check_contract_empty_domain_allowed(tmp),
             lambda: test_domain_may_be_empty_roundtrip(tmp),
+            lambda: test_strict_c_shadow_fixture(),
             lambda: test_bbox_contract_sample(),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
