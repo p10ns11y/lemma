@@ -1,0 +1,12 @@
+module calc
+
+use math
+
+fn main() -> i32
+    let total: i32 = math.add(40, 2)
+    let diff: i32 = math.sub(total, 2)
+    let ok: bool = math.both_positive(total, diff)
+    print(total)
+    print(diff)
+    print(ok)
+    return 0

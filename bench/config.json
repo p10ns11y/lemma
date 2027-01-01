@@ -1,0 +1,17 @@
+{
+  "runs": 31,
+  "threshold": 0.10,
+  "noise_floor_ms": {
+    "front_end_ms": 1.41,
+    "check_ms": 0.21,
+    "cc_ms": 13.73,
+    "runtime_ms": 0.41,
+    "c_runtime_ms": 0.40
+  },
+  "program_noise_floor_ms": {
+    "mix_points": {
+      "runtime_ms": 15.60,
+      "c_runtime_ms": 12.17
+    }
+  }
+}

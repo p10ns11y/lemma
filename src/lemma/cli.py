@@ -20,6 +20,11 @@ def main(argv: list[str] | None = None) -> int:
     build = sub.add_parser("build", help="compile a .lm file to a binary")
     build.add_argument("file", help="source file (.lm)")
     build.add_argument("-o", "--output", required=True, help="output binary")
+    build.add_argument(
+        "--emit-c",
+        metavar="PATH",
+        help="keep the generated C at PATH",
+    )
     tokens = sub.add_parser("tokens", help="dump tokens for a source file")
     tokens.add_argument("file", help="source or interface file")
     parse_cmd = sub.add_parser("parse", help="dump the parse tree for a source file")
@@ -46,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     if args.command == "build":
-        return build_program(args.file, args.output)
+        return build_program(args.file, args.output, emit_c_path=args.emit_c)
     if args.command == "tokens":
         return dump_tokens(args.file)
     if args.command == "parse":
