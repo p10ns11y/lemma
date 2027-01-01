@@ -300,6 +300,8 @@ def _events(root: Node) -> set[str]:
                     events.add("invoke.onDone")
                 if "onError" in item:
                     events.add("invoke.onError")
+                if "onSnapshot" in item:
+                    events.add("invoke.onSnapshot")
         if node.children and "onDone" in node.config:
             events.add("onDone")
         for child in node.children.values():
@@ -505,6 +507,17 @@ def _add_special_edges(
                     sources,
                     "invoke.onError",
                     item["onError"],
+                    ids,
+                    edge_true,
+                    on_true,
+                    unknown_true,
+                )
+            if "onSnapshot" in item:
+                _add_transition_edges(
+                    node,
+                    sources,
+                    "invoke.onSnapshot",
+                    item["onSnapshot"],
                     ids,
                     edge_true,
                     on_true,

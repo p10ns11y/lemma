@@ -3035,6 +3035,73 @@ def test_flow_contract_special_edges(tmp: Path) -> None:
         expect(reach[("idle", pair[1])] is True, repr(reach))
 
 
+def test_flow_contract_onsnapshot(tmp: Path) -> None:
+    path = "tests/fixtures/flow/onsnapshot.machine.json"
+    facts = tmp / "onsnapshot.facts.json"
+    extracted = subprocess.run(
+        ["./lemma", "flow-facts", path, "-o", str(facts)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(extracted.returncode == 0, extracted.stderr)
+    checked = subprocess.run(
+        ["./lemma", "check-flow", path],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(checked.returncode == 0, checked.stdout + checked.stderr)
+    expect(checked.stdout.strip() == "structural (guards assumed possible)", checked.stdout)
+    table = json.loads(facts.read_text(encoding="utf-8"))
+    edges = {
+        (row["args"][0], row["args"][1]): row["value"]
+        for row in table["facts"]["edge"]
+    }
+    expect(edges[("loading", "snap")] is True, repr(edges))
+    on_rows = {
+        (row["args"][0], row["args"][1], row["args"][2]): row["value"]
+        for row in table["facts"]["on"]
+    }
+    expect(on_rows[("loading", "invoke.onSnapshot", "snap")] is True, repr(on_rows))
+
+    # Without the onSnapshot edge, snap is unreachable from idle.
+    for row in table["facts"]["edge"]:
+        if row["args"] == ["loading", "snap"]:
+            row["value"] = False
+    for row in table["facts"]["on"]:
+        if row["args"] == ["loading", "invoke.onSnapshot", "snap"]:
+            row["value"] = False
+    states = [row["args"][0] for row in table["facts"]["initial"]]
+    edge_true = {
+        (row["args"][0], row["args"][1])
+        for row in table["facts"]["edge"]
+        if row["value"] is True
+    }
+    reach = {(state, state) for state in states}
+    changed = True
+    while changed:
+        changed = False
+        for src, dst in list(reach):
+            for edge_src, edge_dst in edge_true:
+                if edge_src == dst and (src, edge_dst) not in reach:
+                    reach.add((src, edge_dst))
+                    changed = True
+    expect(("idle", "snap") not in reach, repr(sorted(reach)))
+    for row in table["facts"]["reach"]:
+        row["value"] = (row["args"][0], row["args"][1]) in reach
+    stripped = tmp / "onsnapshot.stripped.facts.json"
+    stripped.write_text(json.dumps(table), encoding="utf-8")
+    failed = subprocess.run(
+        ["./lemma", "check-contract", "contracts/flow.lmi", "--facts", str(stripped)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(failed.returncode == 1, failed.stdout + failed.stderr)
+    expect("reachable: s=snap" in failed.stdout, failed.stdout)
+
+
 def test_flow_contract_rejects_unsupported() -> None:
     cases = [
         ("tests/fixtures/flow/parallel.machine.json", "unsupported: parallel at both"),
@@ -3376,6 +3443,7 @@ def main() -> int:
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),
             lambda: test_flow_contract_special_edges(tmp),
+            lambda: test_flow_contract_onsnapshot(tmp),
             lambda: test_flow_contract_rejects_unsupported(),
             lambda: test_check_contract_example(),
             lambda: test_check_contract_program_proven(tmp),

@@ -1,0 +1,29 @@
+{
+  "id": "onsnapshot",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "FETCH": "loading",
+        "SKIP": "done"
+      }
+    },
+    "loading": {
+      "invoke": {
+        "src": "watchThing",
+        "onSnapshot": "snap"
+      },
+      "on": {
+        "FAIL": "done"
+      }
+    },
+    "snap": {
+      "on": {
+        "DONE": "done"
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}
