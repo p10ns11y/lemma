@@ -1,6 +1,6 @@
 {
   "runs": 31,
-  "threshold": 0.1,
+  "threshold": 0.10,
   "ratio_min_c_runtime_ms": 5.0,
   "calibration_iterations": 500000,
   "noise_floor_ms": {
