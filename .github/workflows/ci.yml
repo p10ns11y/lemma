@@ -208,6 +208,28 @@ jobs:
       - name: Compare corpus stdout and exit code under wasmtime
         run: python3 scripts/run_wasm_corpus.py
 
+  strict-c:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Show the C compilers
+        run: |
+          if ! command -v gcc >/dev/null 2>&1 || ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y gcc clang
+          fi
+          gcc --version
+          clang --version
+      - name: Build Stage-0
+        working-directory: stage0
+        run: cargo build --release
+      - name: Compile emitted C with strict flags
+        run: python3 scripts/strict_c.py
+
   bench:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

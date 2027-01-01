@@ -480,24 +480,17 @@ impl Writer {
     }
 }
 
-pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> String {
-    let mut writer = Writer::new();
-    writer.line("#include <stdbool.h>");
-    writer.line("#include <stdint.h>");
-    writer.line("#include <inttypes.h>");
-    writer.line("#include <stdio.h>");
-    writer.line("#include <stdlib.h>");
-    writer.line("");
-    writer.line("static void lm_trap(const char *msg) {");
-    writer.level += 1;
-    writer.line("fprintf(stderr, \"panic: %s\\n\", msg);");
-    writer.line("fflush(stderr);");
-    writer.line("abort();");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    emit_arith_helpers(&mut writer);
+const ARITH_HELPERS: [&str; 6] = [
+    "lm_add_i32",
+    "lm_sub_i32",
+    "lm_mul_i32",
+    "lm_neg_i32",
+    "lm_div_i32",
+    "lm_mod_i32",
+];
 
+pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> String {
+    let mut body = Writer::new();
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
     let option_types = collect_option_types(program, typed, &order);
@@ -505,22 +498,22 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for enum_decl in &module.enums {
-            writer.line("typedef enum {");
-            writer.level += 1;
+            body.line("typedef enum {");
+            body.level += 1;
             for (idx, variant) in enum_decl.variants.iter().enumerate() {
                 let comma = if idx + 1 < enum_decl.variants.len() {
                     ","
                 } else {
                     ""
                 };
-                writer.line(&format!(
+                body.line(&format!(
                     "{}{comma}",
                     enum_variant(name, &enum_decl.name, &variant.name)
                 ));
             }
-            writer.level -= 1;
-            writer.line(&format!("}} {};", type_ident(name, &enum_decl.name)));
-            writer.line("");
+            body.level -= 1;
+            body.line(&format!("}} {};", type_ident(name, &enum_decl.name)));
+            body.line("");
         }
     }
 
@@ -529,21 +522,21 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
         .filter(|ty| !is_struct_type(slice_elem(ty)))
         .collect();
     for st in non_struct_slices {
-        emit_slice_def(&mut writer, st);
+        emit_slice_def(&mut body, st);
     }
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for struct_decl in &module.structs {
-            writer.line("typedef struct {");
-            writer.level += 1;
+            body.line("typedef struct {");
+            body.level += 1;
             for field in &struct_decl.fields {
                 let ty = resolve_typeref(program, name, &field.ty);
-                writer.line(&format!("{} {};", c_type(&ty), field_name(&field.name)));
+                body.line(&format!("{} {};", c_type(&ty), field_name(&field.name)));
             }
-            writer.level -= 1;
-            writer.line(&format!("}} {};", type_ident(name, &struct_decl.name)));
-            writer.line("");
+            body.level -= 1;
+            body.line(&format!("}} {};", type_ident(name, &struct_decl.name)));
+            body.line("");
         }
     }
 
@@ -552,126 +545,168 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
         .filter(|ty| is_struct_type(slice_elem(ty)))
         .collect();
     for st in struct_slices {
-        emit_slice_def(&mut writer, st);
+        emit_slice_def(&mut body, st);
     }
 
     for ot in &option_types {
-        emit_option_def(&mut writer, ot);
+        emit_option_def(&mut body, ot);
     }
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for func in &module.funcs {
-            writer.line(&format!(
+            body.line(&format!(
                 "{};",
                 prototype(program, name, func, entry_name)
             ));
         }
     }
-    writer.line("");
+    body.line("");
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for func in &module.funcs {
-            emit_function(&mut writer, program, typed, name, func, entry_name);
-            writer.line("");
+            emit_function(&mut body, program, typed, name, func, entry_name);
+            body.line("");
         }
     }
 
-    writer.text()
+    let body_text = body.text();
+    let used: Vec<&str> = ARITH_HELPERS
+        .iter()
+        .copied()
+        .filter(|name| body_text.contains(&format!("{name}(")))
+        .collect();
+    let mut writer = Writer::new();
+    writer.line("#include <stdbool.h>");
+    writer.line("#include <stdint.h>");
+    writer.line("#include <inttypes.h>");
+    writer.line("#include <stdio.h>");
+    writer.line("#include <stdlib.h>");
+    writer.line("");
+    if body_text.contains("lm_trap(") || !used.is_empty() {
+        emit_trap(&mut writer);
+    }
+    emit_arith_helpers(&mut writer, &used);
+    let mut out = writer.text();
+    out.push_str(&body_text);
+    out
 }
 
-fn emit_arith_helpers(writer: &mut Writer) {
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {",
-    );
+fn emit_trap(writer: &mut Writer) {
+    writer.line("static void lm_trap(const char *msg) {");
     writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_add_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
+    writer.line("fprintf(stderr, \"panic: %s\\n\", msg);");
+    writer.line("fflush(stderr);");
+    writer.line("abort();");
     writer.level -= 1;
     writer.line("}");
     writer.line("");
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {",
-    );
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_sub_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {",
-    );
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_mul_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line("static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {");
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {",
-    );
-    writer.level += 1;
-    writer.line("if (b == 0) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"division by zero\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("if (a == INT32_MIN && b == -1) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return a / b;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {",
-    );
-    writer.level += 1;
-    writer.line("if (b == 0) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"modulo by zero\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("if (a == INT32_MIN && b == -1) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return a % b;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
+}
+
+fn emit_arith_helpers(writer: &mut Writer, used: &[&str]) {
+    if used.contains(&"lm_add_i32") {
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {",
+        );
+        writer.level += 1;
+        writer.line("int32_t r;");
+        writer.line("if (__builtin_add_overflow(a, b, &r)) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return r;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
+    if used.contains(&"lm_sub_i32") {
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {",
+        );
+        writer.level += 1;
+        writer.line("int32_t r;");
+        writer.line("if (__builtin_sub_overflow(a, b, &r)) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return r;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
+    if used.contains(&"lm_mul_i32") {
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {",
+        );
+        writer.level += 1;
+        writer.line("int32_t r;");
+        writer.line("if (__builtin_mul_overflow(a, b, &r)) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return r;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
+    if used.contains(&"lm_neg_i32") {
+        writer.line("static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {");
+        writer.level += 1;
+        writer.line("int32_t r;");
+        writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return r;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
+    if used.contains(&"lm_div_i32") {
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {",
+        );
+        writer.level += 1;
+        writer.line("if (b == 0) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"division by zero\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("if (a == INT32_MIN && b == -1) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return a / b;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
+    if used.contains(&"lm_mod_i32") {
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {",
+        );
+        writer.level += 1;
+        writer.line("if (b == 0) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"modulo by zero\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("if (a == INT32_MIN && b == -1) {");
+        writer.level += 1;
+        writer.line("lm_trap(\"integer overflow\");");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("return a % b;");
+        writer.level -= 1;
+        writer.line("}");
+        writer.line("");
+    }
 }
 
 fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {

@@ -68,7 +68,73 @@ class Writer:
         return "\n".join(self.lines) + "\n"
 
 
+_ARITH_HELPERS = (
+    "lm_add_i32",
+    "lm_sub_i32",
+    "lm_mul_i32",
+    "lm_neg_i32",
+    "lm_div_i32",
+    "lm_mod_i32",
+)
+
+
 def emit_c(program: Program, entry_name: str | None = None) -> str:
+    body = Writer()
+    order = _order(program)
+    slice_types = _collect_slice_types(program, order)
+    option_types = _collect_option_types(program, order)
+
+    # 1. Enums
+    for name in order:
+        for enum_decl in program.modules[name].source.enums:
+            body.line("typedef enum {")
+            body.level += 1
+            for idx, variant in enumerate(enum_decl.variants):
+                comma = "," if idx + 1 < len(enum_decl.variants) else ""
+                body.line(f"{_enum_variant(name, enum_decl.name, variant.name)}{comma}")
+            body.level -= 1
+            body.line(f"}} {_type_ident(name, enum_decl.name)};")
+            body.line()
+
+    # 2. Slice typedefs for primitives & enums (may appear inside struct fields)
+    non_struct_slices = [t for t in slice_types if not is_struct_type(slice_elem(t))]
+    for st in non_struct_slices:
+        _emit_slice_def(body, st)
+
+    # 3. Structs
+    for name in order:
+        for struct_decl in program.modules[name].source.structs:
+            body.line("typedef struct {")
+            body.level += 1
+            for field in struct_decl.fields:
+                ty = _resolve_typeref(program, name, field.type)
+                body.line(f"{_c_type(ty)} {_field(field.name)};")
+            body.level -= 1
+            body.line(f"}} {_type_ident(name, struct_decl.name)};")
+            body.line()
+
+    # 4. Slice typedefs for structs
+    struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
+    for st in struct_slices:
+        _emit_slice_def(body, st)
+
+    for ot in option_types:
+        _emit_option_def(body, ot)
+
+    # 5. Prototypes
+    for name in order:
+        for func in program.modules[name].source.funcs:
+            body.line(f"{_prototype(program, name, func, entry_name)};")
+    body.line()
+
+    # 6. Function definitions
+    for name in order:
+        for func in program.modules[name].source.funcs:
+            _emit_function(body, program, name, func, entry_name)
+            body.line()
+
+    body_text = body.text()
+    used = tuple(name for name in _ARITH_HELPERS if f"{name}(" in body_text)
     writer = Writer()
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
@@ -76,6 +142,13 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer.line("#include <stdio.h>")
     writer.line("#include <stdlib.h>")
     writer.line()
+    if "lm_trap(" in body_text or used:
+        _emit_trap(writer)
+    _emit_arith_helpers(writer, used)
+    return writer.text() + body_text
+
+
+def _emit_trap(writer: Writer) -> None:
     writer.line("static void lm_trap(const char *msg) {")
     writer.level += 1
     writer.line('fprintf(stderr, "panic: %s\\n", msg);')
@@ -84,157 +157,107 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer.level -= 1
     writer.line("}")
     writer.line()
-    _emit_arith_helpers(writer)
-
-    order = _order(program)
-    slice_types = _collect_slice_types(program, order)
-    option_types = _collect_option_types(program, order)
-
-    # 1. Enums
-    for name in order:
-        for enum_decl in program.modules[name].source.enums:
-            writer.line("typedef enum {")
-            writer.level += 1
-            for idx, variant in enumerate(enum_decl.variants):
-                comma = "," if idx + 1 < len(enum_decl.variants) else ""
-                writer.line(f"{_enum_variant(name, enum_decl.name, variant.name)}{comma}")
-            writer.level -= 1
-            writer.line(f"}} {_type_ident(name, enum_decl.name)};")
-            writer.line()
-
-    # 2. Slice typedefs for primitives & enums (may appear inside struct fields)
-    non_struct_slices = [t for t in slice_types if not is_struct_type(slice_elem(t))]
-    for st in non_struct_slices:
-        _emit_slice_def(writer, st)
-
-    # 3. Structs
-    for name in order:
-        for struct_decl in program.modules[name].source.structs:
-            writer.line("typedef struct {")
-            writer.level += 1
-            for field in struct_decl.fields:
-                ty = _resolve_typeref(program, name, field.type)
-                writer.line(f"{_c_type(ty)} {_field(field.name)};")
-            writer.level -= 1
-            writer.line(f"}} {_type_ident(name, struct_decl.name)};")
-            writer.line()
-
-    # 4. Slice typedefs for structs
-    struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
-    for st in struct_slices:
-        _emit_slice_def(writer, st)
-
-    for ot in option_types:
-        _emit_option_def(writer, ot)
-
-    # 5. Prototypes
-    for name in order:
-        for func in program.modules[name].source.funcs:
-            writer.line(f"{_prototype(program, name, func, entry_name)};")
-    writer.line()
-
-    # 6. Function definitions
-    for name in order:
-        for func in program.modules[name].source.funcs:
-            _emit_function(writer, program, name, func, entry_name)
-            writer.line()
-
-    return writer.text()
 
 
-def _emit_arith_helpers(writer: Writer) -> None:
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {"
-    )
-    writer.level += 1
-    writer.line("int32_t r;")
-    writer.line("if (__builtin_add_overflow(a, b, &r)) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return r;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {"
-    )
-    writer.level += 1
-    writer.line("int32_t r;")
-    writer.line("if (__builtin_sub_overflow(a, b, &r)) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return r;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {"
-    )
-    writer.level += 1
-    writer.line("int32_t r;")
-    writer.line("if (__builtin_mul_overflow(a, b, &r)) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return r;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {"
-    )
-    writer.level += 1
-    writer.line("int32_t r;")
-    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return r;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {"
-    )
-    writer.level += 1
-    writer.line("if (b == 0) {")
-    writer.level += 1
-    writer.line('lm_trap("division by zero");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("if (a == INT32_MIN && b == -1) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return a / b;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
-    writer.line(
-        "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {"
-    )
-    writer.level += 1
-    writer.line("if (b == 0) {")
-    writer.level += 1
-    writer.line('lm_trap("modulo by zero");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("if (a == INT32_MIN && b == -1) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line("return a % b;")
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
+def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
+    if "lm_add_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {"
+        )
+        writer.level += 1
+        writer.line("int32_t r;")
+        writer.line("if (__builtin_add_overflow(a, b, &r)) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return r;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    if "lm_sub_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {"
+        )
+        writer.level += 1
+        writer.line("int32_t r;")
+        writer.line("if (__builtin_sub_overflow(a, b, &r)) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return r;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    if "lm_mul_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {"
+        )
+        writer.level += 1
+        writer.line("int32_t r;")
+        writer.line("if (__builtin_mul_overflow(a, b, &r)) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return r;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    if "lm_neg_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {"
+        )
+        writer.level += 1
+        writer.line("int32_t r;")
+        writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return r;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    if "lm_div_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {"
+        )
+        writer.level += 1
+        writer.line("if (b == 0) {")
+        writer.level += 1
+        writer.line('lm_trap("division by zero");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("if (a == INT32_MIN && b == -1) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return a / b;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
+    if "lm_mod_i32" in used:
+        writer.line(
+            "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {"
+        )
+        writer.level += 1
+        writer.line("if (b == 0) {")
+        writer.level += 1
+        writer.line('lm_trap("modulo by zero");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("if (a == INT32_MIN && b == -1) {")
+        writer.level += 1
+        writer.line('lm_trap("integer overflow");')
+        writer.level -= 1
+        writer.line("}")
+        writer.line("return a % b;")
+        writer.level -= 1
+        writer.line("}")
+        writer.line()
 
 
 def _emit_slice_def(writer: Writer, slice_ty: str) -> None:

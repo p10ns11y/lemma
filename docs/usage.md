@@ -105,6 +105,16 @@ rm -rf "$work"
 
 Why: `--emit-c` writes the C that `cc` compiled. The default build still deletes that temporary C.
 
+# Strict C compile
+
+`python3 scripts/strict_c.py` emits C for the bench corpus, the examples that typecheck and define `main`, the wasm trap programs, and the property-test seeds in `config/liturgy-guard.json`. It compiles each file at `-O0` and at `-O2` with exactly `-std=c11 -pedantic-errors -Wall -Wextra -Werror -Wconversion -Wshadow`. gcc and clang both run when they are installed. The emitter writes an arithmetic helper or `lm_trap` only when the program calls it, so an unused `static` function does not fail `-Wunused-function`. `__attribute__((always_inline))` and `__builtin_add_overflow`, `__builtin_sub_overflow`, and `__builtin_mul_overflow` stay in the helpers that remain. gcc and clang accept those forms under `-pedantic-errors` on the compilers this job runs. `tests/strict_c/shadow.c` declares a nested local with the same name as an outer local. The script fails if that file compiles.
+
+The ordinary `./lemma build` flags stay `-std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter`.
+
+```sh
+python3 scripts/strict_c.py
+```
+
 # Test runner
 
 `lemma test` finds `fn test_*() -> bool` functions, builds one binary per file through the C backend, compiles with `cc`, runs each test, and reports pass, fail, and time.

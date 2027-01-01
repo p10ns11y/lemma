@@ -143,9 +143,18 @@ from pathlib import Path
 ROOT = Path(os.environ["LEMMA_ROOT"])
 os.chdir(ROOT)
 
+from lemma.ast import Call, IntLit, Name, Span, Unary
 from lemma.build import compile_c
 from lemma.check import verify, verify_interface
-from lemma.emit import _expr_pure, _folded_compare, _same_expr, emit_c
+from lemma.emit import (
+    _combine_expr,
+    _expr_pure,
+    _fits_i32,
+    _folded_compare,
+    _neg_range,
+    _same_expr,
+    emit_c,
+)
 from lemma.load import load_program
 from lemma.parse import parse
 
@@ -408,6 +417,42 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     neg_cmp = prints[8].args[0]
     check(_same_expr(neg_cmp.left, neg_cmp.right), "-1 matches -1")
     check(not _same_expr(neg_cmp.left, eq_call.args[0].left), "unary differs from name")
+
+    span = Span("oracle.lm", 1, 1)
+    name_x = Name("x", span, "i32")
+    check(not _expr_pure(Unary("-", name_x, span, "i32")), "minus of a name is not pure")
+    one = Call(Name("bump", span), [IntLit(1, span, "i32")], span, "i32")
+    two = Call(Name("bump", span), [IntLit(1, span, "i32"), IntLit(2, span, "i32")], span, "i32")
+    check(not _same_expr(one, two), "same callee with different arity")
+    check(_fits_i32(0, 0), "zero fits in i32")
+    check(not _fits_i32(-2147483649, 0), "low end outside i32")
+    check(not _fits_i32(0, 2147483648), "high end outside i32")
+    check(_neg_range((3, 5)) == (-5, -3), "negation of a fitting range")
+    check(
+        _combine_expr(loaded_same.program, "same_cmp", Unary("-", name_x, span, "i32"), ["v_x"])
+        == "lm_neg_i32(v_x)",
+        "unary minus without an emitter keeps the helper",
+    )
+
+    none_prog = tmp / "none_lit.lm"
+    none_prog.write_text(
+        "module none_lit\n\nfn main() -> i32\n"
+        "    let found: ?i32 = none\n"
+        "    print(is_some(found))\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    loaded_none = load_program(str(none_prog))
+    check(loaded_none.program is not None and not verify(loaded_none.program), "none verify")
+    none_c = emit_c(loaded_none.program)
+    check("false" in none_c, none_c)
+
+    uninit = load_program("tests/fixtures/uninit.lm")
+    check(uninit.program is not None, "uninit loads")
+    try:
+        emit_c(uninit.program)
+    except Exception:
+        pass
 
     # Interface checks
     for lmi_rel in ("examples/geom.lmi", "examples/math.lmi", "contracts/examples/lines.lmi"):
