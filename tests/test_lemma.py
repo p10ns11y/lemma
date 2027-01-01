@@ -2730,6 +2730,28 @@ invariant total_zero: total(0) == 0
     expect(proc.stdout.strip() == "total_zero: tested (bounded)", proc.stdout)
 
 
+def test_check_contract_program_bounded_operators(tmp: Path) -> None:
+    spec, program = _write_program_contract(
+        tmp,
+        ADD_SOURCE,
+        """module math
+
+fn add(a: i32, b: i32) -> i32
+
+invariant ops: forall a: i32. forall b: i32. ((a + 0) == a) && ((a - 0) == a) && ((a * 1) == a) && ((a / 1) == a) && ((a % 1) == 0) && ((-(-a)) == a || a == -2147483648) && (a < b || a >= b) && (a != b || a == b) && ((a <= b) => (a < b || a == b)) && !(a != a)
+""",
+    )
+    config = tmp / "ops.json"
+    config.write_text(
+        '{"minizinc_timeout_ms": 1, "minizinc_solver": "cp-sat",'
+        ' "bounded_range": 3, "bounded_seed": 1, "bounded_count": 16}\n',
+        encoding="utf-8",
+    )
+    proc = _run_program_contract(spec, program, config)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "ops: tested (bounded)", proc.stdout)
+
+
 def test_check_contract_program_timeout_fallback(tmp: Path) -> None:
     spec, program = _write_program_contract(
         tmp,
@@ -2904,6 +2926,7 @@ def main() -> int:
             lambda: test_check_contract_program_minizinc_counterexample(tmp),
             lambda: test_check_contract_program_bounded_counterexample(tmp),
             lambda: test_check_contract_program_unsupported_fallback(tmp),
+            lambda: test_check_contract_program_bounded_operators(tmp),
             lambda: test_check_contract_program_timeout_fallback(tmp),
             lambda: test_check_contract_program_overflow(tmp),
             lambda: test_check_contract_program_add_comm_overflow(tmp),

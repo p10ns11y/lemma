@@ -50,6 +50,13 @@ C_PRIMITIVE = {
 }
 
 I32_MIN = -2147483648
+_OVERFLOW_LABEL = 0
+
+
+def _next_overflow_label() -> str:
+    global _OVERFLOW_LABEL
+    _OVERFLOW_LABEL += 1
+    return f"lm_ok_{_OVERFLOW_LABEL}"
 
 
 class Writer:
@@ -68,6 +75,8 @@ class Writer:
 
 
 def emit_c(program: Program, entry_name: str | None = None) -> str:
+    global _OVERFLOW_LABEL
+    _OVERFLOW_LABEL = 0
     writer = Writer()
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
@@ -850,15 +859,22 @@ def _overflow_lines(
     ]
     if assign_left:
         lines.append(f"{dest} = ({left});")
+    label = _next_overflow_label()
     lines.append(
-        '__asm__ volatile ("'
+        '__asm__ volatile goto ("'
         + insn
-        + '\\n\\t" "jno 1f\\n\\t" "call lm_trap_overflow\\n\\t" "1:" : [lm_dst] "+r" ('
+        + '\\n\\t" "jno %l['
+        + label
+        + ']" : [lm_dst] "+r" ('
         + dest
         + ")"
         + asm_inputs
-        + ' : "cc");'
+        + ' : "cc" : '
+        + label
+        + ");"
     )
+    lines.append("lm_trap_overflow();")
+    lines.append(f"{label}:;")
     lines.append("#endif")
     return lines
 

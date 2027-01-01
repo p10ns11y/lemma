@@ -45,7 +45,9 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
             if (__builtin_add_overflow((v_p).f_x, v_k, &t_8)) { lm_trap("integer overflow"); }
             #else
             t_8 = ((v_p).f_x);
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_8) : [lm_rhs] "g" (v_k) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_2]" : [lm_dst] "+r" (t_8) : [lm_rhs] "g" (v_k) : "cc" : lm_ok_2);
+            lm_trap_overflow();
+            lm_ok_2:;
             #endif
             int32_t t_9;
             t_9 = (t_8 % INT32_C(97));
@@ -54,7 +56,9 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
             if (__builtin_add_overflow((v_p).f_y, v_k, &t_10)) { lm_trap("integer overflow"); }
             #else
             t_10 = ((v_p).f_y);
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_10) : [lm_rhs] "g" (v_k) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_3]" : [lm_dst] "+r" (t_10) : [lm_rhs] "g" (v_k) : "cc" : lm_ok_3);
+            lm_trap_overflow();
+            lm_ok_3:;
             #endif
             int32_t t_11;
             t_11 = (t_10 % INT32_C(89));
@@ -63,17 +67,23 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
             if (__builtin_add_overflow(t_9, t_11, &t_12)) { lm_trap("integer overflow"); }
             #else
             t_12 = (t_9);
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_12) : [lm_rhs] "g" (t_11) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_4]" : [lm_dst] "+r" (t_12) : [lm_rhs] "g" (t_11) : "cc" : lm_ok_4);
+            lm_trap_overflow();
+            lm_ok_4:;
             #endif
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_5, t_12, &t_5)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_5) : [lm_rhs] "g" (t_12) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_5]" : [lm_dst] "+r" (t_5) : [lm_rhs] "g" (t_12) : "cc" : lm_ok_5);
+            lm_trap_overflow();
+            lm_ok_5:;
             #endif
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(v_k, INT32_C(1), &v_k)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (v_k) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_1]" : [lm_dst] "+r" (v_k) : [lm_rhs] "g" (INT32_C(1)) : "cc" : lm_ok_1);
+            lm_trap_overflow();
+            lm_ok_1:;
             #endif
         }
     }
@@ -98,12 +108,16 @@ int main(void) {
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_1, t_4, &t_1)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_4) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_7]" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_4) : "cc" : lm_ok_7);
+            lm_trap_overflow();
+            lm_ok_7:;
             #endif
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(v_i, INT32_C(1), &v_i)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (v_i) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_6]" : [lm_dst] "+r" (v_i) : [lm_rhs] "g" (INT32_C(1)) : "cc" : lm_ok_6);
+            lm_trap_overflow();
+            lm_ok_6:;
             #endif
         }
     }

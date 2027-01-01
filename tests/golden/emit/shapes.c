@@ -52,7 +52,9 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
         if (__builtin_sub_overflow(INT32_C(0), v_n, &t_2)) { lm_trap("integer overflow"); }
         #else
         t_2 = (v_n);
-        __asm__ volatile ("negl %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_2) : : "cc");
+        __asm__ volatile goto ("negl %[lm_dst]\n\t" "jno %l[lm_ok_1]" : [lm_dst] "+r" (t_2) : : "cc" : lm_ok_1);
+        lm_trap_overflow();
+        lm_ok_1:;
         #endif
         return (int32_t)(t_2);
     }
@@ -69,7 +71,9 @@ static int32_t lm_geom_manhattan(lm_t_geom_Point v_p) {
     if (__builtin_add_overflow(t_1, t_2, &t_3)) { lm_trap("integer overflow"); }
     #else
     t_3 = (t_1);
-    __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_3) : [lm_rhs] "g" (t_2) : "cc");
+    __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_2]" : [lm_dst] "+r" (t_3) : [lm_rhs] "g" (t_2) : "cc" : lm_ok_2);
+    lm_trap_overflow();
+    lm_ok_2:;
     #endif
     return (int32_t)(t_3);
 }
@@ -120,12 +124,16 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_3) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_4]" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_3) : "cc" : lm_ok_4);
+            lm_trap_overflow();
+            lm_ok_4:;
             #endif
             #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_2, INT32_C(1), &t_2)) { lm_trap("integer overflow"); }
             #else
-            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_2) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_3]" : [lm_dst] "+r" (t_2) : [lm_rhs] "g" (INT32_C(1)) : "cc" : lm_ok_3);
+            lm_trap_overflow();
+            lm_ok_3:;
             #endif
         }
     }

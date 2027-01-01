@@ -25,7 +25,9 @@ static int32_t lm_math_add(int32_t v_a, int32_t v_b) {
     if (__builtin_add_overflow(v_a, v_b, &t_1)) { lm_trap("integer overflow"); }
     #else
     t_1 = (v_a);
-    __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (v_b) : "cc");
+    __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_1]" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (v_b) : "cc" : lm_ok_1);
+    lm_trap_overflow();
+    lm_ok_1:;
     #endif
     return (int32_t)(t_1);
 }
@@ -36,7 +38,9 @@ static int32_t lm_math_sub(int32_t v_a, int32_t v_b) {
     if (__builtin_sub_overflow(v_a, v_b, &t_1)) { lm_trap("integer overflow"); }
     #else
     t_1 = (v_a);
-    __asm__ volatile ("subl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (v_b) : "cc");
+    __asm__ volatile goto ("subl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_2]" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (v_b) : "cc" : lm_ok_2);
+    lm_trap_overflow();
+    lm_ok_2:;
     #endif
     return (int32_t)(t_1);
 }

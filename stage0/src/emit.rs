@@ -8,6 +8,18 @@ use crate::check::{
 
 const I32_MIN: i64 = -2147483648;
 
+thread_local! {
+    static OVERFLOW_LABEL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn next_overflow_label() -> String {
+    OVERFLOW_LABEL.with(|label| {
+        let next = label.get() + 1;
+        label.set(next);
+        format!("lm_ok_{next}")
+    })
+}
+
 struct Writer {
     lines: Vec<String>,
     level: usize,
@@ -38,6 +50,7 @@ impl Writer {
 }
 
 pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> String {
+    OVERFLOW_LABEL.with(|label| label.set(0));
     let mut writer = Writer::new();
     writer.line("#include <stdbool.h>");
     writer.line("#include <stdint.h>");
@@ -1013,9 +1026,12 @@ fn overflow_lines(
     if assign_left {
         lines.push(format!("{dest} = ({left});"));
     }
+    let label = next_overflow_label();
     lines.push(format!(
-        "__asm__ volatile (\"{insn}\\n\\t\" \"jno 1f\\n\\t\" \"call lm_trap_overflow\\n\\t\" \"1:\" : [lm_dst] \"+r\" ({dest}){asm_inputs} : \"cc\");"
+        "__asm__ volatile goto (\"{insn}\\n\\t\" \"jno %l[{label}]\" : [lm_dst] \"+r\" ({dest}){asm_inputs} : \"cc\" : {label});"
     ));
+    lines.push("lm_trap_overflow();".to_string());
+    lines.push(format!("{label}:;"));
     lines.push("#endif".to_string());
     lines
 }
