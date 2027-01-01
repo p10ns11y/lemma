@@ -1,0 +1,49 @@
+{
+  "domains": {
+    "Element": ["root", "other", "child"]
+  },
+  "facts": {
+    "x": [
+      {"args": ["root"], "value": 0},
+      {"args": ["other"], "value": 0},
+      {"args": ["child"], "value": 0}
+    ],
+    "y": [
+      {"args": ["root"], "value": 0},
+      {"args": ["other"], "value": 0},
+      {"args": ["child"], "value": 0}
+    ],
+    "w": [
+      {"args": ["root"], "value": 10},
+      {"args": ["other"], "value": 10},
+      {"args": ["child"], "value": 4}
+    ],
+    "h": [
+      {"args": ["root"], "value": 10},
+      {"args": ["other"], "value": 10},
+      {"args": ["child"], "value": 4}
+    ],
+    "parent": [
+      {"args": ["root", "root"], "value": false},
+      {"args": ["root", "other"], "value": false},
+      {"args": ["root", "child"], "value": false},
+      {"args": ["other", "root"], "value": false},
+      {"args": ["other", "other"], "value": false},
+      {"args": ["other", "child"], "value": false},
+      {"args": ["child", "root"], "value": true},
+      {"args": ["child", "other"], "value": true},
+      {"args": ["child", "child"], "value": false}
+    ],
+    "ancestor": [
+      {"args": ["root", "root"], "value": false},
+      {"args": ["root", "other"], "value": false},
+      {"args": ["root", "child"], "value": false},
+      {"args": ["other", "root"], "value": false},
+      {"args": ["other", "other"], "value": false},
+      {"args": ["other", "child"], "value": false},
+      {"args": ["child", "root"], "value": true},
+      {"args": ["child", "other"], "value": true},
+      {"args": ["child", "child"], "value": false}
+    ]
+  }
+}
