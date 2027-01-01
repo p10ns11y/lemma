@@ -1962,8 +1962,10 @@ def test_slice_string_python_and_lemma0_agree(tmp: Path) -> None:
 
 def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
     source = ROOT / "bench" / "corpus" / "arith.lm"
-    py_c = tmp / "arith.python.c"
-    py_bin = tmp / "arith_py"
+    work = tmp / "arith_agree"
+    work.mkdir()
+    py_c = work / "arith.python.c"
+    py_bin = work / "arith_py"
     proc = subprocess.run(
         ["./lemma", "build", str(source), "-o", str(py_bin), "--emit-c", str(py_c)],
         cwd=ROOT,
@@ -1991,8 +1993,8 @@ def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
         )
         expect(built.returncode == 0, built.stderr)
     expect(lemma0.is_file(), "missing lemma0 binary")
-    rs_c = tmp / "arith.rust.c"
-    rs_bin = tmp / "arith_rs"
+    rs_c = work / "arith.rust.c"
+    rs_bin = work / "arith_rs"
     rs_build = subprocess.run(
         [str(lemma0), "build", str(source), "-o", str(rs_bin), "--emit-c", str(rs_c)],
         cwd=ROOT,
