@@ -32,6 +32,8 @@ jobs:
         run: ./lemma test tests/lm/pass.lm
       - name: Check lemma test exit codes
         run: python3 tests/test_runner.py
+      - name: Self-hosted lexer token dumps
+        run: tests/diff_selfhost_tokens.sh
 
   readme:
     runs-on: ubuntu-latest
