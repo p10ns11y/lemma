@@ -7,5 +7,11 @@
     "cc_ms": 13.73,
     "runtime_ms": 0.41,
     "c_runtime_ms": 0.40
+  },
+  "program_noise_floor_ms": {
+    "mix_points": {
+      "runtime_ms": 8.00,
+      "c_runtime_ms": 8.00
+    }
   }
 }

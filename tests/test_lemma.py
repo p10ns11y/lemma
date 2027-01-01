@@ -1386,6 +1386,61 @@ def test_bench_regression_floor() -> None:
     small_found = bench_run.regressions(noisy_small, small, threshold, floors)
     expect(small_found == [], str(small_found))
 
+    program_floors = config["program_noise_floor_ms"]
+    expect(isinstance(program_floors, dict), "program noise floors missing")
+    mix_floors = program_floors["mix_points"]
+    expect(isinstance(mix_floors, dict), "mix_points noise floors missing")
+    mix_runtime_floor = float(mix_floors["runtime_ms"])
+    mix_baseline_runtime = (mix_runtime_floor / 0.15) + 1.0
+    mix_baseline = {
+        "programs": [
+            {
+                "name": "mix_points",
+                "front_end_ms": 10.0,
+                "check_ms": 10.0,
+                "cc_ms": 10.0,
+                "runtime_ms": mix_baseline_runtime,
+                "c_runtime_ms": mix_baseline_runtime,
+            }
+        ]
+    }
+    mix_grown = {
+        "programs": [
+            {
+                "name": "mix_points",
+                "front_end_ms": 10.0,
+                "check_ms": 10.0,
+                "cc_ms": 10.0,
+                "runtime_ms": mix_baseline_runtime * 1.15,
+                "c_runtime_ms": mix_baseline_runtime,
+            }
+        ]
+    }
+    mix_found = bench_run.regressions(
+        mix_grown, mix_baseline, threshold, floors, program_floors
+    )
+    expect(mix_found != [], "mix_points growth above its noise floor passed")
+    expect(
+        any(item.startswith("mix_points.runtime_ms:") for item in mix_found),
+        str(mix_found),
+    )
+    mix_jitter = {
+        "programs": [
+            {
+                "name": "mix_points",
+                "front_end_ms": 10.0,
+                "check_ms": 10.0,
+                "cc_ms": 10.0,
+                "runtime_ms": mix_baseline_runtime + mix_runtime_floor - 0.01,
+                "c_runtime_ms": mix_baseline_runtime,
+            }
+        ]
+    }
+    mix_quiet = bench_run.regressions(
+        mix_jitter, mix_baseline, threshold, floors, program_floors
+    )
+    expect(mix_quiet == [], str(mix_quiet))
+
 
 def test_emit_c_keeps_generated_c(tmp: Path) -> None:
     default_bin = tmp / "hello_default"

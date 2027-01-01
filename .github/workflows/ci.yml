@@ -92,5 +92,14 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+      - name: Show the runner
+        run: |
+          echo "runs-on: ubuntu-latest"
+          if [ -f /etc/os-release ]; then
+            . /etc/os-release
+            echo "image: ${PRETTY_NAME}"
+            echo "version: ${VERSION_ID}"
+          fi
+          uname -srm
       - name: Run benchmark
         run: python3 bench/run --check-baseline

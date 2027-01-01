@@ -1,0 +1,15 @@
+module mix_points
+
+struct Point
+    x: i32
+    y: i32
+
+fn mix(i: i32) -> i32
+    let p: Point = Point { x: i % 1009, y: (i / 1009) % 1009 }
+    let inner: i32 = ∑ k ∈ 0..24, ((p.x + k) % 97) + ((p.y + k) % 89)
+    return inner % 50
+
+fn main() -> i32
+    let checksum: i32 = ∑ i ∈ 0..1000000, mix(i)
+    print(checksum)
+    return 0
