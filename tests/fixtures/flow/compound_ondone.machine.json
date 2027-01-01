@@ -1,0 +1,28 @@
+{
+  "id": "compound_ondone",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "GO": "work"
+      }
+    },
+    "work": {
+      "initial": "step",
+      "states": {
+        "step": {
+          "on": {
+            "NEXT": "finished"
+          }
+        },
+        "finished": {
+          "type": "final"
+        }
+      },
+      "onDone": "closed"
+    },
+    "closed": {
+      "type": "final"
+    }
+  }
+}

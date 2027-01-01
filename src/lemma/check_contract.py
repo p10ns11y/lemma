@@ -43,7 +43,11 @@ class SpecError(Exception):
         self.message = message
 
 
-def run_check_contract(spec_path: str, facts_path: str) -> int:
+def run_check_contract(
+    spec_path: str,
+    facts_path: str,
+    success_message: str = "holds over facts",
+) -> int:
     spec_display = normalize(Path(spec_path))
     facts_display = normalize(Path(facts_path))
     try:
@@ -96,7 +100,7 @@ def run_check_contract(spec_path: str, facts_path: str) -> int:
         for line in failures:
             print(line)
         return EXIT_FAIL
-    print("holds over facts")
+    print(success_message)
     return EXIT_HOLD
 
 

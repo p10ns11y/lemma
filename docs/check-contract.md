@@ -16,7 +16,7 @@ The facts file is a JSON object with `domains` and `facts`. Each domain name map
 
 ## Flow graphs
 
-`./lemma flow-facts <machine.json> -o <facts.json>` reads an XState v5 machine config and writes a facts file for `contracts/flow.lmi`. `./lemma check-flow <machine.json>` extracts those facts and checks the flow contract. Exit 0 means every invariant holds. Exit 1 prints each failed invariant and its witness. Exit 2 means the machine JSON or the extracted facts are unusable. Another repository can run the same command against this checkout and use the exit code.
+`./lemma flow-facts <machine.json> -o <facts.json>` reads an XState v5 machine config and writes a facts file for `contracts/flow.lmi`. `./lemma check-flow <machine.json>` extracts those facts and checks the flow contract. Exit 0 prints `structural (guards assumed possible)`. That line means every flow invariant holds on the extracted graph, and every guarded transition was treated as possible. Exit 1 prints each failed invariant and its witness. Exit 2 means the machine JSON or the extracted facts are unusable, including an unsupported construct. Another repository can run the same command against this checkout and use the exit code.
 
 The extractor flattens nested states to dotted ids such as `loading.pending`. The `State` domain contains atomic states only. A transition that targets a compound state is recorded as a transition to that compound state's `initial` child, followed until an atomic state. Relative targets follow XState v5: a bare name is resolved from the parent of the state that owns the transition, a target that starts with `.` is resolved from that owner, and a target that starts with `#` is resolved by state id. The machine root `on` map applies to an atomic state when no closer unguarded transition handles that event.
 
@@ -28,6 +28,8 @@ Facts:
 - `reach(State, State) -> Bool`, the reflexive transitive closure of `edge`
 
 `always` transitions are recorded under the event name `always`. A guarded transition is treated as possible. That over-approximation can add an edge that a particular guard would refuse. Facts mode has no fixpoint, so the invariant reads the `reach` table computed by the extractor.
+
+The extractor handles these transition sources: `on`, `always`, `after`, `invoke` `onDone` and `onError`, and compound `onDone`. An `after` delay becomes the event `after.<delay>`. An invoke transition leaves every atomic descendant of the invoking state. A compound `onDone` leaves every final atomic descendant of that compound state and enters the resolved target. `type: "parallel"` exits 2 with `unsupported: parallel at <state id>`. `type: "history"` exits 2 with `unsupported: history at <state id>`. Any other unknown key exits 2 with `unsupported: <key> at <state id>`. Keys that do not carry transitions, such as `entry`, `exit`, `meta`, and `context`, are accepted and ignored.
 
 ```sh
 ./lemma check-flow contracts/examples/fetch.machine.json

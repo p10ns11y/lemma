@@ -1,0 +1,22 @@
+{
+  "id": "after",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "FETCH": "wait"
+      }
+    },
+    "wait": {
+      "after": {
+        "1000": {
+          "target": "done",
+          "guard": "ready"
+        }
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}
