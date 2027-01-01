@@ -27,7 +27,7 @@ static int32_t mix(int32_t i) {
 
 int main(void) {
     int32_t checksum = 0;
-    for (int32_t i = 0; i < 1000000; i++) {
+    for (int32_t i = 0; i < 1500000; i++) {
         int32_t next;
         if (__builtin_add_overflow(checksum, mix(i), &next)) {
             trap("integer overflow");
