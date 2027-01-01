@@ -1,0 +1,15 @@
+# Undefined dynamic symbols that current bench corpus binaries import.
+# Names are stored without a version suffix.
+symbols = [
+  "_ITM_deregisterTMCloneTable",
+  "_ITM_registerTMCloneTable",
+  "__cxa_finalize",
+  "__gmon_start__",
+  "__libc_start_main",
+  "__stack_chk_fail",
+  "abort",
+  "fprintf",
+  "printf",
+  "puts",
+  "stderr",
+]
