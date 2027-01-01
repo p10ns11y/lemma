@@ -29,7 +29,7 @@ Facts:
 
 `always` transitions are recorded under the event name `always`. A guarded transition is treated as possible. That over-approximation can add an edge that a particular guard would refuse. Facts mode has no fixpoint, so the invariant reads the `reach` table computed by the extractor.
 
-The extractor handles these transition sources: `on`, `always`, `after`, `invoke` `onDone` and `onError`, and compound `onDone`. An `after` delay becomes the event `after.<delay>`. An invoke transition leaves every atomic descendant of the invoking state. A compound `onDone` leaves every final atomic descendant of that compound state and enters the resolved target. `type: "parallel"` exits 2 with `unsupported: parallel at <state id>`. `type: "history"` exits 2 with `unsupported: history at <state id>`. Any other unknown key exits 2 with `unsupported: <key> at <state id>`. Keys that do not carry transitions, such as `entry`, `exit`, `meta`, and `context`, are accepted and ignored.
+The extractor handles these transition sources: `on`, `always`, `after`, `invoke` `onDone`, `onError`, and `onSnapshot`, and compound `onDone`. An `after` delay becomes the event `after.<delay>`. An invoke transition leaves every atomic descendant of the invoking state. A compound `onDone` leaves every final atomic descendant of that compound state and enters the resolved target. `type: "parallel"` exits 2 with `unsupported: parallel at <state id>`. `type: "history"` exits 2 with `unsupported: history at <state id>`. Any other unknown key exits 2 with `unsupported: <key> at <state id>`. Keys that do not carry transitions, such as `entry`, `exit`, `meta`, and `context`, are accepted and ignored.
 
 ```sh
 ./lemma check-flow contracts/examples/fetch.machine.json
