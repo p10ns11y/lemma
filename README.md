@@ -39,10 +39,10 @@ rm -f hello
 
 | Domain | What Lemma gives | Status | See |
 | --- | --- | --- | --- |
-| Checked arithmetic and business rules in C libraries | `check-contract` over facts, and overflow traps in `sum` and `prod` folds. Plain `+`, `-` and `*` do not trap yet | works today | [check-contract](docs/check-contract.md) |
+| Checked arithmetic and business rules in C libraries | `check-contract` over facts, and overflow traps in `sum` and `prod` folds and in ordinary `+`, `-`, `*`, and unary `-` | works today | [check-contract](docs/check-contract.md) |
 | Contracts for generated C that follows write-legible-c | A `.lmi` contract beside generated C | in progress | [write-legible-c](https://github.com/7etsuo/write-legible-c) |
 | Machine-code safety checks on binaries | `check-bin` and the zerolang leaf report | works today | [check-bin](docs/check-bin.md), [zerolang](docs/zerolang.md) |
-| Solver-backed checks for hard constraint problems through MiniZinc | Invariants over pure arithmetic functions. Signed overflow is reported as a counterexample | works today | [program functions](docs/REFERENCE.md#program-functions) |
+| Solver-backed checks for hard constraint problems through MiniZinc | Invariants over pure arithmetic functions. Overflowing inputs trap and are excluded | works today | [program functions](docs/REFERENCE.md#program-functions) |
 | Visualizer verification layers | Checks that sit under the Visualizer stack | in progress | |
 | Dependency and extract audits for JS/Wasm in p10ns11y/imm | Contract checks on audited extracts | planned | [imm](https://github.com/p10ns11y/imm) |
 | Wasm modules with an exact import contract | A Wasm seed with a stated import list | planned | [#11](https://github.com/p10ns11y/lemma/issues/11) |

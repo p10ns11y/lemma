@@ -74,12 +74,6 @@ class Trap(Exception):
     pass
 
 
-class Overflow(Exception):
-    def __init__(self, op: str) -> None:
-        super().__init__(op)
-        self.op = op
-
-
 class Config:
     def __init__(
         self,
@@ -329,9 +323,8 @@ def _try_minizinc(
     lines = [f"{inv.name}: counterexample"]
     if binding:
         lines.append(binding)
-    overflow = env.get("_overflow")
-    if isinstance(overflow, str):
-        lines.append(f"signed overflow (UB): {overflow}")
+    if env.get("_trap"):
+        lines.append("trap")
     return lines
 
 
@@ -375,9 +368,6 @@ def _bounded(inv: SpecDecl, runtime: _Runtime, config: Config) -> list[str]:
         lines.append(binding)
     if shrunk.get("_trap"):
         lines.append("trap")
-    overflow = shrunk.get("_overflow")
-    if isinstance(overflow, str):
-        lines.append(f"signed overflow (UB): {overflow}")
     return lines
 
 
@@ -393,7 +383,7 @@ def _search_exists(
         try:
             if _eval_invariant(inv, env, runtime):
                 return env
-        except (Trap, Overflow):
+        except Trap:
             continue
     rng = random.Random(config.bounded_seed)
     for _ in range(config.bounded_count):
@@ -401,7 +391,7 @@ def _search_exists(
         try:
             if _eval_invariant(inv, env, runtime):
                 return env
-        except (Trap, Overflow):
+        except Trap:
             continue
     return None
 
@@ -496,12 +486,9 @@ def _fails(inv: SpecDecl, env: dict[str, object], runtime: _Runtime) -> bool:
     runtime.last_overflow = None
     try:
         holds = _eval_invariant(inv, env, runtime)
-    except Overflow as err:
-        runtime.last_overflow = err.op
-        return True
     except Trap:
         runtime.last_trap = True
-        return True
+        return False
     return not holds
 
 
@@ -593,7 +580,7 @@ def _arith(op: str, left: int, right: int) -> int:
 
 def _checked(op: str, value: int) -> int:
     if value < I32_MIN or value > I32_MAX:
-        raise Overflow(op)
+        raise Trap()
     return value
 
 
@@ -816,10 +803,11 @@ class _Translator:
                 lines.append(f"var LM_I32_MIN..LM_I32_MAX: {ident};")
         env = {name: _mzn_var(name) for name, _ty in params}
         body, defined, overflow = self._mzn_spec(inner, env, self.program.entry)
+        defined = f"({defined} /\\ not ({overflow}))"
         if inv.quantifier == "exists":
-            lines.append(f"constraint {defined} /\\ not ({overflow}) /\\ ({body});")
+            lines.append(f"constraint {defined} /\\ ({body});")
         else:
-            lines.append(f"constraint {defined} /\\ (({overflow}) \\/ not ({body}));")
+            lines.append(f"constraint {defined} /\\ not ({body});")
         lines.append("solve satisfy;")
         lines.append("")
         return "\n".join(lines), names

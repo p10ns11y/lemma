@@ -9,6 +9,38 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
 int main(void);
 
 int main(void) {
@@ -22,7 +54,7 @@ int main(void) {
         t_1 = INT32_C(0);
         for (; v_i < t_3; ) {
             if (__builtin_add_overflow(t_1, INT32_C(1), &t_1)) { lm_trap("integer overflow"); }
-            v_i = v_i + INT32_C(1);
+            v_i = lm_add_i32(v_i, INT32_C(1));
         }
     }
     int32_t v_total = t_1;

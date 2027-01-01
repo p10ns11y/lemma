@@ -52,6 +52,7 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.level -= 1;
     writer.line("}");
     writer.line("");
+    emit_arith_helpers(&mut writer);
 
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
@@ -134,6 +135,63 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     }
 
     writer.text()
+}
+
+fn emit_arith_helpers(writer: &mut Writer) {
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {",
+    );
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_add_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {",
+    );
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_sub_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {",
+    );
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_mul_overflow(a, b, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
+    writer.line("static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {");
+    writer.level += 1;
+    writer.line("int32_t r;");
+    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("return r;");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
 }
 
 fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
@@ -660,8 +718,14 @@ impl Emitter<'_> {
                             ));
                         }
                     }
-                    let combined =
-                        combine_expr(self.program, self.typed, &self.module, node, &rendered, self.entry_name);
+                    let combined = combine_expr(
+                        self.program,
+                        self.typed,
+                        &self.module,
+                        node,
+                        &rendered,
+                        self.entry_name,
+                    );
                     let temp = self.fresh(&self.ty_of(node));
                     self.writer.line(&format!("{temp} = {combined};"));
                     values.push(temp);
@@ -703,7 +767,11 @@ impl Emitter<'_> {
                 .line(&format!("{} {} = {lo};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{} < {hi}", var_name(name)),
-                format!("{} = {} + INT32_C(1);", var_name(name), var_name(name)),
+                format!(
+                    "{} = lm_add_i32({}, INT32_C(1));",
+                    var_name(name),
+                    var_name(name)
+                ),
                 format!("{hi} <= {lo}"),
                 None,
             )
@@ -715,7 +783,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{idx} < ({domain_val}).len"),
-                format!("{idx} = {idx} + INT32_C(1);"),
+                format!("{idx} = lm_add_i32({idx}, INT32_C(1));"),
                 format!("({domain_val}).len == INT32_C(0)"),
                 Some(format!(
                     "{} = lm_idx_{}({domain_val}, {idx});",
@@ -900,9 +968,13 @@ fn emit_leaf(typed: &Typed, expr: &Expr) -> Option<String> {
                 None
             }
         }
-        Expr::FieldAccess { .. } => typed.enum_variant(expr).map(|(emod, ename, variant)| {
-            enum_variant(emod, ename, variant)
-        }),
+        Expr::FieldAccess { target, field, .. } => {
+            if let Some((emod, ename, variant)) = typed.enum_variant(expr) {
+                Some(enum_variant(emod, ename, variant))
+            } else {
+                emit_leaf(typed, target).map(|rendered| format!("({rendered}).{}", field_name(field)))
+            }
+        }
         Expr::SliceLit { elements, .. } if elements.is_empty() => {
             let ty = typed.expr_ty(expr).expect("slice type");
             Some(format!("({}){{ NULL, INT32_C(0) }}", slice_c_name(ty)))
@@ -933,10 +1005,22 @@ fn combine_expr(
     entry_name: Option<&str>,
 ) -> String {
     match expr {
-        Expr::Unary { op, .. } => format!("({op}({}))", rendered[0]),
+        Expr::Unary { op, .. } => {
+            if op == "-" {
+                format!("lm_neg_i32({})", rendered[0])
+            } else {
+                format!("({op}({}))", rendered[0])
+            }
+        }
         Expr::Binary { op, .. } => {
             if op == "<=>" {
                 format!("(({}) == ({}))", rendered[0], rendered[1])
+            } else if op == "+" {
+                format!("lm_add_i32({}, {})", rendered[0], rendered[1])
+            } else if op == "-" {
+                format!("lm_sub_i32({}, {})", rendered[0], rendered[1])
+            } else if op == "*" {
+                format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }
@@ -1233,6 +1317,7 @@ mod tests {
             ("shapes.lm", "shapes.c"),
             ("range_sum.lm", "range_sum.c"),
             ("mix_points.lm", "mix_points.c"),
+            ("arith.lm", "arith.c"),
         ] {
             let path = corpus(src);
             let loaded = load_program(path.to_str().expect("utf-8 path"));

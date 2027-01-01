@@ -1,0 +1,12 @@
+module arith
+
+fn main() -> i32
+    let total: i32 = 20 + 22
+    let diff: i32 = total - 2
+    let scaled: i32 = diff * 2
+    let neg: i32 = -scaled
+    print(total)
+    print(diff)
+    print(scaled)
+    print(neg)
+    return 0
