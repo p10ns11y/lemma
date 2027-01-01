@@ -1,0 +1,13 @@
+{
+  "id": "parallel",
+  "initial": "both",
+  "states": {
+    "both": {
+      "type": "parallel",
+      "states": {
+        "left": {},
+        "right": {}
+      }
+    }
+  }
+}

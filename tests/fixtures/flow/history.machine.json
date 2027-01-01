@@ -1,0 +1,15 @@
+{
+  "id": "history",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "BACK": "hist"
+      }
+    },
+    "hist": {
+      "type": "history",
+      "target": "idle"
+    }
+  }
+}

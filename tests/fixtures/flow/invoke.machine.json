@@ -1,0 +1,26 @@
+{
+  "id": "invoke",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "FETCH": "loading"
+      }
+    },
+    "loading": {
+      "invoke": {
+        "src": "fetchThing",
+        "onDone": "done",
+        "onError": "failed"
+      }
+    },
+    "failed": {
+      "on": {
+        "RETRY": "loading"
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}

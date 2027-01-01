@@ -14,6 +14,43 @@ from lemma.load import normalize
 ROOT = Path(__file__).resolve().parents[2]
 FLOW_SPEC = ROOT / "contracts" / "flow.lmi"
 ALWAYS = "always"
+PASS_LINE = "structural (guards assumed possible)"
+STATE_KEYS = {
+    "id",
+    "initial",
+    "states",
+    "type",
+    "on",
+    "always",
+    "after",
+    "invoke",
+    "onDone",
+    "entry",
+    "exit",
+    "meta",
+    "description",
+    "tags",
+    "output",
+    "order",
+}
+MACHINE_KEYS = STATE_KEYS | {
+    "context",
+    "version",
+    "predictableActionArguments",
+    "schema",
+    "types",
+    "schemas",
+    "delays",
+}
+TRANSITION_KEYS = {"target", "guard", "actions", "reenter", "meta", "description"}
+INVOKE_KEYS = {"id", "src", "input", "onDone", "onError", "onSnapshot"}
+
+
+def _print_flow_error(display: str, err: FlowError) -> None:
+    if err.message.startswith("unsupported:"):
+        print(err.message, file=sys.stderr)
+        return
+    print(f"{display}: error: {err.message}", file=sys.stderr)
 
 
 class FlowError(Exception):
@@ -37,7 +74,7 @@ def run_flow_facts(machine_path: str, output_path: str) -> int:
     try:
         facts = facts_from_path(machine_path)
     except FlowError as err:
-        print(f"{display}: error: {err.message}", file=sys.stderr)
+        _print_flow_error(display, err)
         return 2
     text = json.dumps(facts, indent=2, sort_keys=True) + "\n"
     try:
@@ -53,7 +90,7 @@ def run_check_flow(machine_path: str) -> int:
     try:
         facts = facts_from_path(machine_path)
     except FlowError as err:
-        print(f"{display}: error: {err.message}", file=sys.stderr)
+        _print_flow_error(display, err)
         return 2
     if not FLOW_SPEC.is_file():
         print(f"error: missing {FLOW_SPEC}", file=sys.stderr)
@@ -61,7 +98,11 @@ def run_check_flow(machine_path: str) -> int:
     with tempfile.TemporaryDirectory(prefix="lemma-flow-") as tmp:
         facts_path = Path(tmp) / "flow.facts.json"
         facts_path.write_text(json.dumps(facts, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        return run_check_contract(str(FLOW_SPEC), str(facts_path))
+        return run_check_contract(
+            str(FLOW_SPEC),
+            str(facts_path),
+            success_message=PASS_LINE,
+        )
 
 
 def facts_from_path(machine_path: str) -> dict[str, object]:
@@ -80,6 +121,7 @@ def facts_from_path(machine_path: str) -> dict[str, object]:
 
 def extract_facts(machine: dict[str, object]) -> dict[str, object]:
     root = _build(machine)
+    _reject_unsupported(root)
     ids = _index_ids(root)
     atoms = _atomic(root)
     if not atoms:
@@ -108,6 +150,7 @@ def extract_facts(machine: dict[str, object]) -> dict[str, object]:
                 edge_true.add((path, target))
                 on_true.add((path, event, target))
 
+    _add_special_edges(root, ids, edge_true, on_true, unknown_true)
     reach_true = _closure(states, edge_true)
     return {
         "domains": {"State": states, "Event": event_names},
@@ -126,6 +169,12 @@ def _build(machine: dict[str, object]) -> Node:
     machine_id = machine.get("id")
     if not isinstance(machine_id, str) or machine_id == "":
         raise FlowError("machine needs a non-empty id")
+    kind = machine.get("type")
+    if kind == "parallel":
+        raise FlowError(f"unsupported: parallel at {machine_id}")
+    if kind == "history":
+        raise FlowError(f"unsupported: history at {machine_id}")
+    _check_keys(machine, MACHINE_KEYS, machine_id)
     root = Node(key=machine_id, path="", parent=None, config=machine, node_id=machine_id)
     _fill_children(root)
     if not root.children:
@@ -148,7 +197,14 @@ def _fill_children(node: Node) -> None:
         if not isinstance(child_cfg, dict):
             raise FlowError(f"state {key} must be an object")
         path = key if node.path == "" else f"{node.path}.{key}"
+        kind = child_cfg.get("type")
         child_id = child_cfg.get("id")
+        label = child_id if isinstance(child_id, str) and child_id != "" else path
+        if kind == "parallel":
+            raise FlowError(f"unsupported: parallel at {label}")
+        if kind == "history":
+            raise FlowError(f"unsupported: history at {label}")
+        _check_keys(child_cfg, STATE_KEYS, path)
         if child_id is None:
             node_id = path
         elif isinstance(child_id, str) and child_id != "":
@@ -232,6 +288,20 @@ def _events(root: Node) -> set[str]:
                 events.add(event)
         if "always" in node.config:
             events.add(ALWAYS)
+        after = node.config.get("after")
+        if after is not None:
+            if not isinstance(after, dict):
+                raise FlowError(f"after of {node.path or node.key} must be an object")
+            for delay in after:
+                events.add(f"after.{delay}")
+        if "invoke" in node.config:
+            for item in _invoke_items(node):
+                if "onDone" in item:
+                    events.add("invoke.onDone")
+                if "onError" in item:
+                    events.add("invoke.onError")
+        if node.children and "onDone" in node.config:
+            events.add("onDone")
         for child in node.children.values():
             walk(child)
 
@@ -282,6 +352,7 @@ def _transitions(node: Node, event: str) -> list[tuple[str, bool]]:
         target = item.get("target")
         if not isinstance(target, str) or target == "":
             raise FlowError(f"transition on {node.path or node.key} needs a target")
+        _check_keys(item, TRANSITION_KEYS, node.node_id)
         found.append((target, "guard" in item and item.get("guard") is not None))
     return found
 
@@ -312,6 +383,149 @@ def _walk_children(start: Node, parts: list[str]) -> Node | None:
             return None
         current = child
     return current
+
+
+def _check_keys(config: dict[str, object], allowed: set[str], state_id: str) -> None:
+    for key in config:
+        if key not in allowed:
+            raise FlowError(f"unsupported: {key} at {state_id}")
+
+
+def _reject_unsupported(root: Node) -> None:
+    def walk(node: Node) -> None:
+        kind = node.config.get("type")
+        if kind == "parallel":
+            raise FlowError(f"unsupported: parallel at {node.node_id}")
+        if kind == "history":
+            raise FlowError(f"unsupported: history at {node.node_id}")
+        if kind not in {None, "atomic", "compound", "final"}:
+            raise FlowError(f"unsupported: {kind} at {node.node_id}")
+        for child in node.children.values():
+            walk(child)
+
+    walk(root)
+
+
+def _invoke_items(node: Node) -> list[dict[str, object]]:
+    raw = node.config.get("invoke")
+    if raw is None:
+        return []
+    items = raw if isinstance(raw, list) else [raw]
+    found: list[dict[str, object]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise FlowError(f"invoke of {node.node_id} must be an object")
+        _check_keys(item, INVOKE_KEYS, node.node_id)
+        found.append(item)
+    return found
+
+
+def _atomic_descendants(node: Node) -> list[Node]:
+    if not node.children:
+        return [node] if node.path else []
+    found: list[Node] = []
+    for child in node.children.values():
+        found.extend(_atomic_descendants(child))
+    return found
+
+
+def _final_descendants(node: Node) -> list[Node]:
+    return [atom for atom in _atomic_descendants(node) if atom.config.get("type") == "final"]
+
+
+def _add_transition_edges(
+    owner: Node,
+    sources: list[Node],
+    event: str,
+    raw: object,
+    ids: dict[str, Node],
+    edge_true: set[tuple[str, str]],
+    on_true: set[tuple[str, str, str]],
+    unknown_true: set[tuple[str, str]],
+) -> None:
+    items = raw if isinstance(raw, list) else [raw]
+    for item in items:
+        if isinstance(item, str):
+            target = item
+        elif isinstance(item, dict):
+            _check_keys(item, TRANSITION_KEYS, owner.node_id)
+            value = item.get("target")
+            if not isinstance(value, str) or value == "":
+                raise FlowError(f"transition on {owner.node_id} needs a target")
+            target = value
+        else:
+            raise FlowError(f"transition on {owner.node_id} must be a target")
+        resolved = _resolve_target(owner, target, ids)
+        for source in sources:
+            if resolved is None:
+                unknown_true.add((source.path, event))
+            else:
+                dest = _entry(resolved).path
+                edge_true.add((source.path, dest))
+                on_true.add((source.path, event, dest))
+
+
+def _add_special_edges(
+    root: Node,
+    ids: dict[str, Node],
+    edge_true: set[tuple[str, str]],
+    on_true: set[tuple[str, str, str]],
+    unknown_true: set[tuple[str, str]],
+) -> None:
+    def walk(node: Node) -> None:
+        sources = _atomic_descendants(node)
+        after = node.config.get("after")
+        if isinstance(after, dict):
+            for delay, raw in after.items():
+                _add_transition_edges(
+                    node,
+                    sources,
+                    f"after.{delay}",
+                    raw,
+                    ids,
+                    edge_true,
+                    on_true,
+                    unknown_true,
+                )
+        for item in _invoke_items(node):
+            if "onDone" in item:
+                _add_transition_edges(
+                    node,
+                    sources,
+                    "invoke.onDone",
+                    item["onDone"],
+                    ids,
+                    edge_true,
+                    on_true,
+                    unknown_true,
+                )
+            if "onError" in item:
+                _add_transition_edges(
+                    node,
+                    sources,
+                    "invoke.onError",
+                    item["onError"],
+                    ids,
+                    edge_true,
+                    on_true,
+                    unknown_true,
+                )
+        if node.children and "onDone" in node.config:
+            # Completion leaves from the compound state's final atomic descendants.
+            _add_transition_edges(
+                node,
+                _final_descendants(node),
+                "onDone",
+                node.config["onDone"],
+                ids,
+                edge_true,
+                on_true,
+                unknown_true,
+            )
+        for child in node.children.values():
+            walk(child)
+
+    walk(root)
 
 
 def _closure(states: list[str], edges: set[tuple[str, str]]) -> set[tuple[str, str]]:

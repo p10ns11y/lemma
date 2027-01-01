@@ -2970,7 +2970,7 @@ def test_flow_contract_sample(tmp: Path) -> None:
         text=True,
     )
     expect(checked.returncode == 0, checked.stdout + checked.stderr)
-    expect(checked.stdout.strip() == "holds over facts", checked.stdout)
+    expect(checked.stdout.strip() == "structural (guards assumed possible)", checked.stdout)
     table = json.loads(facts.read_text(encoding="utf-8"))
     expect(table["domains"]["State"] == ["closed", "failed", "idle", "loading.done", "loading.pending"], repr(table["domains"]))
     reach = {
@@ -2997,6 +2997,58 @@ def test_flow_contract_bad_cases() -> None:
         )
         expect(proc.returncode == 1, proc.stdout + proc.stderr)
         expect(witness in proc.stdout, proc.stdout)
+
+
+def test_flow_contract_special_edges(tmp: Path) -> None:
+    cases = [
+        ("tests/fixtures/flow/after.machine.json", ("wait", "done")),
+        ("tests/fixtures/flow/invoke.machine.json", ("loading", "done")),
+        ("tests/fixtures/flow/compound_ondone.machine.json", ("work.finished", "closed")),
+    ]
+    for path, pair in cases:
+        facts = tmp / (Path(path).stem + ".facts.json")
+        extracted = subprocess.run(
+            ["./lemma", "flow-facts", path, "-o", str(facts)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(extracted.returncode == 0, extracted.stderr)
+        checked = subprocess.run(
+            ["./lemma", "check-flow", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(checked.returncode == 0, checked.stdout + checked.stderr)
+        expect(checked.stdout.strip() == "structural (guards assumed possible)", checked.stdout)
+        table = json.loads(facts.read_text(encoding="utf-8"))
+        edges = {
+            (row["args"][0], row["args"][1]): row["value"]
+            for row in table["facts"]["edge"]
+        }
+        expect(edges[pair] is True, repr(edges))
+        reach = {
+            (row["args"][0], row["args"][1]): row["value"]
+            for row in table["facts"]["reach"]
+        }
+        expect(reach[("idle", pair[1])] is True, repr(reach))
+
+
+def test_flow_contract_rejects_unsupported() -> None:
+    cases = [
+        ("tests/fixtures/flow/parallel.machine.json", "unsupported: parallel at both"),
+        ("tests/fixtures/flow/history.machine.json", "unsupported: history at hist"),
+    ]
+    for path, message in cases:
+        proc = subprocess.run(
+            ["./lemma", "check-flow", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 2, proc.stdout + proc.stderr)
+        expect(proc.stderr.strip() == message, proc.stderr)
 
 
 def test_check_contract_example() -> None:
@@ -3323,6 +3375,8 @@ def main() -> int:
             lambda: test_domain_may_be_empty_roundtrip(tmp),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),
+            lambda: test_flow_contract_special_edges(tmp),
+            lambda: test_flow_contract_rejects_unsupported(),
             lambda: test_check_contract_example(),
             lambda: test_check_contract_program_proven(tmp),
             lambda: test_check_contract_program_minizinc_counterexample(tmp),
