@@ -1,0 +1,15 @@
+{
+  "id": "dead_end",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "NEXT": "stuck"
+      }
+    },
+    "stuck": {},
+    "done": {
+      "type": "final"
+    }
+  }
+}

@@ -3,6 +3,7 @@
 import importlib.machinery
 import importlib.util
 import inspect
+import json
 import os
 import re
 import shlex
@@ -2947,6 +2948,57 @@ def test_domain_may_be_empty_roundtrip(tmp: Path) -> None:
     expect(r"\mathrm{may\_be\_empty}" in latex.stdout, latex.stdout)
 
 
+def test_flow_contract_sample(tmp: Path) -> None:
+    facts = tmp / "fetch.facts.json"
+    extracted = subprocess.run(
+        [
+            "./lemma",
+            "flow-facts",
+            "contracts/examples/fetch.machine.json",
+            "-o",
+            str(facts),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(extracted.returncode == 0, extracted.stderr)
+    checked = subprocess.run(
+        ["./lemma", "check-flow", "contracts/examples/fetch.machine.json"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(checked.returncode == 0, checked.stdout + checked.stderr)
+    expect(checked.stdout.strip() == "holds over facts", checked.stdout)
+    table = json.loads(facts.read_text(encoding="utf-8"))
+    expect(table["domains"]["State"] == ["closed", "failed", "idle", "loading.done", "loading.pending"], repr(table["domains"]))
+    reach = {
+        (row["args"][0], row["args"][1]): row["value"]
+        for row in table["facts"]["reach"]
+    }
+    expect(reach[("idle", "loading.done")] is True, repr(reach))
+    expect(reach[("closed", "idle")] is False, repr(reach))
+
+
+def test_flow_contract_bad_cases() -> None:
+    cases = [
+        ("tests/fixtures/flow/unreachable.machine.json", "reachable: s=orphan"),
+        ("tests/fixtures/flow/dead_end.machine.json", "outgoing: s=stuck"),
+        ("tests/fixtures/flow/unknown_target.machine.json", "known_target: s=idle"),
+        ("tests/fixtures/flow/no_final.machine.json", "reaches_final: s=left"),
+    ]
+    for path, witness in cases:
+        proc = subprocess.run(
+            ["./lemma", "check-flow", path],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout + proc.stderr)
+        expect(witness in proc.stdout, proc.stdout)
+
+
 def test_check_contract_example() -> None:
     proc = subprocess.run(
         [
@@ -3269,6 +3321,8 @@ def main() -> int:
             lambda: test_check_contract_empty_domain(tmp),
             lambda: test_check_contract_empty_domain_allowed(tmp),
             lambda: test_domain_may_be_empty_roundtrip(tmp),
+            lambda: test_flow_contract_sample(tmp),
+            lambda: test_flow_contract_bad_cases(),
             lambda: test_check_contract_example(),
             lambda: test_check_contract_program_proven(tmp),
             lambda: test_check_contract_program_minizinc_counterexample(tmp),

@@ -4,7 +4,7 @@
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `check-bin`, `check-contract`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
+The CLI commands on `main` are `build`, `check-bin`, `check-contract`, `flow-facts`, `check-flow`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error. `./lemma build --emit-c PATH` keeps the generated C at `PATH`.
 
 1. Build and run the hello program.
 

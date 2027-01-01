@@ -1,0 +1,42 @@
+{
+  "id": "fetch",
+  "initial": "idle",
+  "on": {
+    "CLOSE": "closed"
+  },
+  "states": {
+    "idle": {
+      "on": {
+        "FETCH": "loading"
+      }
+    },
+    "loading": {
+      "initial": "pending",
+      "states": {
+        "pending": {
+          "on": {
+            "RESOLVE": "done",
+            "REJECT": "#fetch.failed"
+          }
+        },
+        "done": {
+          "type": "final"
+        }
+      },
+      "on": {
+        "CANCEL": "idle"
+      }
+    },
+    "failed": {
+      "on": {
+        "RETRY": {
+          "target": "loading",
+          "guard": "canRetry"
+        }
+      }
+    },
+    "closed": {
+      "type": "final"
+    }
+  }
+}

@@ -62,6 +62,17 @@ def main(argv: list[str] | None = None) -> int:
         "--config",
         help="JSON config for MiniZinc timeout and bounded testing",
     )
+    flow_facts = sub.add_parser(
+        "flow-facts",
+        help="extract check-contract facts from an XState v5 machine JSON file",
+    )
+    flow_facts.add_argument("file", help="XState v5 machine config (.json)")
+    flow_facts.add_argument("-o", "--output", required=True, help="facts JSON to write")
+    check_flow = sub.add_parser(
+        "check-flow",
+        help="extract flow facts and check contracts/flow.lmi",
+    )
+    check_flow.add_argument("file", help="XState v5 machine config (.json)")
     test_cmd = sub.add_parser("test", help="run test_* functions in .lm files")
     test_cmd.add_argument("paths", nargs="*", help="files or directories (default: .)")
     test_cmd.add_argument(
@@ -98,4 +109,12 @@ def main(argv: list[str] | None = None) -> int:
         from lemma.check_contract import run_check_contract
 
         return run_check_contract(args.file, args.facts)
+    if args.command == "flow-facts":
+        from lemma.flow_facts import run_flow_facts
+
+        return run_flow_facts(args.file, args.output)
+    if args.command == "check-flow":
+        from lemma.flow_facts import run_check_flow
+
+        return run_check_flow(args.file)
     return 1
