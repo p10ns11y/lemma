@@ -2842,6 +2842,7 @@ mod tests {
             "shapes.lm",
             "range_sum.lm",
             "mix_points.lm",
+            "slice_strings.lm",
         ] {
             let path = corpus(name);
             let loaded = load_program(path.to_str().expect("utf-8 path"));
