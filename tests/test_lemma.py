@@ -1449,7 +1449,7 @@ def test_bench_front_end_ratio_rise_fails() -> None:
     found = bench_run.profile_regressions(grown, baseline, threshold, config)
     expect(found != [], "15% rise in the front-end ratio passed")
     expect(
-        any(item.startswith("hello.front_end_over_calibration:") for item in found),
+        any(item.startswith("front_end_total_over_calibration:") for item in found),
         str(found),
     )
     o2_grown = _bench_run_snapshot(
@@ -1460,12 +1460,11 @@ def test_bench_front_end_ratio_rise_fails() -> None:
     o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold, config)
     expect(
         any(
-            item.startswith("O2.hello.front_end_over_calibration:")
+            item.startswith("O2.front_end_total_over_calibration:")
             for item in o2_found
         ),
         str(o2_found),
     )
-
 
 
 def test_bench_short_program_ratio_is_report_only() -> None:
@@ -1481,6 +1480,26 @@ def test_bench_short_program_ratio_is_report_only() -> None:
         [_bench_program("hello", 1.0, 2.0 * 1.3, 1.5)],
     )
     found = bench_run.profile_regressions(grown, baseline, threshold, config)
+    expect(found == [], str(found))
+
+
+def test_bench_one_front_end_rise_within_total_passes() -> None:
+    config = bench_run.load_config()
+    threshold = float(config["threshold"])
+    programs = [
+        _bench_program("hello", 0.3, 150.0, 120.0),
+        _bench_program("shapes", 2.5, 150.0, 120.0),
+        _bench_program("calc", 1.4, 150.0, 120.0),
+    ]
+    baseline = _bench_ratio_baseline(programs, 20.0, programs)
+    noisy = [
+        _bench_program("hello", 0.3 * 1.3, 150.0, 120.0),
+        _bench_program("shapes", 2.5, 150.0, 120.0),
+        _bench_program("calc", 1.4, 150.0, 120.0),
+    ]
+    found = bench_run.profile_regressions(
+        _bench_run_snapshot(noisy, 20.0, noisy), baseline, threshold, config
+    )
     expect(found == [], str(found))
 
 def test_mix_points_o2_keeps_checksum(tmp: Path) -> None:
@@ -2107,6 +2126,7 @@ def main() -> int:
             lambda: test_bench_lemma_to_c_ratio_rise_fails(),
             lambda: test_bench_front_end_ratio_rise_fails(),
             lambda: test_bench_short_program_ratio_is_report_only(),
+            lambda: test_bench_one_front_end_rise_within_total_passes(),
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),

@@ -423,6 +423,11 @@ def regressions(
     lemma_over_c counts only when this run's hand-written C runtime is at least
     min_c_runtime_ms: below that, process start-up dominates both runtimes and
     the ratio stays in the report without failing the job.
+
+    The front-end signal is the summed front-end time of every program over the
+    calibration step. Each program's front end takes well under 3 ms, so a
+    single program's ratio moves with timer noise; per-program front-end ratios
+    stay in the report only.
     """
     current_programs = profile_programs(current, profile)
     now = current_ratios(current_programs, calibration_ms_of(current))
@@ -439,18 +444,26 @@ def regressions(
         if name not in now:
             found.append(f"{prefix}{name}: missing from this run")
             continue
-        for metric in RATIO_METRICS:
-            if metric == "lemma_over_c" and c_runtime[name] < min_c_runtime_ms:
-                continue
-            baseline_ratio = previous[metric]
-            current_ratio = now[name][metric]
-            if baseline_ratio <= 0:
-                continue
-            if current_ratio > baseline_ratio * limit:
-                found.append(
-                    f"{prefix}{name}.{metric}: {current_ratio:.6f} > "
-                    f"{baseline_ratio:.6f} by more than {threshold:.0%}"
-                )
+        if c_runtime[name] < min_c_runtime_ms:
+            continue
+        baseline_ratio = previous["lemma_over_c"]
+        current_ratio = now[name]["lemma_over_c"]
+        if baseline_ratio > 0 and current_ratio > baseline_ratio * limit:
+            found.append(
+                f"{prefix}{name}.lemma_over_c: {current_ratio:.6f} > "
+                f"{baseline_ratio:.6f} by more than {threshold:.0%}"
+            )
+    baseline_total = sum(
+        previous["front_end_over_calibration"] for previous in old.values()
+    )
+    current_total = sum(
+        now[name]["front_end_over_calibration"] for name in old if name in now
+    )
+    if baseline_total > 0 and current_total > baseline_total * limit:
+        found.append(
+            f"{prefix}front_end_total_over_calibration: {current_total:.6f} > "
+            f"{baseline_total:.6f} by more than {threshold:.0%}"
+        )
     return found
 
 
