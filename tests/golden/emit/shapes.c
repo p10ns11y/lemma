@@ -9,6 +9,10 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static __attribute__((used, noinline)) void lm_trap_overflow(void) {
+    lm_trap("integer overflow");
+}
+
 typedef enum {
     lm_e_geom_Quadrant_Origin,
     lm_e_geom_Quadrant_First,
@@ -44,7 +48,12 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
     t_1 = (v_n < INT32_C(0));
     if (t_1) {
         int32_t t_2;
+        #if defined(__OPTIMIZE__) || !defined(__x86_64__)
         if (__builtin_sub_overflow(INT32_C(0), v_n, &t_2)) { lm_trap("integer overflow"); }
+        #else
+        t_2 = (v_n);
+        __asm__ volatile ("negl %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_2) : : "cc");
+        #endif
         return (int32_t)(t_2);
     }
     return (int32_t)(v_n);
@@ -56,7 +65,12 @@ static int32_t lm_geom_manhattan(lm_t_geom_Point v_p) {
     int32_t t_2;
     t_2 = lm_geom_abs_u5f_i32((v_p).f_y);
     int32_t t_3;
+    #if defined(__OPTIMIZE__) || !defined(__x86_64__)
     if (__builtin_add_overflow(t_1, t_2, &t_3)) { lm_trap("integer overflow"); }
+    #else
+    t_3 = (t_1);
+    __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_3) : [lm_rhs] "g" (t_2) : "cc");
+    #endif
     return (int32_t)(t_3);
 }
 
@@ -103,8 +117,16 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             v_p = lm_idx_geom_Point(v_pts, t_2);
             int32_t t_3;
             t_3 = lm_geom_manhattan(v_p);
+            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
+            #else
+            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_3) : "cc");
+            #endif
+            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_2, INT32_C(1), &t_2)) { lm_trap("integer overflow"); }
+            #else
+            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_2) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            #endif
         }
     }
     return (int32_t)(t_1);

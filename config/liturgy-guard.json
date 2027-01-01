@@ -34,7 +34,7 @@
         "program": "contracts/examples/math.lm",
         "expected_labels": {
           "add_zero": "proven",
-          "add_comm": "counterexample"
+          "add_comm": "proven"
         }
       }
     ]

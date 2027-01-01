@@ -9,6 +9,10 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static __attribute__((used, noinline)) void lm_trap_overflow(void) {
+    lm_trap("integer overflow");
+}
+
 int main(void);
 
 int main(void) {

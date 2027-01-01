@@ -9,6 +9,10 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
+static __attribute__((used, noinline)) void lm_trap_overflow(void) {
+    lm_trap("integer overflow");
+}
+
 int main(void);
 
 int main(void) {
@@ -21,8 +25,16 @@ int main(void) {
         int32_t v_i = t_2;
         t_1 = INT32_C(0);
         for (; v_i < t_3; ) {
+            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_1, INT32_C(1), &t_1)) { lm_trap("integer overflow"); }
+            #else
+            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            #endif
+            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(v_i, INT32_C(1), &v_i)) { lm_trap("integer overflow"); }
+            #else
+            __asm__ volatile ("addl %[lm_rhs], %[lm_dst]\n\t" "jno 1f\n\t" "call lm_trap_overflow\n\t" "1:" : [lm_dst] "+r" (v_i) : [lm_rhs] "g" (INT32_C(1)) : "cc");
+            #endif
         }
     }
     int32_t v_total = t_1;

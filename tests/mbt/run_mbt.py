@@ -331,7 +331,7 @@ def test_inv_5_check_contract_rejects_missing_or_empty(tmp: Path) -> None:
 
 
 def test_inv_6_signed_overflow(tmp: Path) -> None:
-    """Covers INV-6 (runtime fold overflow trap and check-contract --program signed overflow UB)."""
+    """Covers INV-6 (runtime overflow trap and check-contract overflow exclusion)."""
     src = _write_lm(
         tmp,
         "ovf_sum",
@@ -353,9 +353,21 @@ def test_inv_6_signed_overflow(tmp: Path) -> None:
             "contracts/examples/math.lm",
         ]
     )
-    expect(math_proc.returncode == 1, math_proc.stdout + math_proc.stderr)
-    expect("add_comm: counterexample" in math_proc.stdout, math_proc.stdout)
-    expect("signed overflow (UB): +" in math_proc.stdout, math_proc.stdout)
+    expect(math_proc.returncode == 0, math_proc.stdout + math_proc.stderr)
+    expect("add_comm: proven" in math_proc.stdout, math_proc.stdout)
+    expect("signed overflow (UB)" not in math_proc.stdout, math_proc.stdout)
+
+    add_src = _write_lm(
+        tmp,
+        "ovf_add",
+        "module ovf_add\n\nfn main() -> i32\n    return 2147483647 + 1\n",
+    )
+    add_bin = tmp / "ovf_add_bin"
+    add_built = _run(["./lemma", "build", str(add_src), "-o", str(add_bin)])
+    expect(add_built.returncode == 0, add_built.stderr)
+    add_ran = _run([str(add_bin)])
+    expect(add_ran.returncode != 0, "ordinary signed overflow did not trap")
+    expect("integer overflow" in add_ran.stderr, add_ran.stderr)
 
     # Check unary negation, multiplication, and control-flow/operator paths in --program mode.
     prog = _write_lm(
@@ -392,10 +404,9 @@ def test_inv_6_signed_overflow(tmp: Path) -> None:
     )
     ops_proc = _run(["./lemma", "check-contract", str(spec), "--program", str(prog)])
     expect(ops_proc.returncode == 1, ops_proc.stdout + ops_proc.stderr)
-    expect("neg_twice: counterexample" in ops_proc.stdout, ops_proc.stdout)
-    expect("signed overflow (UB): -" in ops_proc.stdout, ops_proc.stdout)
-    expect("mul_comm: counterexample" in ops_proc.stdout, ops_proc.stdout)
-    expect("signed overflow (UB): *" in ops_proc.stdout, ops_proc.stdout)
+    expect("neg_twice: proven" in ops_proc.stdout, ops_proc.stdout)
+    expect("mul_comm: tested (bounded)" in ops_proc.stdout, ops_proc.stdout)
+    expect("signed overflow (UB)" not in ops_proc.stdout, ops_proc.stdout)
     expect("mix_id: counterexample" in ops_proc.stdout, ops_proc.stdout)
 
 

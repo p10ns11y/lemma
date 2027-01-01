@@ -52,6 +52,12 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.level -= 1;
     writer.line("}");
     writer.line("");
+    writer.line("static __attribute__((used, noinline)) void lm_trap_overflow(void) {");
+    writer.level += 1;
+    writer.line("lm_trap(\"integer overflow\");");
+    writer.level -= 1;
+    writer.line("}");
+    writer.line("");
 
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
@@ -662,7 +668,9 @@ impl Emitter<'_> {
                     }
                     let temp = self.fresh(&self.ty_of(node));
                     if let Some(check) = overflow_check(node, &rendered, &temp) {
-                        self.writer.line(&check);
+                        for line in check {
+                            self.writer.line(&line);
+                        }
                     } else {
                         let combined = combine_expr(
                             self.program,
@@ -713,11 +721,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {} = {lo};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{} < {hi}", var_name(name)),
-                format!(
-                    "if (__builtin_add_overflow({}, INT32_C(1), &{})) {{ lm_trap(\"integer overflow\"); }}",
-                    var_name(name),
-                    var_name(name)
-                ),
+                overflow_inplace("+", &var_name(name), "INT32_C(1)"),
                 format!("{hi} <= {lo}"),
                 None,
             )
@@ -729,9 +733,7 @@ impl Emitter<'_> {
                 .line(&format!("{} {};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{idx} < ({domain_val}).len"),
-                format!(
-                    "if (__builtin_add_overflow({idx}, INT32_C(1), &{idx})) {{ lm_trap(\"integer overflow\"); }}"
-                ),
+                overflow_inplace("+", &idx, "INT32_C(1)"),
                 format!("({domain_val}).len == INT32_C(0)"),
                 Some(format!(
                     "{} = lm_idx_{}({domain_val}, {idx});",
@@ -771,12 +773,16 @@ impl Emitter<'_> {
         }
         let body_val = self.emit_expr(body);
         match op.as_str() {
-            "sum" => self.writer.line(&format!(
-                "if (__builtin_add_overflow({result}, {body_val}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
-            )),
-            "prod" => self.writer.line(&format!(
-                "if (__builtin_mul_overflow({result}, {body_val}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
-            )),
+            "sum" => {
+                for line in overflow_inplace("+", &result, &body_val) {
+                    self.writer.line(&line);
+                }
+            }
+            "prod" => {
+                for line in overflow_inplace("*", &result, &body_val) {
+                    self.writer.line(&line);
+                }
+            }
             "forall" => self
                 .writer
                 .line(&format!("if (!({body_val})) {{ {result} = false; }}")),
@@ -808,7 +814,9 @@ impl Emitter<'_> {
             )),
             _ => {}
         }
-        self.writer.line(&step);
+        for line in &step {
+            self.writer.line(line);
+        }
         self.writer.level -= 1;
         self.writer.line("}");
         self.writer.level -= 1;
@@ -944,26 +952,72 @@ fn emit_children(expr: &Expr) -> Vec<&Expr> {
     }
 }
 
-fn overflow_check(expr: &Expr, rendered: &[String], dest: &str) -> Option<String> {
+fn overflow_check(expr: &Expr, rendered: &[String], dest: &str) -> Option<Vec<String>> {
     match expr {
-        Expr::Unary { op, .. } if op == "-" => Some(format!(
-            "if (__builtin_sub_overflow(INT32_C(0), {}, &{dest})) {{ lm_trap(\"integer overflow\"); }}",
-            rendered[0]
-        )),
-        Expr::Binary { op, .. } => {
-            let builtin = match op.as_str() {
-                "+" => "__builtin_add_overflow",
-                "-" => "__builtin_sub_overflow",
-                "*" => "__builtin_mul_overflow",
-                _ => return None,
-            };
-            Some(format!(
-                "if ({builtin}({}, {}, &{dest})) {{ lm_trap(\"integer overflow\"); }}",
-                rendered[0], rendered[1]
-            ))
+        Expr::Unary { op, .. } if op == "-" => {
+            Some(overflow_lines("neg", &rendered[0], None, dest, true))
         }
+        Expr::Binary { op, .. } if matches!(op.as_str(), "+" | "-" | "*") => Some(overflow_lines(
+            op,
+            &rendered[0],
+            Some(rendered[1].as_str()),
+            dest,
+            true,
+        )),
         _ => None,
     }
+}
+
+fn overflow_inplace(op: &str, dest: &str, right: &str) -> Vec<String> {
+    overflow_lines(op, dest, Some(right), dest, false)
+}
+
+fn overflow_lines(
+    op: &str,
+    left: &str,
+    right: Option<&str>,
+    dest: &str,
+    assign_left: bool,
+) -> Vec<String> {
+    let (builtin, insn, asm_inputs) = if op == "neg" {
+        (
+            format!("__builtin_sub_overflow(INT32_C(0), {left}, &{dest})"),
+            "negl %[lm_dst]".to_string(),
+            " :".to_string(),
+        )
+    } else {
+        let right = right.expect("overflow right operand");
+        let builtin_name = match op {
+            "+" => "__builtin_add_overflow",
+            "-" => "__builtin_sub_overflow",
+            "*" => "__builtin_mul_overflow",
+            _ => unreachable!("overflow op"),
+        };
+        let mnemonic = match op {
+            "+" => "addl",
+            "-" => "subl",
+            "*" => "imull",
+            _ => unreachable!("overflow op"),
+        };
+        (
+            format!("{builtin_name}({left}, {right}, &{dest})"),
+            format!("{mnemonic} %[lm_rhs], %[lm_dst]"),
+            format!(" : [lm_rhs] \"g\" ({right})"),
+        )
+    };
+    let mut lines = vec![
+        "#if defined(__OPTIMIZE__) || !defined(__x86_64__)".to_string(),
+        format!("if ({builtin}) {{ lm_trap(\"integer overflow\"); }}"),
+        "#else".to_string(),
+    ];
+    if assign_left {
+        lines.push(format!("{dest} = ({left});"));
+    }
+    lines.push(format!(
+        "__asm__ volatile (\"{insn}\\n\\t\" \"jno 1f\\n\\t\" \"call lm_trap_overflow\\n\\t\" \"1:\" : [lm_dst] \"+r\" ({dest}){asm_inputs} : \"cc\");"
+    ));
+    lines.push("#endif".to_string());
+    lines
 }
 
 fn combine_expr(
