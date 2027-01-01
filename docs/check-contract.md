@@ -13,3 +13,22 @@ The facts file is a JSON object with `domains` and `facts`. Each domain name map
 `./lemma check-contract <spec.lmi> --program <module.lm>` checks invariants that call program functions over `i32`, `Nat`, or `Bool`. MiniZinc tries first. `proven (bounded domain, MiniZinc <ver>)` means the invariant holds over the modelled domain and the modelled semantics. That label is not a proof of the emitted machine code. Ordinary `+`, `-`, `*`, and unary `-` trap on signed overflow in the emitted C, except where range analysis proves the result fits in `i32`. Elision happens only when overflow is impossible, so the traps model is unchanged. `check-contract` excludes the remaining trapping inputs, the same way it excludes `/` and `%` traps. A MiniZinc counterexample exits 1 and prints the values. A timeout or an unsupported body falls back to `tested (bounded)`, which checks the inputs with a bounded interpreter and the compiled program, using the range, seed, and count in `contracts/check-contract.json`.
 
 `./lemma check-contract contracts/examples/math.lmi --program contracts/examples/math.lm` is the program-mode example. CI requires that run. The full rules are in [REFERENCE](REFERENCE.md#program-functions).
+
+## Flow graphs
+
+`./lemma flow-facts <machine.json> -o <facts.json>` reads an XState v5 machine config and writes a facts file for `contracts/flow.lmi`. `./lemma check-flow <machine.json>` extracts those facts and checks the flow contract. Exit 0 means every invariant holds. Exit 1 prints each failed invariant and its witness. Exit 2 means the machine JSON or the extracted facts are unusable. Another repository can run the same command against this checkout and use the exit code.
+
+The extractor flattens nested states to dotted ids such as `loading.pending`. The `State` domain contains atomic states only. A transition that targets a compound state is recorded as a transition to that compound state's `initial` child, followed until an atomic state. Relative targets follow XState v5: a bare name is resolved from the parent of the state that owns the transition, a target that starts with `.` is resolved from that owner, and a target that starts with `#` is resolved by state id. The machine root `on` map applies to an atomic state when no closer unguarded transition handles that event.
+
+Facts:
+
+- `initial(State) -> Bool` and `final(State) -> Bool`
+- `edge(State, State) -> Bool` and `on(State, Event, State) -> Bool`
+- `unknown_target(State, Event) -> Bool` for a target the extractor cannot resolve
+- `reach(State, State) -> Bool`, the reflexive transitive closure of `edge`
+
+`always` transitions are recorded under the event name `always`. A guarded transition is treated as possible. That over-approximation can add an edge that a particular guard would refuse. Facts mode has no fixpoint, so the invariant reads the `reach` table computed by the extractor.
+
+```sh
+./lemma check-flow contracts/examples/fetch.machine.json
+```

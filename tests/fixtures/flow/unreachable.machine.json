@@ -1,0 +1,19 @@
+{
+  "id": "unreachable",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "DONE": "done"
+      }
+    },
+    "orphan": {
+      "on": {
+        "DONE": "done"
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}

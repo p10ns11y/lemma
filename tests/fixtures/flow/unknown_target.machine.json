@@ -1,0 +1,14 @@
+{
+  "id": "unknown_target",
+  "initial": "idle",
+  "states": {
+    "idle": {
+      "on": {
+        "GO": "missing"
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}

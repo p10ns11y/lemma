@@ -52,7 +52,7 @@ The facts file is a JSON object:
 
 `domains` maps each domain type to its member strings. `facts` maps each fact function to rows of argument lists and values. `Nat` values are JSON integers that are zero or greater. `Bool` values are JSON `true` or `false`. Every used fact needs a row for every combination of domain members. An empty domain is a facts error unless the interface declares `domain Name may_be_empty`. Over an allowed empty domain, `forall` holds and `exists` fails.
 
-Exit 0 prints `holds over facts`. Exit 1 prints one line per failed invariant: the name and the `forall` binding, or `no witness exists in the domain` for `exists`. Exit 2 reports a missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty`. Those cases are errors. Later PRs add fact extractors for the emitted C and the binary.
+Exit 0 prints `holds over facts`. Exit 1 prints one line per failed invariant: the name and the `forall` binding, or `no witness exists in the domain` for `exists`. Exit 2 reports a missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty`. Those cases are errors. `lemma flow-facts` extracts facts from an XState v5 machine. Later PRs add fact extractors for the emitted C and the binary.
 
 ### Program functions
 

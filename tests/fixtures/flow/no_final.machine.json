@@ -1,0 +1,19 @@
+{
+  "id": "no_final",
+  "initial": "left",
+  "states": {
+    "left": {
+      "on": {
+        "SWAP": "right"
+      }
+    },
+    "right": {
+      "on": {
+        "SWAP": "left"
+      }
+    },
+    "done": {
+      "type": "final"
+    }
+  }
+}
