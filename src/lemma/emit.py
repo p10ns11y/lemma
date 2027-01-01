@@ -50,13 +50,6 @@ C_PRIMITIVE = {
 }
 
 I32_MIN = -2147483648
-_OVERFLOW_LABEL = 0
-
-
-def _next_overflow_label() -> str:
-    global _OVERFLOW_LABEL
-    _OVERFLOW_LABEL += 1
-    return f"lm_ok_{_OVERFLOW_LABEL}"
 
 
 class Writer:
@@ -75,8 +68,6 @@ class Writer:
 
 
 def emit_c(program: Program, entry_name: str | None = None) -> str:
-    global _OVERFLOW_LABEL
-    _OVERFLOW_LABEL = 0
     writer = Writer()
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
@@ -91,12 +82,7 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     writer.level -= 1
     writer.line("}")
     writer.line()
-    writer.line("static __attribute__((used, noinline)) void lm_trap_overflow(void) {")
-    writer.level += 1
-    writer.line('lm_trap("integer overflow");')
-    writer.level -= 1
-    writer.line("}")
-    writer.line()
+    _emit_arith_helpers(writer)
 
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
@@ -152,6 +138,65 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
             writer.line()
 
     return writer.text()
+
+
+def _emit_arith_helpers(writer: Writer) -> None:
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {"
+    )
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_add_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {"
+    )
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_sub_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {"
+    )
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_mul_overflow(a, b, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
+    writer.line(
+        "static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {"
+    )
+    writer.level += 1
+    writer.line("int32_t r;")
+    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {")
+    writer.level += 1
+    writer.line('lm_trap("integer overflow");')
+    writer.level -= 1
+    writer.line("}")
+    writer.line("return r;")
+    writer.level -= 1
+    writer.line("}")
+    writer.line()
 
 
 def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
@@ -618,16 +663,11 @@ class _Emitter:
                         self.writer.line(
                             f"if (!({rendered[0]}).some) {{ lm_trap(\"get of none\"); }}"
                         )
+                combined = _combine_expr(
+                    self.program, self.module, node, rendered, self.entry_name
+                )
                 temp = self.fresh(node.ty)
-                check = _overflow_check(node, rendered, temp)
-                if check is not None:
-                    for line in check:
-                        self.writer.line(line)
-                else:
-                    combined = _combine_expr(
-                        self.program, self.module, node, rendered, self.entry_name
-                    )
-                    self.writer.line(f"{temp} = {combined};")
+                self.writer.line(f"{temp} = {combined};")
                 values.append(temp)
                 continue
             raise AssertionError(kind)
@@ -651,7 +691,7 @@ class _Emitter:
             writer.line(f"{hi} = {end};")
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
             length_test = f"{_var(node.name)} < {hi}"
-            step = _overflow_step(_var(node.name), "INT32_C(1)")
+            step = f"{_var(node.name)} = lm_add_i32({_var(node.name)}, INT32_C(1));"
             empty = f"{hi} <= {lo}"
         else:
             idx = self.fresh("i32")
@@ -659,7 +699,7 @@ class _Emitter:
             domain = self.emit_expr(node.domain)
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
             length_test = f"{idx} < ({domain}).len"
-            step = _overflow_step(idx, "INT32_C(1)")
+            step = f"{idx} = lm_add_i32({idx}, INT32_C(1));"
             empty = f"({domain}).len == INT32_C(0)"
             bind = f"{_var(node.name)} = lm_idx_{_mangle_type(node.elem_ty)}({domain}, {idx});"
         if node.op == "sum":
@@ -685,11 +725,13 @@ class _Emitter:
             writer.line(bind)
         body = self.emit_expr(node.body)
         if node.op == "sum":
-            for line in _overflow_inplace("+", result, body):
-                writer.line(line)
+            writer.line(
+                f"if (__builtin_add_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
+            )
         elif node.op == "prod":
-            for line in _overflow_inplace("*", result, body):
-                writer.line(line)
+            writer.line(
+                f"if (__builtin_mul_overflow({result}, {body}, &{result})) {{ lm_trap(\"integer overflow\"); }}"
+            )
         elif node.op == "forall":
             writer.line(f"if (!({body})) {{ {result} = false; }}")
         elif node.op == "exists":
@@ -705,8 +747,7 @@ class _Emitter:
             writer.line(
                 f"if ({body}) {{ {result} = ({_c_type(node.ty)}){{ true, {found} }}; break; }}"
             )
-        for line in step:
-            writer.line(line)
+        writer.line(step)
         writer.level -= 1
         writer.line("}")
         writer.level -= 1
@@ -813,72 +854,6 @@ def _emit_children(expr: Expr) -> list[Expr]:
     return []
 
 
-def _overflow_check(expr: Expr, rendered: list[str], dest: str) -> list[str] | None:
-    if isinstance(expr, Unary) and expr.op == "-":
-        return _overflow_lines("neg", rendered[0], None, dest)
-    if isinstance(expr, Binary) and expr.op in {"+", "-", "*"}:
-        return _overflow_lines(expr.op, rendered[0], rendered[1], dest)
-    return None
-
-
-def _overflow_step(dest: str, right: str) -> list[str]:
-    return _overflow_inplace("+", dest, right)
-
-
-def _overflow_inplace(op: str, dest: str, right: str) -> list[str]:
-    return _overflow_lines(op, dest, right, dest, assign_left=False)
-
-
-def _overflow_lines(
-    op: str,
-    left: str,
-    right: str | None,
-    dest: str,
-    assign_left: bool = True,
-) -> list[str]:
-    if op == "neg":
-        builtin = f"__builtin_sub_overflow(INT32_C(0), {left}, &{dest})"
-        insn = "negl %[lm_dst]"
-        asm_inputs = " :"
-    else:
-        if right is None:
-            raise AssertionError("overflow right operand")
-        builtin_name = {
-            "+": "__builtin_add_overflow",
-            "-": "__builtin_sub_overflow",
-            "*": "__builtin_mul_overflow",
-        }[op]
-        insn = {"+": "addl", "-": "subl", "*": "imull"}[op]
-        builtin = f"{builtin_name}({left}, {right}, &{dest})"
-        insn = f"{insn} %[lm_rhs], %[lm_dst]"
-        asm_inputs = f' : [lm_rhs] "g" ({right})'
-    lines = [
-        "#if defined(__OPTIMIZE__) || !defined(__x86_64__)",
-        f'if ({builtin}) {{ lm_trap("integer overflow"); }}',
-        "#else",
-    ]
-    if assign_left:
-        lines.append(f"{dest} = ({left});")
-    label = _next_overflow_label()
-    lines.append(
-        '__asm__ volatile goto ("'
-        + insn
-        + '\\n\\t" "jno %l['
-        + label
-        + ']" : [lm_dst] "+r" ('
-        + dest
-        + ")"
-        + asm_inputs
-        + ' : "cc" : '
-        + label
-        + ");"
-    )
-    lines.append("lm_trap_overflow();")
-    lines.append(f"{label}:;")
-    lines.append("#endif")
-    return lines
-
-
 def _combine_expr(
     program: Program,
     module: str,
@@ -887,11 +862,19 @@ def _combine_expr(
     entry_name: str | None = None,
 ) -> str:
     if isinstance(expr, Unary):
+        if expr.op == "-":
+            return f"lm_neg_i32({rendered[0]})"
         return f"({expr.op}({rendered[0]}))"
     if isinstance(expr, Binary):
         left, right = rendered
         if expr.op == "<=>":
             return f"(({left}) == ({right}))"
+        if expr.op == "+":
+            return f"lm_add_i32({left}, {right})"
+        if expr.op == "-":
+            return f"lm_sub_i32({left}, {right})"
+        if expr.op == "*":
+            return f"lm_mul_i32({left}, {right})"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
         callee = expr.callee

@@ -9,8 +9,36 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
-static __attribute__((used, noinline)) void lm_trap_overflow(void) {
-    lm_trap("integer overflow");
+static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_add_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_sub_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {
+    int32_t r;
+    if (__builtin_mul_overflow(a, b, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
+}
+
+static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
+    int32_t r;
+    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
+        lm_trap("integer overflow");
+    }
+    return r;
 }
 
 typedef enum {
@@ -48,14 +76,7 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
     t_1 = (v_n < INT32_C(0));
     if (t_1) {
         int32_t t_2;
-        #if defined(__OPTIMIZE__) || !defined(__x86_64__)
-        if (__builtin_sub_overflow(INT32_C(0), v_n, &t_2)) { lm_trap("integer overflow"); }
-        #else
-        t_2 = (v_n);
-        __asm__ volatile goto ("negl %[lm_dst]\n\t" "jno %l[lm_ok_1]" : [lm_dst] "+r" (t_2) : : "cc" : lm_ok_1);
-        lm_trap_overflow();
-        lm_ok_1:;
-        #endif
+        t_2 = lm_neg_i32(v_n);
         return (int32_t)(t_2);
     }
     return (int32_t)(v_n);
@@ -67,14 +88,7 @@ static int32_t lm_geom_manhattan(lm_t_geom_Point v_p) {
     int32_t t_2;
     t_2 = lm_geom_abs_u5f_i32((v_p).f_y);
     int32_t t_3;
-    #if defined(__OPTIMIZE__) || !defined(__x86_64__)
-    if (__builtin_add_overflow(t_1, t_2, &t_3)) { lm_trap("integer overflow"); }
-    #else
-    t_3 = (t_1);
-    __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_2]" : [lm_dst] "+r" (t_3) : [lm_rhs] "g" (t_2) : "cc" : lm_ok_2);
-    lm_trap_overflow();
-    lm_ok_2:;
-    #endif
+    t_3 = lm_add_i32(t_1, t_2);
     return (int32_t)(t_3);
 }
 
@@ -121,20 +135,8 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             v_p = lm_idx_geom_Point(v_pts, t_2);
             int32_t t_3;
             t_3 = lm_geom_manhattan(v_p);
-            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
-            #else
-            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_4]" : [lm_dst] "+r" (t_1) : [lm_rhs] "g" (t_3) : "cc" : lm_ok_4);
-            lm_trap_overflow();
-            lm_ok_4:;
-            #endif
-            #if defined(__OPTIMIZE__) || !defined(__x86_64__)
-            if (__builtin_add_overflow(t_2, INT32_C(1), &t_2)) { lm_trap("integer overflow"); }
-            #else
-            __asm__ volatile goto ("addl %[lm_rhs], %[lm_dst]\n\t" "jno %l[lm_ok_3]" : [lm_dst] "+r" (t_2) : [lm_rhs] "g" (INT32_C(1)) : "cc" : lm_ok_3);
-            lm_trap_overflow();
-            lm_ok_3:;
-            #endif
+            t_2 = lm_add_i32(t_2, INT32_C(1));
         }
     }
     return (int32_t)(t_1);
