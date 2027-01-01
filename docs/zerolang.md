@@ -150,6 +150,7 @@ These runs used Lemma `e935cb2`, `cc` as Ubuntu clang 18.1.3, and zerolang `v0.2
 | `cc -static` rebuild of the emitted C | Host run printed `100000`. `inspect-elf` classed it `static-exec`. Default `strict` `run-elf` still refused `elf-relocation` because the image still has `.rela.plt`. `--elf-mode static-pie --unverified` ran and printed `100000`, still `"verified": false` |
 | Static `main` under `verify-leaf` | Same call-table refusal as the dynamic image |
 | CI `verify-leaf --symbol main` on the `cc` binary (x86_64 runner) | Refused: `elf-reloc-unsupported`, "unsupported linux-x86_64 relocation type 5" (`R_X86_64_COPY`). `inspect-elf` gives the same refusal. The report step records it and exits 0 |
+| `verify-leaf --elf` on a `cc -c` object | Refused: `elf-type`, "e_type 1 is neither ET_EXEC nor ET_DYN". The object report extracts function bytes and runs `verify-leaf --hex` |
 | Checked-in x86-64 byte-sum leaf from [`targets.md`](https://github.com/vercel-labs/zerolang/blob/78d0fda69b087a2f87240e9c5c28d02d09eb9e96/skills/zerolang/references/targets.md) | `zero verify-leaf` accepted it: 25 bytes, profile `zerolang-leaf-v1` |
 
 The published `run-elf` flag table lists `--elf-mode` as `strict` or `static-pie` ([host execution](https://zerolang.ai/docs/cli/host-execution)). The `v0.21.1` binary also accepted `dynamic-pie` on this machine. Treat that flag as observed CLI behavior until the docs list it. <!-- pre-push-allow -->
@@ -230,6 +231,16 @@ A later **code** PR, separate from this note, would contain:
 6. No change to the Lemma compiler, and no claim that `cc` output is zerolang-verified.
 
 Leave `zero prove` of a sum leaf, static or freestanding Lemma binaries, and an AArch64 runner for a later slice, after the output check is boring and green.
+
+## 5. Unlinked-object leaf report
+
+CI job `zerolang` now also builds every bench corpus program that has both a `.lm` file and a hand-written `.c` twin, keeps the emitted C, and compiles that C with `cc -c`. The linked binary is not the subject of this step. Linking adds `R_X86_64_COPY` (relocation type 5), which `verify-leaf --elf` refuses as `elf-reloc-unsupported`.
+
+`zero verify-leaf --elf` on a `cc -c` object refuses `elf-type`: `e_type 1` is neither `ET_EXEC` nor `ET_DYN`. The report therefore takes each defined function's bytes from that unlinked object and runs `zero verify-leaf --hex` on those bytes. The per-function table (function, accepted or refused, refusal code) is written to the `zerolang-report` artifact and to the job summary. A refusal never fails the job.
+
+Acceptance covers only the leaf functions zerolang checks. A refused row is a leaf-profile result, not a proof that the function is unsafe. An accepted row would still not verify the Lemma program, the emitted C, or the linked `cc` binary. zerolang verifies only the authored machine code in `zerolang/range_sum`.
+
+This report is the leaf table. A later `lemma check-bin` can sit beside it and inspect the linked image for writable-and-executable segments, imports, raw syscall instructions, and the bounds-trap or stack-protector sites the emitter promises. That later check is out of scope here.
 
 ## Sources
 
