@@ -24,11 +24,12 @@ pub fn build_program(entry: &str, output: &str, emit_c_path: Option<&str>) -> i3
     let loaded = load_program(entry);
     let mut diagnostics = loaded.diagnostics;
     let mut typed = None;
-    if loaded.program.is_some() && diagnostics.is_empty() {
-        let program = loaded.program.as_ref().expect("program");
-        let (checked, types) = verify(program);
-        diagnostics.extend(checked);
-        typed = Some(types);
+    if diagnostics.is_empty() {
+        if let Some(program) = loaded.program.as_ref() {
+            let (checked, types) = verify(program);
+            diagnostics.extend(checked);
+            typed = Some(types);
+        }
     }
     if !diagnostics.is_empty() {
         for diagnostic in &diagnostics {
