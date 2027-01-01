@@ -1,0 +1,7 @@
+{
+  "minizinc_timeout_ms": 10000,
+  "minizinc_solver": "cp-sat",
+  "bounded_range": 4,
+  "bounded_seed": 1,
+  "bounded_count": 128
+}
