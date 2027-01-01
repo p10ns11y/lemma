@@ -478,7 +478,7 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     shapes_facts = facts_from_program(shapes_loaded.program)
     shape_lines = {row["args"][0]: row["value"] for row in shapes_facts["facts"]["lines"]}
     shape_depth = {row["args"][0]: row["value"] for row in shapes_facts["facts"]["depth"]}
-    check(shape_lines.get("lm_trap") == 5, str(shape_lines))
+    check(shape_lines.get("lm_trap") == 9, str(shape_lines))
     check(shape_depth.get("lm_geom_sum_u5f_manhattan") == 2, str(shape_depth))
     check(shapes_facts["domains"]["Section"][:2] == ["includes", "helpers"], str(shapes_facts["domains"]))
     reach_rows = {

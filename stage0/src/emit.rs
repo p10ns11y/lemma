@@ -583,6 +583,9 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.line("#include <inttypes.h>");
     writer.line("#include <stdio.h>");
     writer.line("#include <stdlib.h>");
+    writer.line("#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT");
+    writer.line("#include <unistd.h>");
+    writer.line("#endif");
     writer.line("");
     if body_text.contains("lm_trap(") || !used.is_empty() {
         emit_trap(&mut writer);
@@ -593,12 +596,20 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     out
 }
 
+fn emit_trap_exit(writer: &mut Writer) {
+    writer.line("#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)");
+    writer.line("_exit(134);");
+    writer.line("#else");
+    writer.line("abort();");
+    writer.line("#endif");
+}
+
 fn emit_trap(writer: &mut Writer) {
     writer.line("static void lm_trap(const char *msg) {");
     writer.level += 1;
     writer.line("fprintf(stderr, \"panic: %s\\n\", msg);");
     writer.line("fflush(stderr);");
-    writer.line("abort();");
+    emit_trap_exit(writer);
     writer.level -= 1;
     writer.line("}");
     writer.line("");
@@ -731,7 +742,7 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
         "fprintf(stderr, \"panic: slice index %\" PRId32 \" out of bounds (len %\" PRId32 \")\\n\", i, s.len);",
     );
     writer.line("fflush(stderr);");
-    writer.line("abort();");
+    emit_trap_exit(writer);
     writer.level -= 1;
     writer.line("}");
     writer.line("return s.data[i];");

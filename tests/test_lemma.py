@@ -78,6 +78,40 @@ def run_binary(path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run([str(path)], capture_output=True, text=True)
 
 
+def compile_trap_source(source: str, output: Path) -> subprocess.CompletedProcess[str]:
+    c_path = Path(str(output) + ".c")
+    built = subprocess.run(
+        ["./lemma", "build", source, "-o", str(output), "--emit-c", str(c_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if built.returncode != 0:
+        return built
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    if compiler is None:
+        return subprocess.CompletedProcess(built.args, 1, "", "C compiler not found")
+    return subprocess.run(
+        [
+            compiler,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-unused-parameter",
+            "-DLM_TRAP_EXIT=1",
+            "-o",
+            str(output),
+            str(c_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
 def _content_tokens(source: str) -> list[tuple[str, str]]:
     return [
         (token.kind, token.value)
@@ -1613,6 +1647,9 @@ HELLO_DEFAULT_C = """#include <stdbool.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT
+#include <unistd.h>
+#endif
 
 int main(void);
 
@@ -1922,7 +1959,7 @@ def test_phase1_checks_and_bounds(tmp: Path) -> None:
         "module oob\n\nfn main() -> i32\n    let xs: []i32 = [10, 20]\n    let v: i32 = xs[5]\n    print(v)\n    return 0\n",
     )
     oob_bin = tmp / "oob_bin"
-    proc = compile_source(str(oob), oob_bin)
+    proc = compile_trap_source(str(oob), oob_bin)
     expect(proc.returncode == 0, proc.stderr)
     ran = run_binary(oob_bin)
     expect(ran.returncode != 0, "out-of-bounds slice access did not trap")
@@ -2398,7 +2435,7 @@ def _reject(tmp: Path, name: str, source: str, message: str) -> None:
 def _trap(tmp: Path, name: str, source: str, message: str) -> None:
     path = _write_case(tmp, name, source)
     binary = tmp / f"{name}_bin"
-    proc = compile_source(str(path), binary)
+    proc = compile_trap_source(str(path), binary)
     expect(proc.returncode == 0, proc.stderr)
     ran = run_binary(binary)
     expect(ran.returncode != 0, f"{name} did not trap")
@@ -2504,6 +2541,125 @@ def test_issue13_rejects(tmp: Path) -> None:
     expect(proc.returncode == 1, "library forever compiled")
     expect("forever is only allowed in the program entry point" in proc.stderr, proc.stderr)
     expect("lib.lm:" in proc.stderr, proc.stderr)
+
+
+def _c_function_body(source: str, signature: str) -> str:
+    start = source.find(signature)
+    expect(start >= 0, f"missing {signature}")
+    brace = source.find("{", start)
+    expect(brace >= 0, f"missing body for {signature}")
+    depth = 0
+    for index, char in enumerate(source[brace:], start=brace):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[brace : index + 1]
+    raise Fail(f"unclosed body for {signature}")
+
+
+def _undefined_symbols(obj: Path) -> set[str]:
+    proc = subprocess.run(["nm", str(obj)], capture_output=True, text=True)
+    expect(proc.returncode == 0, proc.stderr or proc.stdout)
+    names: set[str] = set()
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[-2] == "U":
+            names.add(parts[-1].split("@", 1)[0])
+    return names
+
+
+def test_trap_exit_modes(tmp: Path) -> None:
+    crash_c = tmp / "real_crash.c"
+    crash_c.write_text(
+        "#include <signal.h>\nint main(void) { raise(SIGKILL); return 0; }\n",
+        encoding="utf-8",
+    )
+    crash_bin = tmp / "real_crash"
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    built = subprocess.run(
+        [compiler, "-std=c11", "-o", str(crash_bin), str(crash_c)],
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    crashed = run_binary(crash_bin)
+    expect(crashed.returncode == -9, f"real crash status {crashed.returncode}")
+
+    source = tmp / "sum_overflow.lm"
+    source.write_text(
+        "module sum_overflow\n\nfn main() -> i32\n    return ∑ i ∈ 0..3, 2000000000\n",
+        encoding="utf-8",
+    )
+    overflow_c = tmp / "sum_overflow.c"
+    overflow_built = subprocess.run(
+        ["./lemma", "build", str(source), "-o", str(tmp / "sum_overflow_emit"), "--emit-c", str(overflow_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(overflow_built.returncode == 0, overflow_built.stderr)
+    overflow_text = overflow_c.read_text(encoding="utf-8")
+    expect("abort();" in _c_function_body(overflow_text, "static void lm_trap("), overflow_text)
+
+    slice_source = tmp / "slice_trap.lm"
+    slice_source.write_text(
+        "module slice_trap\n\nfn main() -> i32\n"
+        "    let xs: []i32 = [10, 20]\n"
+        "    let v: i32 = xs[0]\n"
+        "    print(v)\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    slice_c = tmp / "slice_trap.c"
+    slice_built = subprocess.run(
+        ["./lemma", "build", str(slice_source), "-o", str(tmp / "slice_trap_emit"), "--emit-c", str(slice_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(slice_built.returncode == 0, slice_built.stderr)
+    slice_text = slice_c.read_text(encoding="utf-8")
+    slice_sig = next((line for line in slice_text.splitlines() if " lm_idx_" in line and line.endswith("{")), "")
+    expect(slice_sig != "", slice_text)
+    expect("abort();" in _c_function_body(slice_text, slice_sig), slice_text)
+
+    preprocessed = subprocess.run(
+        [compiler, "-E", "-DLM_TRAP_EXIT=1", str(overflow_c)],
+        capture_output=True,
+        text=True,
+    )
+    expect(preprocessed.returncode == 0, preprocessed.stderr)
+    expect("_exit(134);" in preprocessed.stdout, preprocessed.stdout)
+
+    default_obj = tmp / "sum_overflow_default.o"
+    macro_obj = tmp / "sum_overflow_macro.o"
+    default_compiled = subprocess.run(
+        [compiler, "-std=c11", "-c", "-o", str(default_obj), str(overflow_c)],
+        capture_output=True,
+        text=True,
+    )
+    expect(default_compiled.returncode == 0, default_compiled.stderr)
+    macro_compiled = subprocess.run(
+        [compiler, "-std=c11", "-DLM_TRAP_EXIT=1", "-c", "-o", str(macro_obj), str(overflow_c)],
+        capture_output=True,
+        text=True,
+    )
+    expect(macro_compiled.returncode == 0, macro_compiled.stderr)
+    default_undef = _undefined_symbols(default_obj)
+    macro_undef = _undefined_symbols(macro_obj)
+    expect("abort" in default_undef, str(sorted(default_undef)))
+    expect("abort" not in macro_undef, str(sorted(macro_undef)))
+    expect("_exit" in macro_undef, str(sorted(macro_undef)))
+
+    quiet_bin = tmp / "sum_overflow_quiet"
+    quiet_built = compile_trap_source(str(source), quiet_bin)
+    expect(quiet_built.returncode == 0, quiet_built.stderr)
+    quiet_ran = run_binary(quiet_bin)
+    expect(quiet_ran.returncode == 134, f"LM_TRAP_EXIT status {quiet_ran.returncode}")
+    expect("panic: integer overflow" in quiet_ran.stderr, quiet_ran.stderr)
 
 
 def test_issue13_traps(tmp: Path) -> None:
@@ -3045,7 +3201,7 @@ def test_c_legible_shapes_depth(tmp: Path) -> None:
     expect(depth["lm_geom_sum_u5f_manhattan"] == 2, str(depth))
     lines = {row["args"][0]: row["value"] for row in payload["facts"]["lines"]}
     expect(lines["lm_geom_classify"] == 31, str(lines))
-    expect(lines["lm_trap"] == 5, str(lines))
+    expect(lines["lm_trap"] == 9, str(lines))
     expect(payload["domains"]["Section"][:2] == ["includes", "helpers"], str(payload["domains"]))
 
 
@@ -3570,6 +3726,7 @@ def main() -> int:
             lambda: test_assigned_names_covers_statement_kinds(),
             lambda: test_issue13_happy(tmp),
             lambda: test_issue13_rejects(tmp),
+            lambda: test_trap_exit_modes(tmp),
             lambda: test_issue13_traps(tmp),
             lambda: test_issue13_roundtrip(tmp),
             lambda: test_issue13_fold_chain(tmp),

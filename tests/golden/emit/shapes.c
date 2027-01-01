@@ -3,11 +3,18 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT
+#include <unistd.h>
+#endif
 
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     fflush(stderr);
+    #if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)
+    _exit(134);
+    #else
     abort();
+    #endif
 }
 
 static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {
@@ -46,7 +53,11 @@ static lm_t_geom_Point lm_idx_geom_Point(lm_slice_geom_Point s, int32_t i) {
     if (i < 0 || i >= s.len) {
         fprintf(stderr, "panic: slice index %" PRId32 " out of bounds (len %" PRId32 ")\n", i, s.len);
         fflush(stderr);
+        #if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)
+        _exit(134);
+        #else
         abort();
+        #endif
     }
     return s.data[i];
 }

@@ -93,9 +93,15 @@ def emit_lemma0(source: Path, dest: Path) -> str | None:
     return dest.read_text(encoding="utf-8")
 
 
-def compile_c(compiler: str, source: Path, opt: str, output: Path) -> subprocess.CompletedProcess[str]:
+def compile_c(
+    compiler: str,
+    source: Path,
+    opt: str,
+    output: Path,
+    extra: tuple[str, ...] = (),
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [compiler, *FLAGS, opt, "-c", str(source), "-o", str(output)],
+        [compiler, *FLAGS, *extra, opt, "-c", str(source), "-o", str(output)],
         capture_output=True,
         text=True,
     )
@@ -107,12 +113,16 @@ def check_unit(label: str, c_text: str, work: Path, found: list[str]) -> int:
     failed = 0
     for compiler in found:
         for opt in OPTS:
-            output = work / f"{label}.{compiler}.{opt[1:]}.o"
-            proc = compile_c(compiler, source, opt, output)
-            if proc.returncode != 0:
-                failed += 1
-                print(f"strict-c: {label} failed {compiler} {opt}", file=sys.stderr)
-                sys.stderr.write(proc.stderr)
+            for extra, tag in (((), "default"), (("-DLM_TRAP_EXIT=1",), "trap-exit")):
+                output = work / f"{label}.{compiler}.{opt[1:]}.{tag}.o"
+                proc = compile_c(compiler, source, opt, output, extra)
+                if proc.returncode != 0:
+                    failed += 1
+                    print(
+                        f"strict-c: {label} failed {compiler} {opt} {tag}",
+                        file=sys.stderr,
+                    )
+                    sys.stderr.write(proc.stderr)
     return failed
 
 

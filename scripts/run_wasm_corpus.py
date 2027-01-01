@@ -47,6 +47,7 @@ C_FLAGS = (
     "-Wno-unused-variable",
     "-Wno-unused-parameter",
 )
+TRAP_C_FLAGS = (*C_FLAGS, "-DLM_TRAP_EXIT=1")
 # wasi-sdk 35 names the preview 1 target wasm32-wasip1. The older
 # wasm32-wasi triple no longer has a sysroot in this release.
 WASM_TARGET = "wasm32-wasip1"
@@ -76,8 +77,8 @@ def emit(compiler: list[str], source: Path, binary: Path, c_path: Path) -> None:
         raise SystemExit(proc.stderr or proc.stdout or f"{compiler[0]} failed to build {source.name}")
 
 
-def compile_c(compiler: list[str], c_path: Path, output: Path) -> None:
-    proc = run([*compiler, *C_FLAGS, str(c_path), "-o", str(output)])
+def compile_c(compiler: list[str], c_path: Path, output: Path, flags: tuple[str, ...] = C_FLAGS) -> None:
+    proc = run([*compiler, *flags, str(c_path), "-o", str(output)])
     if proc.returncode != 0:
         raise SystemExit(proc.stderr or proc.stdout or f"compile failed for {c_path.name}")
 
@@ -177,11 +178,12 @@ def main() -> int:
                 emit([str(LEMMA0)], source, tmp / f"{name}.lemma0", rs_c)
                 if py_c.read_text(encoding="utf-8") != rs_c.read_text(encoding="utf-8"):
                     raise SystemExit(f"Python and lemma0 emitted different C for {name}")
-                compile_c(["cc"], py_c, native)
+                compile_c(["cc"], py_c, native, TRAP_C_FLAGS)
                 compile_c(
                     [str(WASI_CLANG), f"--target={WASM_TARGET}"],
                     py_c,
                     wasm,
+                    TRAP_C_FLAGS,
                 )
                 native_status, _native_out, native_err = execute([str(native)])
                 wasm_status, _wasm_out, wasm_err = execute([str(WASMTIME), str(wasm)])
