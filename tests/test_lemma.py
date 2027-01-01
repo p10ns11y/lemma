@@ -1830,6 +1830,7 @@ def test_slice_string_python_and_lemma0_agree(tmp: Path) -> None:
     lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
     if not lemma0.is_file():
         if shutil.which("cargo") is None:
+            expect(not os.environ.get("CI"), "cargo is required in CI to build lemma0")
             return
         built = subprocess.run(
             ["cargo", "build", "--release"],
