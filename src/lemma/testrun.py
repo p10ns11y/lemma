@@ -232,7 +232,9 @@ def _build_file(path: str, test_names: list[str], binary: Path) -> tuple[bool, s
     diagnostics = verify(program)
     if diagnostics:
         return False, _format_all(diagnostics, loaded.sources)
-    source = _with_dispatcher(emit_c(program), program, test_names)
+    source = _with_dispatcher(
+        emit_c(program, entry_name="lm_entry_main"), program, test_names
+    )
     built = compile_c(source, binary)
     if built != 0:
         return False, "      build failed"
@@ -240,8 +242,7 @@ def _build_file(path: str, test_names: list[str], binary: Path) -> tuple[bool, s
 
 
 def _with_dispatcher(source: str, program: Program, test_names: list[str]) -> str:
-    patched = source.replace("int main(void)", "static int lm_entry_main(void)")
-    return "#include <string.h>\n" + patched + _dispatcher_main(program, test_names)
+    return "#include <string.h>\n" + source + _dispatcher_main(program, test_names)
 
 
 def _dispatcher_main(program: Program, test_names: list[str]) -> str:

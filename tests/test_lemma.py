@@ -22,6 +22,7 @@ from lemma.escape import INPUT_ESCAPES
 from lemma.fmt import format_source
 from lemma.latex import print_module
 from lemma.symbols import SYMBOL_LATEX
+from lemma.emit import emit_c
 from lemma.lex import lex
 from lemma.load import load_program
 from lemma.parse import parse
@@ -1501,6 +1502,78 @@ def test_emit_c_keeps_generated_c(tmp: Path) -> None:
     expect(ran.stdout == "hello\n", repr(ran.stdout))
 
 
+HELLO_DEFAULT_C = """#include <stdbool.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void lm_trap(const char *msg) {
+    fprintf(stderr, "panic: %s\\n", msg);
+    abort();
+}
+
+int main(void);
+
+int main(void) {
+    printf("%s\\n", "hello");
+    return (int)(INT32_C(0));
+}
+
+"""
+
+
+def test_default_emit_output_unchanged() -> None:
+    loaded = load_program("examples/hello.lm")
+    expect(loaded.program is not None, str(loaded.diagnostics))
+    expect(verify(loaded.program) == [], "hello failed static checks")
+    source = emit_c(loaded.program)
+    expect(source == HELLO_DEFAULT_C, source)
+    expect(emit_c(loaded.program, entry_name=None) == HELLO_DEFAULT_C, source)
+
+
+def test_emit_custom_entry_links_dispatcher(tmp: Path) -> None:
+    loaded = load_program("examples/hello.lm")
+    expect(loaded.program is not None, str(loaded.diagnostics))
+    expect(verify(loaded.program) == [], "hello failed static checks")
+    source = emit_c(loaded.program, entry_name="lm_entry_main")
+    expect("int main(void)" not in source, source)
+    expect("static int lm_entry_main(void)" in source, source)
+    linked = (
+        source
+        + "int main(void) {\n"
+        + "    return lm_entry_main();\n"
+        + "}\n"
+    )
+    expect(linked.count("int main(") == 1, linked)
+    c_path = tmp / "hello_entry.c"
+    binary = tmp / "hello_entry"
+    c_path.write_text(linked, encoding="utf-8")
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    proc = subprocess.run(
+        [
+            compiler,
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-Wno-unused-function",
+            "-Wno-unused-variable",
+            "-Wno-unused-parameter",
+            "-o",
+            str(binary),
+            str(c_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    ran = run_binary(binary)
+    expect(ran.returncode == 0, ran.stderr)
+    expect(ran.stdout == "hello\n", repr(ran.stdout))
+
+
 def test_hello_and_calc(tmp: Path) -> None:
     hello = tmp / "hello"
     proc = compile_source("examples/hello.lm", hello)
@@ -1938,6 +2011,8 @@ def main() -> int:
             lambda: test_verify_seam(),
             lambda: test_bench_regression_floor(),
             lambda: test_emit_c_keeps_generated_c(tmp),
+            lambda: test_default_emit_output_unchanged(),
+            lambda: test_emit_custom_entry_links_dispatcher(tmp),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
