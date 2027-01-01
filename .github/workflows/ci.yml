@@ -105,6 +105,38 @@ jobs:
       - name: Diverse Double-Compiling corpus check
         run: tests/ddc.sh
 
+  zerolang:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Show the C compiler
+        run: |
+          if ! command -v cc >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y gcc
+          fi
+          cc --version
+          uname -m
+      - name: Install pinned zerolang v0.21.1
+        run: scripts/install_zerolang.sh
+      - name: Record inspect-elf and verify-leaf report
+        run: python3 scripts/zerolang_ci.py report
+      - name: Compare range_sum outputs
+        run: python3 scripts/zerolang_ci.py compare
+      - name: Upload zerolang report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zerolang-report
+          path: |
+            .zerolang-work/report
+            .zerolang-work/outputs.json
+          if-no-files-found: warn
+
+
   bench:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest

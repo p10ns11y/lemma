@@ -1,0 +1,43 @@
+{
+  "receipt": {
+    "schema": "zerolang-receipt-v1",
+    "app_digest": "sha256:eb60c2f8888396d474753e70db2481d74daee6b2d9735b89e83159940dca37e2",
+    "intent_digest": "sha256:aaae14015df11f6bd28bd3a5ee1b65b6cdb5b538790443e9b006479365d5b8d9",
+    "tests_digest": "sha256:75c6a86b56747cc99dcc0b64a675846c1d920756f07cd5e96f873a7eccd52b41",
+    "parent_digest": "sha256:76767865719cf072eef54d4c1c5b6beeec3a78464cedd227feb26bd3e7d34c1e",
+    "verifier": {
+      "name": "zero",
+      "version": "0.21.1",
+      "profile": "zerolang-leaf-v1"
+    },
+    "target": "linux-x86_64",
+    "abi": "zerolang-leaf-v1",
+    "envelope_digest": "sha256:01c35801f39129af106085f2ad2340621e7f78ba070e221ddf9e021ac34d018e",
+    "results": {
+      "public": [
+        {
+          "name": "hundred-thousand",
+          "ok": true,
+          "detail": "returned 100000"
+        }
+      ],
+      "hidden": []
+    },
+    "ranges": [
+      {
+        "range_id": "leaf_main",
+        "file_offset": 4352,
+        "image_relative_va": 4352,
+        "capacity": 128,
+        "used_length": 34,
+        "digest": "sha256:b65eb4f1f35d1a7e37579e7d9ef00bd62c03b06638a5b7fd467190983bcaec0e",
+        "allowed_edges": []
+      }
+    ]
+  },
+  "seal": {
+    "algorithm": "hmac-sha256",
+    "digest": "sha256:6e18e8b36693fe6bf7c71de908ab8377dd15a25d2ccd3bba7c2c75c9d112a472",
+    "mac": "hmac-sha256:6761dda5efbe581c23afd8ad4e70bfd57dc48c7afab59d5041a73c68fdbaeb15"
+  }
+}
