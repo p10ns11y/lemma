@@ -1859,6 +1859,41 @@ def test_phase1_checks_and_bounds(tmp: Path) -> None:
     expect("out of bounds" in ran.stderr, ran.stderr)
 
 
+def test_slice_string_python_and_lemma0_agree(tmp: Path) -> None:
+    source = ROOT / "bench" / "corpus" / "slice_strings.lm"
+    py_bin = tmp / "slice_strings_py"
+    proc = compile_source(str(source), py_bin)
+    expect(proc.returncode == 0, proc.stderr)
+    py_ran = run_binary(py_bin)
+    expect(py_ran.returncode == 0, py_ran.stderr)
+    expect(py_ran.stdout == "alpha\nbeta\n2\n", repr(py_ran.stdout))
+
+    lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
+    if not lemma0.is_file():
+        if shutil.which("cargo") is None:
+            return
+        built = subprocess.run(
+            ["cargo", "build", "--release"],
+            cwd=ROOT / "stage0",
+            capture_output=True,
+            text=True,
+        )
+        expect(built.returncode == 0, built.stderr)
+    expect(lemma0.is_file(), "missing lemma0 binary")
+    rs_bin = tmp / "slice_strings_rs"
+    rs_build = subprocess.run(
+        [str(lemma0), "build", str(source), "-o", str(rs_bin)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(rs_build.returncode == 0, rs_build.stderr)
+    rs_ran = run_binary(rs_bin)
+    expect(rs_ran.returncode == py_ran.returncode, rs_ran.stderr)
+    expect(rs_ran.stdout == py_ran.stdout, repr(rs_ran.stdout))
+    expect(rs_ran.stderr == py_ran.stderr, repr(rs_ran.stderr))
+
+
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
     bindir.mkdir()
@@ -2174,6 +2209,7 @@ def main() -> int:
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
             lambda: test_phase1_checks_and_bounds(tmp),
+            lambda: test_slice_string_python_and_lemma0_agree(tmp),
             lambda: test_issue13_happy(tmp),
             lambda: test_issue13_rejects(tmp),
             lambda: test_issue13_traps(tmp),

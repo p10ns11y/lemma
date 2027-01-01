@@ -143,7 +143,7 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
     let iname = slice_idx_name(slice_ty);
     writer.line("typedef struct {");
     writer.level += 1;
-    writer.line(&format!("const {c_elem} *data;"));
+    writer.line(&format!("{} *data;", slice_elem_storage(elem)));
     writer.line("int32_t len;");
     writer.level -= 1;
     writer.line(&format!("}} {sname};"));
@@ -431,6 +431,15 @@ fn mangle_type(ty: &str) -> String {
             format!("{}_{}", c_ident(module), c_ident(name))
         }
         other => other.to_string(),
+    }
+}
+
+fn slice_elem_storage(elem: &str) -> String {
+    // string is already `const char *`; a second `const` is a C error.
+    if elem == "string" {
+        "const char *".to_string()
+    } else {
+        format!("const {}", c_type(elem))
     }
 }
 
@@ -973,10 +982,10 @@ fn combine_expr(
         Expr::SliceLit { elements, .. } => {
             let ty = typed.expr_ty(expr).expect("slice type");
             let sname = slice_c_name(ty);
-            let c_elem = c_type(slice_elem(ty));
+            let storage = slice_elem_storage(slice_elem(ty));
             let elems = rendered.join(", ");
             format!(
-                "({sname}){{ (const {c_elem}[]){{ {elems} }}, INT32_C({}) }}",
+                "({sname}){{ ({storage}[]){{ {elems} }}, INT32_C({}) }}",
                 elements.len()
             )
         }
