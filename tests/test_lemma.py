@@ -1665,6 +1665,17 @@ def test_default_emit_output_unchanged() -> None:
     expect(emit_c(loaded.program, entry_name=None) == HELLO_DEFAULT_C, source)
 
 
+def test_selfhost_lexer_matches_python_tokens() -> None:
+    proc = subprocess.run(
+        ["tests/diff_selfhost_tokens.sh"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr + proc.stdout)
+    expect("dumps match" in proc.stdout, proc.stdout)
+
+
 def test_default_emitter_matches_main_golden() -> None:
     for name in ("hello", "calc", "shapes", "range_sum", "mix_points"):
         loaded = load_program(f"bench/corpus/{name}.lm")
@@ -2156,6 +2167,7 @@ def main() -> int:
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),
+            lambda: test_selfhost_lexer_matches_python_tokens(),
             lambda: test_default_emitter_matches_main_golden(),
             lambda: test_emit_custom_entry_links_dispatcher(tmp),
             lambda: test_hello_and_calc(tmp),
