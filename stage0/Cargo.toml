@@ -7,3 +7,7 @@ publish = false
 [[bin]]
 name = "lemma0"
 path = "src/main.rs"
+
+[lints.rust]
+dead_code = "deny"
+unused = "deny"

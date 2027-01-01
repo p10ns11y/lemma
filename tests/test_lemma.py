@@ -1665,6 +1665,16 @@ def test_default_emit_output_unchanged() -> None:
     expect(emit_c(loaded.program, entry_name=None) == HELLO_DEFAULT_C, source)
 
 
+def test_default_emitter_matches_main_golden() -> None:
+    for name in ("hello", "calc", "shapes", "range_sum", "mix_points"):
+        loaded = load_program(f"bench/corpus/{name}.lm")
+        expect(loaded.program is not None, str(loaded.diagnostics))
+        expect(verify(loaded.program) == [], f"{name} failed static checks")
+        source = emit_c(loaded.program)
+        golden = (ROOT / "tests" / "golden" / "emit" / f"{name}.c").read_text(encoding="utf-8")
+        expect(source == golden, f"{name} emitter output drifted from main")
+
+
 def test_emit_custom_entry_links_dispatcher(tmp: Path) -> None:
     loaded = load_program("examples/hello.lm")
     expect(loaded.program is not None, str(loaded.diagnostics))
@@ -2146,6 +2156,7 @@ def main() -> int:
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),
+            lambda: test_default_emitter_matches_main_golden(),
             lambda: test_emit_custom_entry_links_dispatcher(tmp),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),

@@ -114,7 +114,7 @@ cargo build --release
 ./target/release/lemma0 parse ../examples/hello.lm
 ```
 
-Why: `lemma0` is the Rust seed. Today it lexes and parses. Checking and C emission stay in the Python compiler.
+Why: `lemma0` is the second compiler in the Diverse Double-Compiling check ([#11](https://github.com/p10ns11y/lemma/issues/11)). The Python compiler stays the main compiler.
 
 9. Keep the generated C.
 
@@ -241,4 +241,4 @@ flowchart TD
 
 Front ends `.lm`, `.lmi`, `.tex` import, and `notation` feed one tree. The tree goes to `verify`, then to backends. The C backend exists today. zerolang with `zero prove` for memory and termination is next. A direct Wasm seed, LLVM/MLIR, and proof export to Lean or another proof assistant are candidates that branch from `verify`. The Wasm seed is the path in [#11](https://github.com/p10ns11y/lemma/issues/11).
 
-Python `lemma` and Rust `lemma0` already match on `tokens` and `parse`. See `tests/diff_tokens.sh` and `tests/diff_parse.sh`. That parity is an extension point for later stages.
+Python `lemma` and Rust `lemma0` already match on `tokens` and `parse`. See `tests/diff_tokens.sh` and `tests/diff_parse.sh`. `tests/ddc.sh` builds each bench corpus program with both compilers and compares normalized C plus binary output. Named skips live in `tests/ddc_skips.txt`.
