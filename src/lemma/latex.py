@@ -14,6 +14,7 @@ from lemma.ast import (
     EnumDecl,
     Expr,
     FieldAccess,
+    DomainDecl,
     Fold,
     Func,
     Index,
@@ -31,6 +32,7 @@ from lemma.ast import (
     Span,
     Range,
     SpecDecl,
+    SpecQuant,
     StringLit,
     StructDecl,
     StructLit,
@@ -124,6 +126,8 @@ def emit_latex(path: str, as_json: bool = False) -> int:
 def formula_list(module: Module) -> list[str]:
     arity = {func.name: len(func.params) for func in module.funcs}
     formulas = [_module_formula(module)]
+    for decl in module.domains or []:
+        formulas.append(_domain_formula(decl))
     for decl in module.structs:
         formulas.append(_struct_formula(decl))
     for decl in module.enums:
@@ -145,6 +149,8 @@ def print_module(module: Module) -> str:
     blocks = [
         _environment("definition", "module", _module_formula(module)),
     ]
+    for decl in module.domains or []:
+        blocks.append(_environment("definition", decl.name, _domain_formula(decl)))
     for decl in module.structs:
         blocks.append(_environment("definition", decl.name, _struct_formula(decl)))
     for decl in module.enums:
@@ -197,6 +203,13 @@ def _struct_formula(decl: StructDecl) -> str:
         rf"{_latex_ident(field.name)}: {_type_latex(field.type)}" for field in decl.fields
     )
     return rf"\mathrm{{struct}}\;{_latex_ident(decl.name)}\;({fields})"
+
+
+def _domain_formula(decl: DomainDecl) -> str:
+    formula = rf"\mathrm{{domain}}\;{_latex_ident(decl.name)}"
+    if decl.may_be_empty:
+        return rf"{formula}\;\mathrm{{may\_be\_empty}}"
+    return formula
 
 
 def _enum_formula(decl: EnumDecl) -> str:
@@ -291,6 +304,8 @@ def _expr_children(expr: Expr) -> list[Expr]:
         return [expr.start, expr.end]
     if isinstance(expr, Fold):
         return [expr.domain, expr.body]
+    if isinstance(expr, SpecQuant):
+        return [expr.body]
     return []
 
 
@@ -369,6 +384,14 @@ def _expr_prec(expr: Expr, done: dict[int, tuple[str, int]]) -> tuple[str, int]:
             rf"{_wrap(done, expr.start, 0)}..{_wrap(done, expr.end, 0)}",
             PREC_PRIMARY,
         )
+    if isinstance(expr, SpecQuant):
+        command = r"\forall" if expr.quantifier == "forall" else r"\exists"
+        params = r",\;".join(
+            rf"{_latex_ident(param.name)} : {_type_latex(param.type)}"
+            for param in expr.params
+        )
+        body = _wrap(done, expr.body, 0)
+        return (rf"{command} {params}.\; {body}", 0)
     if isinstance(expr, Fold):
         command = {
             "sum": r"\sum",
@@ -535,6 +558,11 @@ def _check_expr(expr: Expr, source: str, diagnostics: list[Diagnostic]) -> None:
             _check_name(node.name, node.name_span, diagnostics)
             stack.append(node.body)
             stack.append(node.domain)
+            continue
+        if isinstance(node, SpecQuant):
+            for param in node.params:
+                _check_name(param.name, param.span, diagnostics)
+            stack.append(node.body)
             continue
         if isinstance(node, NoneLit):
             continue

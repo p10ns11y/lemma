@@ -38,7 +38,9 @@ from lemma.ast import (
     Select,
     SliceLit,
     Span,
+    DomainDecl,
     SpecDecl,
+    SpecQuant,
     Stmt,
     StringLit,
     StructDecl,
@@ -117,6 +119,7 @@ class Parser:
         enums: list[EnumDecl] = []
         specs: list[SpecDecl] = []
         notations: list[NotationDecl] = []
+        domains: list[DomainDecl] = []
         while self._peek().kind in {
             "fn",
             "struct",
@@ -124,9 +127,11 @@ class Parser:
             "axiom",
             "invariant",
             "notation",
-        }:
+        } or self._is_domain_decl():
             kind = self._peek().kind
-            if kind == "fn":
+            if self._is_domain_decl():
+                domains.append(self._parse_domain_decl())
+            elif kind == "fn":
                 funcs.append(self._parse_fn())
             elif kind == "struct":
                 structs.append(self._parse_struct())
@@ -155,6 +160,29 @@ class Parser:
             specs,
             notations,
             allow_escape,
+            domains,
+        )
+
+    def _is_domain_decl(self) -> bool:
+        tok = self._peek()
+        return tok.kind == "ident" and tok.value == "domain"
+
+    def _parse_domain_decl(self) -> DomainDecl:
+        domain_tok = self._bump()
+        if not self.interface:
+            self._fail(domain_tok, "domain is only allowed in an interface file")
+        name = self._expect_ident()
+        may_be_empty = False
+        tok = self._peek()
+        if tok.kind == "ident" and tok.value == "may_be_empty":
+            self._bump()
+            may_be_empty = True
+        self._expect("newline")
+        return DomainDecl(
+            name.value,
+            self._span(domain_tok),
+            self._span(name),
+            may_be_empty,
         )
 
     def _parse_notation(self) -> NotationDecl:
@@ -518,9 +546,30 @@ class Parser:
                 finally:
                     self._leave_nest()
             return NotationAtom(op.value, self._span(op))
+        if (
+            self.interface
+            and self._peek().kind in {"forall", "exists"}
+            and self._lookahead(1).kind == "ident"
+            and self._lookahead(2).kind == ":"
+        ):
+            return self._parse_spec_quant()
         if self._peek().kind in FOLD_OPS:
             return self._parse_fold()
         return self._parse_postfix()
+
+    def _parse_spec_quant(self) -> SpecQuant:
+        quant_tok = self._bump()
+        params = [self._parse_param()]
+        while self._peek().kind == ",":
+            self._bump()
+            params.append(self._parse_param())
+        self._expect(".")
+        self._enter_nest(quant_tok)
+        try:
+            body = self._parse_expr()
+        finally:
+            self._leave_nest()
+        return SpecQuant(quant_tok.kind, params, body, self._span(quant_tok))
 
     def _parse_fold(self) -> Fold:
         op = self._bump()

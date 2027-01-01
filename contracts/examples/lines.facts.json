@@ -1,0 +1,17 @@
+{
+  "domains": {
+    "Fn": ["main", "helper"]
+  },
+  "facts": {
+    "lines": [
+      {"args": ["main"], "value": 12},
+      {"args": ["helper"], "value": 4}
+    ],
+    "calls": [
+      {"args": ["main", "main"], "value": false},
+      {"args": ["main", "helper"], "value": true},
+      {"args": ["helper", "main"], "value": false},
+      {"args": ["helper", "helper"], "value": false}
+    ]
+  }
+}

@@ -91,6 +91,14 @@ class SpecDecl:
 
 
 @dataclass(frozen=True)
+class DomainDecl:
+    name: str
+    span: Span
+    name_span: Span
+    may_be_empty: bool = False
+
+
+@dataclass(frozen=True)
 class NotationDecl:
     symbol: str
     target: str
@@ -236,6 +244,15 @@ class Fold:
 
 
 @dataclass
+class SpecQuant:
+    quantifier: str
+    params: list[Param]
+    body: Expr
+    span: Span
+    ty: str | None = None
+
+
+@dataclass
 class NoneLit:
     span: Span
     ty: str | None = None
@@ -258,6 +275,7 @@ Expr = (
     | NotationInfix
     | Range
     | Fold
+    | SpecQuant
     | NoneLit
 )
 
@@ -345,6 +363,11 @@ class Module:
     specs: list[SpecDecl]
     notations: list[NotationDecl]
     allow_escape: bool = False
+    domains: list[DomainDecl] | None = None
+
+    def __post_init__(self) -> None:
+        if self.domains is None:
+            self.domains = []
 
 
 @dataclass

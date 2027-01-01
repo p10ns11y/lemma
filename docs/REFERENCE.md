@@ -30,6 +30,30 @@ Interface files (`.lmi`) may also declare [`AppGenMathPhyLang`](https://github.c
 
 Today `Nat` is only a specification type. `verify` treats `Nat` as `i32`. Negative integers are allowed. `Nat` is not a runtime type in `.lm` files.
 
+## check-contract
+
+`lemma check-contract <spec.lmi> --facts <facts.json>` evaluates every `invariant` over finite facts. The Python front end accepts these interface extensions, which Stage-0 does not yet parse:
+
+- `domain Name` declares a finite domain type. The name is an identifier, not a reserved word. `domain Name may_be_empty` allows that domain to have no members in the facts file.
+- An interface `fn` may take domain parameters and return `Nat` or `Bool`. `Bool` is the specification spelling of `bool`.
+- A specification body may nest `forall x: T. formula` and `exists x: T. formula`. The leading spec form stays `∀ x: T. formula`. A runtime fold stays `∀ i ∈ s, body`.
+
+The facts file is a JSON object:
+
+```json
+{
+  "domains": { "Fn": ["main", "helper"] },
+  "facts": {
+    "lines": [{ "args": ["main"], "value": 12 }],
+    "calls": [{ "args": ["main", "helper"], "value": true }]
+  }
+}
+```
+
+`domains` maps each domain type to its member strings. `facts` maps each fact function to rows of argument lists and values. `Nat` values are JSON integers that are zero or greater. `Bool` values are JSON `true` or `false`. Every used fact needs a row for every combination of domain members. An empty domain is a facts error unless the interface declares `domain Name may_be_empty`. Over an allowed empty domain, `forall` holds and `exists` fails.
+
+Exit 0 prints `holds over facts`. Exit 1 prints one line per failed invariant: the name and the `forall` binding, or `no witness exists in the domain` for `exists`. Exit 2 reports a missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty`. Those cases are errors. Later PRs add bounded testing and MiniZinc for invariants over program functions, and fact extractors for the emitted C and the binary.
+
 ## Breaking changes
 
 `exists`, `Nat`, `ℕ`, `∃`, and `notation` are reserved. On `main`, pull request #6 still lexed `exists`, `Nat`, and `ℕ` as identifiers. Those names can no longer be used as function names, parameter names, or other identifiers. Rename them. `∃` is reserved as the exists operator. `notation` is reserved for notation declarations.
@@ -350,6 +374,7 @@ A lexer error writes one line to stderr and exits with status 1:
 Each dump line is `<depth><tab><text>`. Depth starts at 0 and rises by 1 for each child. The format uses no indent padding, so a flat chain stays linear in size. A source location is written `@<line>:<column>`. The path is the same relative normalised path the token dump uses. The first line is `0<tab>module <name> <path> @<line>:<column> name @<line>:<column>`. After that the dump lists, in this order:
 
 - `use <name> @<line>:<column>` for each import
+- `domain <name> @<line>:<column> name @<line>:<column>` for each finite domain, or `domain <name> may_be_empty @<line>:<column> name @<line>:<column>` when the declaration allows an empty domain
 - `struct <name> @<line>:<column> name @<line>:<column>` with `field <name> <type> @<line>:<column> type @<line>:<column>` children
 - `enum <name> @<line>:<column> name @<line>:<column>` with `variant <name> @<line>:<column>` children
 - `fn <name> @<line>:<column> name @<line>:<column>` with `param <name> <type> @<line>:<column> type @<line>:<column>` children, then `ret <type> @<line>:<column>`, then `body` and the statements when the function has a body
