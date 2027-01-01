@@ -146,7 +146,7 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     iname = _slice_idx_name(slice_ty)
     writer.line("typedef struct {")
     writer.level += 1
-    writer.line(f"const {c_elem} *data;")
+    writer.line(f"{_slice_elem_storage(elem)} *data;")
     writer.line("int32_t len;")
     writer.level -= 1
     writer.line(f"}} {sname};")
@@ -378,6 +378,13 @@ def _mangle_type(ty: str) -> str:
         mod, name = parse_named_type(ty)
         return f"{c_ident(mod)}_{c_ident(name)}"
     raise AssertionError(ty)
+
+
+def _slice_elem_storage(elem: str) -> str:
+    # string is already `const char *`; a second `const` is a C error.
+    if elem == "string":
+        return "const char *"
+    return f"const {_c_type(elem)}"
 
 
 def _slice_c_name(slice_ty: str) -> str:
@@ -826,10 +833,9 @@ def _combine_expr(
         if expr.ty is None:
             raise AssertionError("unchecked slice literal")
         sname = _slice_c_name(expr.ty)
-        c_elem = _c_type(slice_elem(expr.ty))
         elems = ", ".join(rendered)
         return (
-            f"({sname}){{ (const {c_elem}[]){{ {elems} }}, "
+            f"({sname}){{ ({_slice_elem_storage(slice_elem(expr.ty))}[]){{ {elems} }}, "
             f"INT32_C({len(expr.elements)}) }}"
         )
     if isinstance(expr, Index):

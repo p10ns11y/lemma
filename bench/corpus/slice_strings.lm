@@ -1,0 +1,8 @@
+module slice_strings
+
+fn main() -> i32
+    let xs: []string = ["alpha", "beta"]
+    print(xs[0])
+    print(xs[1])
+    print(len(xs))
+    return 0
