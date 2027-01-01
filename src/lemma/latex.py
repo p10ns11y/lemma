@@ -206,7 +206,10 @@ def _struct_formula(decl: StructDecl) -> str:
 
 
 def _domain_formula(decl: DomainDecl) -> str:
-    return rf"\mathrm{{domain}}\;{_latex_ident(decl.name)}"
+    formula = rf"\mathrm{{domain}}\;{_latex_ident(decl.name)}"
+    if decl.may_be_empty:
+        return rf"{formula}\;\mathrm{{may\_be\_empty}}"
+    return formula
 
 
 def _enum_formula(decl: EnumDecl) -> str:

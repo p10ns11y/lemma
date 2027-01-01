@@ -2425,6 +2425,129 @@ invariant big: forall f: Fn. lines(f) >= 3
     expect(proc.stdout.strip() == "big: f=helper", proc.stdout)
 
 
+def test_check_contract_negative_nat(tmp: Path) -> None:
+    spec = """module negative
+
+domain Fn
+
+fn lines(f: Fn) -> Nat
+
+invariant sized: forall f: Fn. lines(f) >= 0
+"""
+    facts = """{
+  "domains": {"Fn": ["main"]},
+  "facts": {
+    "lines": [
+      {"args": ["main"], "value": -3}
+    ]
+  }
+}
+"""
+    spec_path, facts_path = _write_contract(tmp, "negative", spec, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 2, proc.stdout + proc.stderr)
+    expect("Nat value -3 is negative" in proc.stderr, proc.stderr)
+    expect("holds over facts" not in proc.stdout, proc.stdout)
+
+
+def test_check_contract_empty_domain(tmp: Path) -> None:
+    spec = """module empty_fn
+
+domain Fn
+
+fn lines(f: Fn) -> Nat
+
+invariant sized: forall f: Fn. lines(f) >= 0
+"""
+    facts = """{
+  "domains": {"Fn": []},
+  "facts": {
+    "lines": []
+  }
+}
+"""
+    spec_path, facts_path = _write_contract(tmp, "empty_fn", spec, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 2, proc.stdout + proc.stderr)
+    expect("domain Fn is empty" in proc.stderr, proc.stderr)
+    expect("holds over facts" not in proc.stdout, proc.stdout)
+
+
+def test_check_contract_empty_domain_allowed(tmp: Path) -> None:
+    spec_all = """module empty_ok
+
+domain Fn may_be_empty
+
+fn lines(f: Fn) -> Nat
+
+invariant sized: forall f: Fn. lines(f) >= 0
+"""
+    spec_some = """module empty_exists
+
+domain Fn may_be_empty
+
+fn lines(f: Fn) -> Nat
+
+invariant some_line: exists f: Fn. lines(f) >= 0
+"""
+    facts = """{
+  "domains": {"Fn": []},
+  "facts": {
+    "lines": []
+  }
+}
+"""
+    spec_path, facts_path = _write_contract(tmp, "empty_ok", spec_all, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+
+    spec_path, facts_path = _write_contract(tmp, "empty_exists", spec_some, facts)
+    proc = _run_contract(spec_path, facts_path)
+    expect(proc.returncode == 1, proc.stdout + proc.stderr)
+    expect("some_line: no witness exists in the domain" in proc.stdout, proc.stdout)
+
+
+def test_domain_may_be_empty_roundtrip(tmp: Path) -> None:
+    source = (
+        "module empty_roundtrip\n\n"
+        "domain Fn may_be_empty\n\n"
+        "fn lines(f: Fn) -> Nat\n\n"
+        "invariant sized: forall f: Fn. lines(f) >= 0\n"
+    )
+    dest = tmp / "empty_roundtrip.lmi"
+    dest.write_text(source, encoding="utf-8")
+    before = parse(source, "empty_roundtrip.lmi", interface=True)
+    expect(before.domains is not None and before.domains[0].may_be_empty, "marker missing")
+    proc = subprocess.run(
+        ["./lemma", "fmt", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    once = dest.read_text(encoding="utf-8")
+    expect("domain Fn may_be_empty" in once, once)
+    after = parse(once, "empty_roundtrip.lmi", interface=True)
+    expect(module_key(before) == module_key(after), "fmt changed the parsed tree")
+    dump = subprocess.run(
+        ["./lemma", "parse", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(dump.returncode == 0, dump.stderr)
+    expect("domain Fn may_be_empty" in dump.stdout, dump.stdout)
+    latex = subprocess.run(
+        ["./lemma", "latex", str(dest)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(latex.returncode == 0, latex.stderr)
+    expect(r"\mathrm{may\_be\_empty}" in latex.stdout, latex.stdout)
+
+
 def test_check_contract_example() -> None:
     proc = subprocess.run(
         [
@@ -2506,6 +2629,10 @@ def main() -> int:
             lambda: test_check_contract_missing_fact(tmp),
             lambda: test_check_contract_out_of_domain(tmp),
             lambda: test_check_contract_witness(tmp),
+            lambda: test_check_contract_negative_nat(tmp),
+            lambda: test_check_contract_empty_domain(tmp),
+            lambda: test_check_contract_empty_domain_allowed(tmp),
+            lambda: test_domain_may_be_empty_roundtrip(tmp),
             lambda: test_check_contract_example(),
         ]
         for test in tests:

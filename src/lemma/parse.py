@@ -172,8 +172,18 @@ class Parser:
         if not self.interface:
             self._fail(domain_tok, "domain is only allowed in an interface file")
         name = self._expect_ident()
+        may_be_empty = False
+        tok = self._peek()
+        if tok.kind == "ident" and tok.value == "may_be_empty":
+            self._bump()
+            may_be_empty = True
         self._expect("newline")
-        return DomainDecl(name.value, self._span(domain_tok), self._span(name))
+        return DomainDecl(
+            name.value,
+            self._span(domain_tok),
+            self._span(name),
+            may_be_empty,
+        )
 
     def _parse_notation(self) -> NotationDecl:
         notation_tok = self._expect("notation")

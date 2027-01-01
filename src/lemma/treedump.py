@@ -83,10 +83,11 @@ def _format_tree_dump(module: Module) -> str:
 
 
 def _dump_domain(decl: DomainDecl, lines: list[str]) -> None:
+    marker = " may_be_empty" if decl.may_be_empty else ""
     _write(
         lines,
         1,
-        f"domain {decl.name} {_at(decl.span)} name {_at(decl.name_span)}",
+        f"domain {decl.name}{marker} {_at(decl.span)} name {_at(decl.name_span)}",
     )
 
 

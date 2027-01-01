@@ -95,6 +95,7 @@ class DomainDecl:
     name: str
     span: Span
     name_span: Span
+    may_be_empty: bool = False
 
 
 @dataclass(frozen=True)

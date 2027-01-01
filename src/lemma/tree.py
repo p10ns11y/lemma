@@ -124,7 +124,7 @@ def module_key(module: Module) -> tuple[object, ...]:
         tuple(_enum_key(decl) for decl in module.enums),
         tuple(_notation_key(decl) for decl in module.notations),
         tuple(_spec_key(spec) for spec in module.specs),
-        tuple(decl.name for decl in (module.domains or [])),
+        tuple((decl.name, decl.may_be_empty) for decl in (module.domains or [])),
     )
 
 

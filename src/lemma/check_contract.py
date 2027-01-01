@@ -130,7 +130,7 @@ def _load_facts(module: Module, raw: object) -> FactTable:
         raise FactsError("facts JSON needs a domains object")
     if not isinstance(facts_raw, dict):
         raise FactsError("facts JSON needs a facts object")
-    declared = {decl.name for decl in module.domains or []}
+    declared = {decl.name: decl for decl in module.domains or []}
     domains: dict[str, list[str]] = {}
     for name, members in domains_raw.items():
         if not isinstance(name, str):
@@ -141,6 +141,10 @@ def _load_facts(module: Module, raw: object) -> FactTable:
             raise FactsError(f"domain {name} members must be a list of strings")
         if len(members) != len(set(members)):
             raise FactsError(f"domain {name} repeats a member")
+        if not members and not declared[name].may_be_empty:
+            raise FactsError(
+                f"domain {name} is empty; declare domain {name} may_be_empty if that is intended"
+            )
         domains[name] = list(members)
     signatures = _fact_signatures(module)
     used_domains, used_facts = _used_names(module)
@@ -301,6 +305,8 @@ def _load_fact_value(name: str, value: object, ret_ty: str) -> object:
     if ret_ty == "Nat":
         if isinstance(value, bool) or not isinstance(value, int):
             raise FactsError(f"fact {name} needs a Nat value")
+        if value < 0:
+            raise FactsError(f"fact {name} Nat value {value} is negative")
         return value
     if not isinstance(value, bool):
         raise FactsError(f"fact {name} needs a Bool value")
