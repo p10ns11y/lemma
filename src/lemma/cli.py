@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     fmt.add_argument("file", help="source or interface file")
     escapes = sub.add_parser("escapes", help="list escape forms in a source file")
     escapes.add_argument("file", help="source file (.lm)")
+    check_bin = sub.add_parser("check-bin", help="inspect a linked ELF x86-64 binary")
+    check_bin.add_argument("binary", help="linked binary to inspect")
     test_cmd = sub.add_parser("test", help="run test_* functions in .lm files")
     test_cmd.add_argument("paths", nargs="*", help="files or directories (default: .)")
     test_cmd.add_argument(
@@ -66,4 +68,8 @@ def main(argv: list[str] | None = None) -> int:
         return emit_escapes(args.file)
     if args.command == "test":
         return run_tests(args.paths, args.filter_pattern)
+    if args.command == "check-bin":
+        from lemma.check_bin import run_check_bin
+
+        return run_check_bin(args.binary)
     return 1
