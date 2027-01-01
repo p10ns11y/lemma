@@ -1319,228 +1319,152 @@ def test_verify_seam() -> None:
     expect(diagnostic.message == "expected i32, found bool", diagnostic.message)
 
 
-def _bench_snapshot(values: dict[str, float]) -> dict[str, object]:
-    program = {"name": "hello", **values}
-    return {"programs": [program]}
+def _bench_program(
+    name: str,
+    front_end_ms: float,
+    runtime_ms: float,
+    c_runtime_ms: float,
+    scale: float = 1.0,
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "front_end_ms": front_end_ms * scale,
+        "check_ms": 10.0 * scale,
+        "cc_ms": 10.0 * scale,
+        "runtime_ms": runtime_ms * scale,
+        "c_runtime_ms": c_runtime_ms * scale,
+    }
 
 
-def test_bench_regression_floor() -> None:
+def _bench_run_snapshot(
+    programs: list[dict[str, object]],
+    calibration_ms: float,
+    o2_programs: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    o2 = programs if o2_programs is None else o2_programs
+    return {
+        "calibration_ms": calibration_ms,
+        "programs": programs,
+        "profiles": {
+            "O0": {"programs": programs},
+            "O2": {"programs": o2},
+        },
+    }
+
+
+def _bench_ratio_baseline(
+    programs: list[dict[str, object]],
+    calibration_ms: float,
+    o2_programs: list[dict[str, object]] | None = None,
+) -> dict[str, object]:
+    def ratios(items: list[dict[str, object]]) -> list[dict[str, object]]:
+        stored: list[dict[str, object]] = []
+        for program in items:
+            stored.append(
+                {
+                    "name": program["name"],
+                    "lemma_over_c": float(program["runtime_ms"])
+                    / float(program["c_runtime_ms"]),
+                    "front_end_over_calibration": float(program["front_end_ms"])
+                    / calibration_ms,
+                }
+            )
+        return stored
+
+    o2 = programs if o2_programs is None else o2_programs
+    return {
+        "profiles": {
+            "O0": {"programs": ratios(programs)},
+            "O2": {"programs": ratios(o2)},
+        }
+    }
+
+
+def test_bench_uniform_slowdown_passes() -> None:
     config = bench_run.load_config()
     threshold = float(config["threshold"])
-    floors = config["noise_floor_ms"]
-    expect(isinstance(floors, dict), "noise floors missing")
-    floor = float(floors["cc_ms"])
-    baseline_cc = (floor / 0.15) + 1.0
-    baseline = _bench_snapshot(
-        {
-            "front_end_ms": 10.0,
-            "check_ms": 10.0,
-            "cc_ms": baseline_cc,
-            "runtime_ms": 10.0,
-            "c_runtime_ms": 10.0,
-        }
+    programs = [
+        _bench_program("hello", 1.0, 2.0, 1.5),
+        _bench_program("mix_points", 1.2, 150.0, 120.0),
+    ]
+    o2_programs = [
+        _bench_program("hello", 0.9, 1.8, 1.6),
+        _bench_program("mix_points", 1.1, 80.0, 79.0),
+    ]
+    baseline = _bench_ratio_baseline(programs, 20.0, o2_programs)
+    slowed = _bench_run_snapshot(
+        [
+            _bench_program("hello", 1.0, 2.0, 1.5, scale=1.5),
+            _bench_program("mix_points", 1.2, 150.0, 120.0, scale=1.5),
+        ],
+        20.0 * 1.5,
+        [
+            _bench_program("hello", 0.9, 1.8, 1.6, scale=1.5),
+            _bench_program("mix_points", 1.1, 80.0, 79.0, scale=1.5),
+        ],
     )
-    grown = _bench_snapshot(
-        {
-            "front_end_ms": 10.0,
-            "check_ms": 10.0,
-            "cc_ms": baseline_cc * 1.15,
-            "runtime_ms": 10.0,
-            "c_runtime_ms": 10.0,
-        }
-    )
-    found = bench_run.regressions(grown, baseline, threshold, floors)
-    expect(found != [], "15% growth above the noise floor passed")
-    expect(any(item.startswith("hello.cc_ms:") for item in found), str(found))
-
-    jitter_delta = floor - 0.01
-    jittered = _bench_snapshot(
-        {
-            "front_end_ms": 10.0,
-            "check_ms": 10.0,
-            "cc_ms": baseline_cc + jitter_delta,
-            "runtime_ms": 10.0,
-            "c_runtime_ms": 10.0,
-        }
-    )
-    quiet = bench_run.regressions(jittered, baseline, threshold, floors)
-    expect(quiet == [], str(quiet))
-
-    small = _bench_snapshot(
-        {
-            "front_end_ms": 10.0,
-            "check_ms": 0.049,
-            "cc_ms": baseline_cc,
-            "runtime_ms": 10.0,
-            "c_runtime_ms": 10.0,
-        }
-    )
-    noisy_small = _bench_snapshot(
-        {
-            "front_end_ms": 10.0,
-            "check_ms": 0.049 + (float(floors["check_ms"]) - 0.01),
-            "cc_ms": baseline_cc,
-            "runtime_ms": 10.0,
-            "c_runtime_ms": 10.0,
-        }
-    )
-    small_found = bench_run.regressions(noisy_small, small, threshold, floors)
-    expect(small_found == [], str(small_found))
-
-    program_floors = config["program_noise_floor_ms"]
-    expect(isinstance(program_floors, dict), "program noise floors missing")
-    mix_floors = program_floors["mix_points"]
-    expect(isinstance(mix_floors, dict), "mix_points noise floors missing")
-    mix_runtime_floor = float(mix_floors["runtime_ms"])
-    mix_baseline_runtime = (mix_runtime_floor / 0.15) + 1.0
-    mix_baseline = {
-        "programs": [
-            {
-                "name": "mix_points",
-                "front_end_ms": 10.0,
-                "check_ms": 10.0,
-                "cc_ms": 10.0,
-                "runtime_ms": mix_baseline_runtime,
-                "c_runtime_ms": mix_baseline_runtime,
-            }
-        ]
-    }
-    mix_grown = {
-        "programs": [
-            {
-                "name": "mix_points",
-                "front_end_ms": 10.0,
-                "check_ms": 10.0,
-                "cc_ms": 10.0,
-                "runtime_ms": mix_baseline_runtime * 1.15,
-                "c_runtime_ms": mix_baseline_runtime,
-            }
-        ]
-    }
-    mix_found = bench_run.regressions(
-        mix_grown, mix_baseline, threshold, floors, program_floors
-    )
-    expect(mix_found != [], "mix_points growth above its noise floor passed")
-    expect(
-        any(item.startswith("mix_points.runtime_ms:") for item in mix_found),
-        str(mix_found),
-    )
-    mix_jitter = {
-        "programs": [
-            {
-                "name": "mix_points",
-                "front_end_ms": 10.0,
-                "check_ms": 10.0,
-                "cc_ms": 10.0,
-                "runtime_ms": mix_baseline_runtime + mix_runtime_floor - 0.01,
-                "c_runtime_ms": mix_baseline_runtime,
-            }
-        ]
-    }
-    mix_quiet = bench_run.regressions(
-        mix_jitter, mix_baseline, threshold, floors, program_floors
-    )
-    expect(mix_quiet == [], str(mix_quiet))
-
-    profile_floors = config["profile_noise_floor_ms"]
-    expect(isinstance(profile_floors, dict), "profile noise floors missing")
-    expect("O2" in profile_floors, "O2 noise floors missing")
-    o2_stored = profile_floors["O2"]
-    expect(isinstance(o2_stored, dict), "O2 noise floors missing")
-    o2_mix = o2_stored["program_noise_floor_ms"]
-    expect(isinstance(o2_mix, dict), "O2 program noise floors missing")
-    expect("mix_points" in o2_mix, "O2 mix_points noise floors missing")
-
+    found = bench_run.profile_regressions(slowed, baseline, threshold)
+    expect(found == [], str(found))
     expect(bench_run.flags_for("O0") == bench_run.C_FLAGS, "O0 flags changed")
     expect("-O2" in bench_run.flags_for("O2"), "O2 flags missing -O2")
     expect("-O2" not in bench_run.flags_for("O0"), "O0 flags include -O2")
 
-    o2_floors = {
-        "front_end_ms": 1.0,
-        "check_ms": 1.0,
-        "cc_ms": 1.0,
-        "runtime_ms": 1.0,
-        "c_runtime_ms": 1.0,
-    }
-    o2_program_floors = {
-        "mix_points": {"runtime_ms": 5.0, "c_runtime_ms": 5.0}
-    }
-    o2_config = {
-        "noise_floor_ms": floors,
-        "program_noise_floor_ms": program_floors,
-        "profile_noise_floor_ms": {
-            "O2": {
-                "noise_floor_ms": o2_floors,
-                "program_noise_floor_ms": o2_program_floors,
-            }
-        },
-    }
-    o2_baseline = {
-        "programs": mix_baseline["programs"],
-        "profiles": {
-            "O0": {"programs": mix_baseline["programs"]},
-            "O2": {
-                "programs": [
-                    {
-                        "name": "mix_points",
-                        "front_end_ms": 10.0,
-                        "check_ms": 10.0,
-                        "cc_ms": 10.0,
-                        "runtime_ms": 50.0,
-                        "c_runtime_ms": 50.0,
-                    }
-                ]
-            },
-        },
-    }
-    o2_grown = {
-        "programs": mix_baseline["programs"],
-        "profiles": {
-            "O0": {"programs": mix_baseline["programs"]},
-            "O2": {
-                "programs": [
-                    {
-                        "name": "mix_points",
-                        "front_end_ms": 10.0,
-                        "check_ms": 10.0,
-                        "cc_ms": 10.0,
-                        "runtime_ms": 50.0 * 1.15,
-                        "c_runtime_ms": 50.0,
-                    }
-                ]
-            },
-        },
-    }
-    o2_found = bench_run.profile_regressions(
-        o2_grown, o2_baseline, threshold, o2_config
+
+def test_bench_lemma_to_c_ratio_rise_fails() -> None:
+    config = bench_run.load_config()
+    threshold = float(config["threshold"])
+    programs = [_bench_program("hello", 1.0, 2.0, 1.5)]
+    baseline = _bench_ratio_baseline(programs, 20.0)
+    grown = _bench_run_snapshot(
+        [_bench_program("hello", 1.0, 2.0 * 1.15, 1.5)],
+        20.0,
     )
-    expect(o2_found != [], "O2 mix_points growth above its noise floor passed")
+    found = bench_run.profile_regressions(grown, baseline, threshold)
+    expect(found != [], "15% rise in the Lemma-to-C ratio passed")
     expect(
-        any(item.startswith("O2.mix_points.runtime_ms:") for item in o2_found),
+        any(item.startswith("hello.lemma_over_c:") for item in found),
+        str(found),
+    )
+    o2_grown = _bench_run_snapshot(
+        programs,
+        20.0,
+        [_bench_program("hello", 1.0, 2.0 * 1.15, 1.5)],
+    )
+    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold)
+    expect(
+        any(item.startswith("O2.hello.lemma_over_c:") for item in o2_found),
         str(o2_found),
     )
-    o2_quiet_run = {
-        "programs": mix_baseline["programs"],
-        "profiles": {
-            "O0": {"programs": mix_baseline["programs"]},
-            "O2": {
-                "programs": [
-                    {
-                        "name": "mix_points",
-                        "front_end_ms": 10.0,
-                        "check_ms": 10.0,
-                        "cc_ms": 10.0,
-                        "runtime_ms": 50.0 + 5.0 - 0.01,
-                        "c_runtime_ms": 50.0,
-                    }
-                ]
-            },
-        },
-    }
-    o2_quiet = bench_run.profile_regressions(
-        o2_quiet_run, o2_baseline, threshold, o2_config
+
+
+def test_bench_front_end_ratio_rise_fails() -> None:
+    config = bench_run.load_config()
+    threshold = float(config["threshold"])
+    programs = [_bench_program("hello", 1.0, 2.0, 1.5)]
+    baseline = _bench_ratio_baseline(programs, 20.0)
+    grown = _bench_run_snapshot(
+        [_bench_program("hello", 1.0 * 1.15, 2.0, 1.5)],
+        20.0,
     )
-    expect(o2_quiet == [], str(o2_quiet))
+    found = bench_run.profile_regressions(grown, baseline, threshold)
+    expect(found != [], "15% rise in the front-end ratio passed")
+    expect(
+        any(item.startswith("hello.front_end_over_calibration:") for item in found),
+        str(found),
+    )
+    o2_grown = _bench_run_snapshot(
+        programs,
+        20.0,
+        [_bench_program("hello", 1.0 * 1.15, 2.0, 1.5)],
+    )
+    o2_found = bench_run.profile_regressions(o2_grown, baseline, threshold)
+    expect(
+        any(
+            item.startswith("O2.hello.front_end_over_calibration:")
+            for item in o2_found
+        ),
+        str(o2_found),
+    )
 
 
 def test_mix_points_o2_keeps_checksum(tmp: Path) -> None:
@@ -2198,7 +2122,9 @@ def main() -> int:
             lambda: test_tex_chain_10k(tmp),
             lambda: test_tex_review_cases(tmp),
             lambda: test_verify_seam(),
-            lambda: test_bench_regression_floor(),
+            lambda: test_bench_uniform_slowdown_passes(),
+            lambda: test_bench_lemma_to_c_ratio_rise_fails(),
+            lambda: test_bench_front_end_ratio_rise_fails(),
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
             lambda: test_default_emit_output_unchanged(),
