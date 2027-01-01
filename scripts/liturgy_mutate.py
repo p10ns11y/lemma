@@ -145,7 +145,7 @@ os.chdir(ROOT)
 
 from lemma.build import compile_c
 from lemma.check import verify, verify_interface
-from lemma.emit import emit_c
+from lemma.emit import _expr_pure, _folded_compare, _same_expr, emit_c
 from lemma.load import load_program
 from lemma.parse import parse
 
@@ -311,6 +311,103 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     assigned_c = emit_c(loaded_assigned.program)
     check("lm_mul_i32" not in assigned_c.split("int main", 1)[1], assigned_c)
     check("lm_add_i32(v_x, INT32_C(1))" in assigned_c, assigned_c)
+
+    same = tmp / "same_cmp.lm"
+    same.write_text(
+        "module same_cmp\n\n"
+        "use helper\n\n"
+        "struct Point\n    x: i32\n    y: i32\n\n"
+        "fn bump(n: i32) -> i32\n    return n\n\n"
+        "fn pair(a: i32, b: i32) -> i32\n    return a\n\n"
+        "fn main() -> i32\n"
+        "    let x: i32 = 1\n"
+        "    let y: i32 = 2\n"
+        "    let b: bool = true\n"
+        "    let p: Point = Point { x: 1, y: 2 }\n"
+        "    print(x == x)\n"
+        "    print(x != x)\n"
+        "    print(x < x)\n"
+        "    print(x <= x)\n"
+        "    print(x > x)\n"
+        "    print(x >= x)\n"
+        "    print(b <=> b)\n"
+        "    print(!b == !b)\n"
+        "    print(-1 == -1)\n"
+        "    print(p.x == p.x)\n"
+        "    print(x == y)\n"
+        "    print(bump(1) > bump(1))\n"
+        "    print((x == x) == (x == x))\n"
+        "    print((x == bump(1)) == (x == bump(1)))\n"
+        "    print(p.x == p.y)\n"
+        "    print(bump(1) == pair(1, 2))\n"
+        "    print(bump(1) == helper.bump(1))\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    (same.parent / "helper.lm").write_text(
+        "module helper\n\nfn bump(n: i32) -> i32\n    return n\n",
+        encoding="utf-8",
+    )
+    (same.parent / "helper.lmi").write_text(
+        "module helper\n\nfn bump(n: i32) -> i32\n",
+        encoding="utf-8",
+    )
+    loaded_same = load_program(str(same))
+    check(loaded_same.program is not None and not verify(loaded_same.program), "same_cmp verify")
+    same_c = emit_c(loaded_same.program)
+    same_main = same_c.split("int main", 1)[1]
+    check("v_x > v_x" not in same_main and "v_x == v_x" not in same_main, same_main)
+    check("v_x == v_y" in same_main, same_main)
+    check(same_main.count("lm_same_u5f_cmp_bump") >= 2, same_main)
+    same_bin = tmp / "same_cmp_bin"
+    check(compile_c(same_c, same_bin) == 0, "same_cmp compile_c failed")
+    same_ran = subprocess.run([str(same_bin)], capture_output=True, text=True, check=False)
+    check(
+        same_ran.returncode == 0
+        and same_ran.stdout
+        == "true\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\n",
+        repr(same_ran.stdout),
+    )
+    check("!" not in same_main, same_main)
+    check(").x == (" not in same_main, same_main)
+
+    parsed_same = loaded_same.program.modules["same_cmp"].source
+    main_fn = next(fn for fn in parsed_same.funcs if fn.name == "main")
+    prints = [stmt.expr for stmt in main_fn.body if type(stmt).__name__ == "ExprStmt"]
+    # print is a call statement; the compared operands sit under that call.
+    eq_call = prints[0]
+    ne_call = prints[1]
+    diff_call = prints[10]
+    bump_call = prints[11]
+    check(_folded_compare(eq_call.args[0]) == "true", "x == x folds")
+    check(_folded_compare(ne_call.args[0]) == "false", "x != x folds")
+    check(_folded_compare(diff_call.args[0]) is None, "x == y stays open")
+    check(_folded_compare(bump_call.args[0]) is None, "bump compare stays open")
+    check(_expr_pure(eq_call.args[0].left), "name is pure")
+    check(not _expr_pure(bump_call.args[0].left), "call is not pure")
+    check(_same_expr(eq_call.args[0].left, eq_call.args[0].right), "same names")
+    check(not _same_expr(diff_call.args[0].left, diff_call.args[0].right), "different names")
+    check(not _same_expr(eq_call.args[0].left, bump_call.args[0].left), "name differs from call")
+    not_cmp = prints[7].args[0]
+    check(_expr_pure(not_cmp.left), "!b is pure")
+    check(_folded_compare(not_cmp) == "true", "!b == !b folds")
+    nested_cmp = prints[12].args[0]
+    check(_expr_pure(nested_cmp.left), "x == x is pure")
+    check(_folded_compare(nested_cmp) == "true", "(x == x) == (x == x) folds")
+    mixed_cmp = prints[13].args[0]
+    check(not _expr_pure(mixed_cmp.left), "x == bump(1) is not pure")
+    check(_folded_compare(mixed_cmp) is None, "impure nested compare stays open")
+    field_diff = prints[14].args[0]
+    check(not _same_expr(field_diff.left, field_diff.right), "p.x differs from p.y")
+    call_diff = prints[15].args[0]
+    check(not _same_expr(call_diff.left, call_diff.right), "bump differs from pair")
+    check(_same_expr(bump_call.args[0].left, bump_call.args[0].right), "same calls")
+    check(not _same_expr(bump_call.args[0].left, call_diff.right), "arity differs")
+    select_cmp = prints[16].args[0]
+    check(not _same_expr(select_cmp.left, select_cmp.right), "name call differs from select call")
+    neg_cmp = prints[8].args[0]
+    check(_same_expr(neg_cmp.left, neg_cmp.right), "-1 matches -1")
+    check(not _same_expr(neg_cmp.left, eq_call.args[0].left), "unary differs from name")
 
     # Interface checks
     for lmi_rel in ("examples/geom.lmi", "examples/math.lmi", "contracts/examples/lines.lmi"):

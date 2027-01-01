@@ -89,9 +89,6 @@ def _gen_bool_expr(rng: random.Random, int_vars: list[str], bool_vars: list[str]
     if choice == "cmp":
         a = _gen_i32_expr(rng, int_vars, 1)
         b = _gen_i32_expr(rng, int_vars, 1)
-        # Avoid identical operand self-comparisons until #40 is fixed (cc -Werror=tautological-compare).
-        if b == a:
-            b = f"(({b}) + 1)"
         op = rng.choice(["==", "!=", "<", "<=", ">", ">="])
         return f"(({a}) {op} ({b}))"
     if choice == "not":
@@ -330,7 +327,7 @@ PINNED_SELF_CMP_ISSUE_40 = (
 
 
 def check_pinned_self_comparison_issue_40(lemma0: Path, work: Path) -> RunResult:
-    """Assert the current #40 cc -Werror=tautological-compare failure so this flips when #40 is fixed."""
+    """The #40 self-comparison must compile and both binaries must agree."""
     sys.path.insert(0, str(ROOT / "src"))
     from lemma.check import verify
     from lemma.load import load_program
@@ -362,21 +359,20 @@ def check_pinned_self_comparison_issue_40(lemma0: Path, work: Path) -> RunResult
         text=True,
         check=False,
     )
-    if py_build.returncode == 0 or rs_build.returncode == 0:
+    if py_build.returncode != 0 or rs_build.returncode != 0:
         return RunResult(
             False,
-            "pinned #40 self-comparison (x > x) now compiles "
-            f"(python={py_build.returncode}, rust={rs_build.returncode}); "
-            "remove the #40 exclusion in _gen_bool_expr and replace this pinned check",
-        )
-    if "tautological-compare" not in py_build.stderr or "tautological-compare" not in rs_build.stderr:
-        return RunResult(
-            False,
-            "pinned #40 self-comparison failed with an unexpected error: "
+            "pinned #40 self-comparison failed to compile: "
             f"python={py_build.stderr.strip()!r} rust={rs_build.stderr.strip()!r}",
         )
-    if py_bin.exists() or rs_bin.exists():
-        return RunResult(False, "pinned #40 failing build unexpectedly wrote a binary")
+    py_ran = subprocess.run([str(py_bin)], capture_output=True, text=True, check=False)
+    rs_ran = subprocess.run([str(rs_bin)], capture_output=True, text=True, check=False)
+    if py_ran.returncode != 0 or rs_ran.returncode != 0 or py_ran.stdout != rs_ran.stdout:
+        return RunResult(
+            False,
+            "pinned #40 self-comparison binaries disagreed: "
+            f"python={py_ran.returncode}/{py_ran.stdout!r} rust={rs_ran.returncode}/{rs_ran.stdout!r}",
+        )
     return RunResult(True, "")
 
 

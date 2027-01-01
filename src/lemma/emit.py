@@ -552,6 +552,8 @@ def _div_trunc(left: int, right: int) -> int:
 
 
 def _assigned_names(stmts: list[Stmt]) -> set[str]:
+    # Walk every statement kind. Block kinds recurse into their bodies.
+    # Leaf kinds hold expressions, not nested statements.
     names: set[str] = set()
 
     def walk(stmt: Stmt) -> None:
@@ -567,10 +569,85 @@ def _assigned_names(stmts: list[Stmt]) -> set[str]:
         if isinstance(stmt, (While, Forever, Escape)):
             for child in stmt.body:
                 walk(child)
+            return
+        if isinstance(stmt, (Let, Return, ExprStmt)):
+            return
+        raise AssertionError(type(stmt))
 
     for stmt in stmts:
         walk(stmt)
     return names
+
+
+def _expr_pure(expr: Expr) -> bool:
+    if isinstance(expr, (IntLit, BoolLit, StringLit, Name, NoneLit)):
+        return True
+    if isinstance(expr, FieldAccess):
+        return _expr_pure(expr.target)
+    if isinstance(expr, Unary):
+        if expr.op == "-" and isinstance(expr.expr, IntLit):
+            return True
+        return expr.op == "!" and _expr_pure(expr.expr)
+    if isinstance(expr, Binary):
+        if expr.op in {"==", "!=", "<", "<=", ">", ">=", "<=>", "&&", "||", "=>"}:
+            return _expr_pure(expr.left) and _expr_pure(expr.right)
+        return False
+    return False
+
+
+def _same_expr(left: Expr, right: Expr) -> bool:
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, IntLit) and isinstance(right, IntLit):
+        return left.value == right.value
+    if isinstance(left, BoolLit) and isinstance(right, BoolLit):
+        return left.value == right.value
+    if isinstance(left, StringLit) and isinstance(right, StringLit):
+        return left.value == right.value
+    if isinstance(left, Name) and isinstance(right, Name):
+        return left.name == right.name
+    if isinstance(left, NoneLit):
+        return True
+    if isinstance(left, Unary) and isinstance(right, Unary):
+        return left.op == right.op and _same_expr(left.expr, right.expr)
+    if isinstance(left, Binary) and isinstance(right, Binary):
+        return (
+            left.op == right.op
+            and _same_expr(left.left, right.left)
+            and _same_expr(left.right, right.right)
+        )
+    if isinstance(left, FieldAccess) and isinstance(right, FieldAccess):
+        return left.field == right.field and _same_expr(left.target, right.target)
+    if isinstance(left, Call) and isinstance(right, Call):
+        if type(left.callee) is not type(right.callee):
+            return False
+        if isinstance(left.callee, Name):
+            if left.callee.name != right.callee.name:
+                return False
+        elif isinstance(left.callee, Select):
+            if (left.callee.module, left.callee.name) != (
+                right.callee.module,
+                right.callee.name,
+            ):
+                return False
+        else:
+            return False
+        return len(left.args) == len(right.args) and all(
+            _same_expr(a, b) for a, b in zip(left.args, right.args)
+        )
+    return False
+
+
+def _folded_compare(expr: Binary) -> str | None:
+    if expr.op not in {"==", "!=", "<", "<=", ">", ">=", "<=>"}:
+        return None
+    if not _same_expr(expr.left, expr.right):
+        return None
+    if not _expr_pure(expr.left) or not _expr_pure(expr.right):
+        return None
+    if expr.op in {"==", "<=", ">=", "<=>"}:
+        return "true"
+    return "false"
 
 
 def _neg_range(inner: tuple[int, int] | None) -> tuple[int, int] | None:
@@ -816,6 +893,11 @@ class _Emitter:
                 if leaf is not None:
                     values.append(leaf)
                     continue
+                if isinstance(node, Binary):
+                    folded = _folded_compare(node)
+                    if folded is not None:
+                        values.append(folded)
+                        continue
                 if isinstance(node, Binary) and node.op in {"&&", "||", "=>"}:
                     stack.append(("sc_left", node))
                     stack.append(("enter", node.left))
@@ -1095,6 +1177,9 @@ def _combine_expr(
         return f"({expr.op}({rendered[0]}))"
     if isinstance(expr, Binary):
         left, right = rendered
+        folded = _folded_compare(expr)
+        if folded is not None:
+            return folded
         if expr.op == "<=>":
             return f"(({left}) == ({right}))"
         proven = emitter is not None and _op_fits(expr, emitter)
