@@ -82,6 +82,7 @@ def load_config() -> dict[str, object]:
     data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     runs = int(data["runs"])
     threshold = float(data["threshold"])
+    calibration_iterations = int(data["calibration_iterations"])
     floors = _parse_floors(data["noise_floor_ms"], "noise_floor_ms")
     program_floors = _parse_program_floors(
         data.get("program_noise_floor_ms", {}), "program_noise_floor_ms"
@@ -110,9 +111,12 @@ def load_config() -> dict[str, object]:
         raise SystemExit("bench/config.json: runs must be at least 1")
     if threshold <= 0:
         raise SystemExit("bench/config.json: threshold must be positive")
+    if calibration_iterations < 1:
+        raise SystemExit("bench/config.json: calibration_iterations must be at least 1")
     return {
         "runs": runs,
         "threshold": threshold,
+        "calibration_iterations": calibration_iterations,
         "noise_floor_ms": floors,
         "program_noise_floor_ms": program_floors,
         "profile_noise_floor_ms": profile_floors,
@@ -152,6 +156,35 @@ def time_call(fn: Callable[[], object]) -> float:
     start = time.perf_counter()
     fn()
     return time.perf_counter() - start
+
+
+# Deterministic integer mix used as the same-job CPU calibration step.
+# Each iteration does a fixed add, multiply, xor, shift, and 32-bit mask.
+# The iteration count lives in bench/config.json. The loop has no I/O.
+CALIBRATION_SINK = 0
+
+
+def calibration_step(iterations: int) -> int:
+    acc = 0
+    for i in range(iterations):
+        acc = (acc + i * 3) ^ (acc >> 1)
+        acc &= 0xFFFFFFFF
+    return acc
+
+
+def measure_calibration(runs: int, iterations: int) -> float:
+    samples: list[float] = []
+    sink = 0
+    for _ in range(runs):
+        start = time.perf_counter()
+        sink ^= calibration_step(iterations)
+        samples.append(time.perf_counter() - start)
+    global CALIBRATION_SINK
+    CALIBRATION_SINK = sink
+    median = median_ms(samples)
+    if median <= 0:
+        raise SystemExit("calibration step reported a non-positive median")
+    return median
 
 
 def compile_c_file(
@@ -283,8 +316,9 @@ def profile_programs(results: dict[str, object], profile: str) -> list[object]:
     raise SystemExit(f"bench results missing profile {profile}")
 
 
-def run_bench(runs: int) -> dict[str, object]:
+def run_bench(runs: int, calibration_iterations: int) -> dict[str, object]:
     compiler = compiler_path()
+    calibration_ms = measure_calibration(runs, calibration_iterations)
     profiles: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="lemma-bench-") as directory:
         work = Path(directory)
@@ -311,71 +345,93 @@ def run_bench(runs: int) -> dict[str, object]:
         "machine_class": machine_class(),
         "runs": runs,
         "compiler": Path(compiler).name,
+        "calibration_iterations": calibration_iterations,
+        "calibration_ms": calibration_ms,
         "programs": profiles["O0"]["programs"],
         "profiles": profiles,
     }
 
 
-def metric_map(programs: list[object]) -> dict[str, float]:
-    values: dict[str, float] = {}
+RATIO_METRICS = ("lemma_over_c", "front_end_over_calibration")
+
+
+def lemma_over_c(program: dict[str, object]) -> float:
+    runtime = float(program["runtime_ms"])
+    c_runtime = float(program["c_runtime_ms"])
+    if c_runtime <= 0:
+        raise SystemExit(f"{program['name']}: hand-written C runtime must be positive")
+    return runtime / c_runtime
+
+
+def front_end_over_calibration(program: dict[str, object], calibration_ms: float) -> float:
+    if calibration_ms <= 0:
+        raise SystemExit("calibration median must be positive")
+    return float(program["front_end_ms"]) / calibration_ms
+
+
+def current_ratios(
+    programs: list[object], calibration_ms: float
+) -> dict[str, dict[str, float]]:
+    ratios: dict[str, dict[str, float]] = {}
     for program in programs:
         if not isinstance(program, dict):
             raise SystemExit("bench program entry must be an object")
         name = str(program["name"])
-        for metric in METRICS:
-            values[f"{name}.{metric}"] = float(program[metric])
-    return values
+        ratios[name] = {
+            "lemma_over_c": lemma_over_c(program),
+            "front_end_over_calibration": front_end_over_calibration(
+                program, calibration_ms
+            ),
+        }
+    return ratios
 
 
-def metric_name(key: str) -> str:
-    return key.split(".", 1)[1]
+def baseline_ratios(programs: list[object]) -> dict[str, dict[str, float]]:
+    ratios: dict[str, dict[str, float]] = {}
+    for program in programs:
+        if not isinstance(program, dict):
+            raise SystemExit("bench baseline program entry must be an object")
+        name = str(program["name"])
+        missing = [metric for metric in RATIO_METRICS if metric not in program]
+        if missing:
+            raise SystemExit(
+                f"bench/baseline.json: {name} is missing ratio fields {missing}"
+            )
+        ratios[name] = {metric: float(program[metric]) for metric in RATIO_METRICS}
+    return ratios
 
 
-def floor_for(
-    key: str,
-    noise_floor_ms: dict[str, float],
-    program_noise_floor_ms: dict[str, dict[str, float]] | None = None,
-) -> float:
-    program, metric = key.split(".", 1)
-    if program_noise_floor_ms is not None:
-        per_program = program_noise_floor_ms.get(program)
-        if per_program is not None and metric in per_program:
-            return float(per_program[metric])
-    return float(noise_floor_ms[metric])
+def calibration_ms_of(results: dict[str, object]) -> float:
+    if "calibration_ms" not in results:
+        raise SystemExit("bench results missing calibration_ms")
+    return float(results["calibration_ms"])
 
 
 def regressions(
     current: dict[str, object],
     baseline: dict[str, object],
     threshold: float,
-    noise_floor_ms: dict[str, float],
-    program_noise_floor_ms: dict[str, dict[str, float]] | None = None,
+    profile: str = "O0",
 ) -> list[str]:
-    now = metric_map(
-        current["programs"]
-        if isinstance(current.get("programs"), list)
-        else profile_programs(current, "O0")
-    )
-    old = metric_map(
-        baseline["programs"]
-        if isinstance(baseline.get("programs"), list)
-        else profile_programs(baseline, "O0")
-    )
+    now = current_ratios(profile_programs(current, profile), calibration_ms_of(current))
+    old = baseline_ratios(profile_programs(baseline, profile))
     found: list[str] = []
     limit = 1.0 + threshold
-    for key, previous in old.items():
-        if key not in now:
-            found.append(f"{key}: missing from this run")
+    prefix = "" if profile == "O0" else f"{profile}."
+    for name, previous in old.items():
+        if name not in now:
+            found.append(f"{prefix}{name}: missing from this run")
             continue
-        if previous <= 0:
-            continue
-        delta = now[key] - previous
-        floor = floor_for(key, noise_floor_ms, program_noise_floor_ms)
-        if now[key] > previous * limit and delta > floor:
-            found.append(
-                f"{key}: {now[key]:.3f} ms > {previous:.3f} ms by more than "
-                f"{threshold:.0%} and by more than {floor:.2f} ms"
-            )
+        for metric in RATIO_METRICS:
+            baseline_ratio = previous[metric]
+            current_ratio = now[name][metric]
+            if baseline_ratio <= 0:
+                continue
+            if current_ratio > baseline_ratio * limit:
+                found.append(
+                    f"{prefix}{name}.{metric}: {current_ratio:.6f} > "
+                    f"{baseline_ratio:.6f} by more than {threshold:.0%}"
+                )
     return found
 
 
@@ -383,45 +439,55 @@ def profile_regressions(
     current: dict[str, object],
     baseline: dict[str, object],
     threshold: float,
-    config: dict[str, object],
+    config: dict[str, object] | None = None,
 ) -> list[str]:
-    floors = config["noise_floor_ms"]
-    program_floors = config["program_noise_floor_ms"]
-    if not isinstance(floors, dict) or not isinstance(program_floors, dict):
-        raise SystemExit("bench/config.json: noise floors missing")
-    found = regressions(current, baseline, threshold, floors, program_floors)
+    del config
+    found = regressions(current, baseline, threshold, "O0")
     baseline_profiles = baseline.get("profiles")
     if not isinstance(baseline_profiles, dict) or "O2" not in baseline_profiles:
         return found
-    profile_floors = config["profile_noise_floor_ms"]
-    if not isinstance(profile_floors, dict) or "O2" not in profile_floors:
-        raise SystemExit("bench/config.json: O2 noise floors missing")
-    o2 = profile_floors["O2"]
-    if not isinstance(o2, dict):
-        raise SystemExit("bench/config.json: O2 noise floors missing")
-    o2_floors = o2["noise_floor_ms"]
-    o2_program = o2["program_noise_floor_ms"]
-    if not isinstance(o2_floors, dict) or not isinstance(o2_program, dict):
-        raise SystemExit("bench/config.json: O2 noise floors missing")
-    current_o2 = {"programs": profile_programs(current, "O2")}
-    baseline_o2_body = baseline_profiles["O2"]
-    if isinstance(baseline_o2_body, dict):
-        baseline_o2 = {"programs": profile_programs({"profiles": {"O2": baseline_o2_body}}, "O2")}
-    else:
-        baseline_o2 = {"programs": baseline_o2_body}
-    for line in regressions(current_o2, baseline_o2, threshold, o2_floors, o2_program):
-        found.append(f"O2.{line}")
+    found.extend(regressions(current, baseline, threshold, "O2"))
     return found
 
 
+def ratio_table(results: dict[str, object], profile: str) -> str:
+    lines = [
+        f"{profile} ratios",
+        "",
+        "| Program | Lemma/C runtime | Front end / calibration |",
+        "| --- | ---: | ---: |",
+    ]
+    calibration_ms = calibration_ms_of(results)
+    for program in profile_programs(results, profile):
+        if not isinstance(program, dict):
+            raise SystemExit("bench program entry must be an object")
+        lines.append(
+            "| {name} | {lemma:.6f} | {front:.6f} |".format(
+                name=program["name"],
+                lemma=lemma_over_c(program),
+                front=front_end_over_calibration(program, calibration_ms),
+            )
+        )
+    return "\n".join(lines) + "\n"
+
+
 def write_outputs(results: dict[str, object], json_path: Path, markdown_path: Path) -> str:
-    chunks = []
+    chunks = [
+        "calibration: cpu_loop "
+        f"{results['calibration_iterations']} iterations, "
+        f"median {float(results['calibration_ms']):.3f} ms\n"
+    ]
     for profile in PROFILES:
         chunks.append(f"{profile}\n")
         chunks.append(markdown_table(profile_programs(results, profile)))
+        chunks.append("\n")
+        chunks.append(ratio_table(results, profile))
     table = "\n".join(chunks)
     json_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     markdown_path.write_text(table, encoding="utf-8")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        Path(summary_path).write_text(table, encoding="utf-8")
     return table
 
 
@@ -437,16 +503,16 @@ def check_baseline(
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     first = profile_regressions(results, baseline, threshold, config)
     if not first:
-        print("medians are within the baseline threshold and noise floor")
+        print("ratios are within the baseline threshold")
         return 0
     print("first run exceeded the baseline:")
     for line in first:
         print(f"  {line}")
     print("confirmation rerun")
-    confirmed = run_bench(runs)
+    confirmed = run_bench(runs, int(config["calibration_iterations"]))
     second = profile_regressions(confirmed, baseline, threshold, config)
     if not second:
-        print("confirmation rerun is within the baseline threshold and noise floor")
+        print("confirmation rerun is within the baseline threshold")
         return 0
     print("confirmation rerun also exceeded the baseline:")
     for line in second:
@@ -461,12 +527,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-baseline",
         action="store_true",
-        help="compare medians with bench/baseline.json when that file exists",
+        help="compare same-runner ratios with bench/baseline.json when that file exists",
     )
     args = parser.parse_args(argv)
     config = load_config()
     runs = int(config["runs"])
-    results = run_bench(runs)
+    results = run_bench(runs, int(config["calibration_iterations"]))
     table = write_outputs(results, args.json, args.markdown)
     print(f"machine class: {results['machine_class']}")
     print(f"date: {results['date']}")

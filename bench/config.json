@@ -1,6 +1,7 @@
 {
   "runs": 31,
   "threshold": 0.10,
+  "calibration_iterations": 500000,
   "noise_floor_ms": {
     "front_end_ms": 1.41,
     "check_ms": 0.21,
