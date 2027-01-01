@@ -46,13 +46,21 @@ def main(argv: list[str] | None = None) -> int:
     check_bin.add_argument("binary", help="linked binary to inspect")
     check_contract = sub.add_parser(
         "check-contract",
-        help="evaluate .lmi invariants over a facts table",
+        help="evaluate .lmi invariants over facts or a program",
     )
     check_contract.add_argument("file", help="interface file (.lmi)")
-    check_contract.add_argument(
+    mode = check_contract.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
         "--facts",
-        required=True,
         help="JSON file of domain members and fact tables",
+    )
+    mode.add_argument(
+        "--program",
+        help="program file (.lm) whose functions the invariants call",
+    )
+    check_contract.add_argument(
+        "--config",
+        help="JSON config for MiniZinc timeout and bounded testing",
     )
     test_cmd = sub.add_parser("test", help="run test_* functions in .lm files")
     test_cmd.add_argument("paths", nargs="*", help="files or directories (default: .)")
@@ -83,6 +91,10 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_check_bin(args.binary)
     if args.command == "check-contract":
+        if args.program:
+            from lemma.check_contract_program import run_check_contract_program
+
+            return run_check_contract_program(args.file, args.program, args.config)
         from lemma.check_contract import run_check_contract
 
         return run_check_contract(args.file, args.facts)
