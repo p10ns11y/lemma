@@ -35,6 +35,8 @@ STT_FUNC = 2
 SHN_UNDEF = 0
 SHF_EXECINSTR = 0x4
 CALLS_OUT = "calls out (relocation)"
+LEAF_PROFILE = "leaf"
+LEAF_ATTR = "__attribute__((noinline, used))"
 
 
 def run(command: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
@@ -95,6 +97,54 @@ def bench_flags(profile: str) -> tuple[str, ...]:
     if not isinstance(flags, tuple) or not flags:
         raise RuntimeError(f"bench/run flags_for({profile!r}) returned no flags")
     return tuple(str(flag) for flag in flags)
+
+
+def report_profiles() -> tuple[str, ...]:
+    return (*bench_profiles(), LEAF_PROFILE)
+
+
+def compiler_accepts(compiler: str, flag: str) -> bool:
+    probe_c = WORK / "flag-probe.c"
+    probe_o = WORK / "flag-probe.o"
+    WORK.mkdir(parents=True, exist_ok=True)
+    probe_c.write_text("int probe(void) { return 0; }\n", encoding="utf-8")
+    probe = run([compiler, flag, "-c", str(probe_c), "-o", str(probe_o)])
+    err = (probe.stderr or "") + (probe.stdout or "")
+    return (
+        probe.returncode == 0
+        and "unknown argument" not in err
+        and "unrecognized" not in err
+        and "not supported" not in err
+    )
+
+
+def leaf_flags(compiler: str) -> tuple[str, ...]:
+    flags = [*bench_flags("O2"), "-fno-inline"]
+    for extra in ("-fno-inline-small-functions", "-fkeep-static-functions"):
+        if compiler_accepts(compiler, extra):
+            flags.append(extra)
+    return tuple(flags)
+
+
+def profile_flags(compiler: str, profile: str) -> tuple[str, ...]:
+    if profile == LEAF_PROFILE:
+        return leaf_flags(compiler)
+    return bench_flags(profile)
+
+
+def leaf_source(text: str) -> str:
+    """Keep static helpers as separate functions in the report-only leaf object."""
+    lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith("static ") and "(" in stripped:
+            indent = line[: len(line) - len(stripped)]
+            lines.append(
+                f"{indent}static {LEAF_ATTR} {stripped[len('static '):]}"
+            )
+        else:
+            lines.append(line)
+    return "".join(lines)
 
 
 def ensure_cc() -> str:
@@ -163,15 +213,28 @@ def emit_corpus_c(program: str) -> Path:
 
 def compile_object(program: str, compiler: str, profile: str, c_path: Path) -> Path:
     OBJECT_DIR.mkdir(parents=True, exist_ok=True)
+    source = c_path
+    if profile == LEAF_PROFILE:
+        source = OBJECT_DIR / f"{program}-leaf.c"
+        source.write_text(leaf_source(c_path.read_text(encoding="utf-8")), encoding="utf-8")
     obj_path = OBJECT_DIR / f"{program}-{profile}.o"
     compiled = run(
-        [compiler, *bench_flags(profile), "-c", str(c_path), "-o", str(obj_path)]
+        [compiler, *profile_flags(compiler, profile), "-c", str(source), "-o", str(obj_path)]
     )
     if compiled.returncode != 0:
         raise RuntimeError(
             f"cc -c {profile} failed for {program}: {compiled.stderr.strip()}"
         )
     return obj_path
+
+
+def write_leaf_disassembly(program: str, obj_path: Path) -> Path:
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    out = REPORT_DIR / f"{program}-leaf.objdump"
+    dumped = run(["objdump", "-d", str(obj_path)])
+    text = dumped.stdout if dumped.returncode == 0 else dumped.stderr
+    out.write_text(text, encoding="utf-8")
+    return out
 
 
 def elf_functions(path: Path) -> list[dict[str, object]]:
@@ -491,7 +554,7 @@ def objects() -> int:
     summary_lines = [
         "## zerolang verify-leaf on unlinked corpus objects",
         "",
-        "This report never fails the job. Each row is one function from a `cc -c` object built with the same flags as the bench O0 and O2 profiles. `verify-leaf --elf` refuses relocatable objects (`elf-type`), so the report checks the function bytes taken from that object. An `edge-out-of-range` row whose jump or call targets an unresolved relocation is labeled `calls out (relocation)`; the raw refusal code stays in its own column. An accepted function is the only positive claim this report makes. Lemma and `cc` output are not zerolang-verified.",
+        "This report never fails the job. Each row is one function from a `cc -c` object built with the bench O0 flags, the bench O2 flags, or the leaf flags (bench O2 plus `-fno-inline`, and a report-only copy of the emitted C that marks static helpers `noinline` and `used`). `verify-leaf --elf` refuses relocatable objects (`elf-type`), so the report checks the function bytes taken from that object. An `edge-out-of-range` row whose jump or call targets an unresolved relocation is labeled `calls out (relocation)`; the raw refusal code stays in its own column. An accepted function is the only positive claim this report makes. Lemma and `cc` output are not zerolang-verified.",
         "",
         "| Program | Profile | Function | Result | Refusal code |",
         "| --- | --- | --- | --- | --- |",
@@ -511,7 +574,7 @@ def objects() -> int:
         if not ZERO.is_file():
             raise RuntimeError(f"missing {ZERO}")
         compiler = ensure_cc()
-        profiles = bench_profiles()
+        profiles = report_profiles()
         payload["profiles"] = list(profiles)
         counts: dict[str, dict[str, int]] = {
             profile: {"accepted": 0, "refused": 0, "calls_out": 0} for profile in profiles
@@ -530,10 +593,12 @@ def objects() -> int:
                 for profile in profiles:
                     profile_row: dict[str, object] = {
                         "object": f"{program}-{profile}.o",
-                        "flags": list(bench_flags(profile)),
+                        "flags": list(profile_flags(compiler, profile)),
                         "functions": [],
                     }
                     obj_path = compile_object(program, compiler, profile, c_path)
+                    if profile == LEAF_PROFILE:
+                        write_leaf_disassembly(program, obj_path)
                     functions = elf_functions(obj_path)
                     relocs = elf_text_relocs(obj_path)
                     rows: list[dict[str, object]] = []
