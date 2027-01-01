@@ -2037,6 +2037,158 @@ def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
     expect(rs_ran.stderr == py_ran.stderr, repr(rs_ran.stderr))
 
 
+def _emit_c_text(source: Path, output: Path) -> str:
+    c_path = output.with_suffix(".c")
+    proc = subprocess.run(
+        ["./lemma", "build", str(source), "-o", str(output), "--emit-c", str(c_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    return c_path.read_text(encoding="utf-8")
+
+
+def test_range_elision_and_kept_checks(tmp: Path) -> None:
+    def emit(name: str, source: str) -> str:
+        path = tmp / f"{name}.lm"
+        path.write_text(source, encoding="utf-8")
+        return _emit_c_text(path, tmp / name)
+
+    bounded = emit(
+        "bounded_step",
+        "module bounded_step\n\nfn main() -> i32\n"
+        "    return ∑ k ∈ 0..24, k + 1\n",
+    )
+    expect("v_k = (v_k + INT32_C(1));" in bounded, bounded)
+    expect("(v_k + INT32_C(1))" in bounded, bounded)
+    expect("lm_add_i32(v_k" not in bounded, bounded)
+
+    unbounded = emit(
+        "unbounded_add",
+        "module unbounded_add\n\nfn bump(k: i32) -> i32\n    return k + 1\n\n"
+        "fn main() -> i32\n    print(bump(3))\n    return 0\n",
+    )
+    expect("lm_add_i32(v_k, INT32_C(1))" in unbounded, unbounded)
+
+    variable_limit = emit(
+        "variable_limit",
+        "module variable_limit\n\nfn total(n: i32) -> i32\n"
+        "    return ∑ k ∈ 0..n, 1\n\nfn main() -> i32\n    print(total(4))\n    return 0\n",
+    )
+    expect("lm_add_i32(v_k, INT32_C(1))" in variable_limit, variable_limit)
+
+    remainders = emit(
+        "remainders",
+        "module remainders\n\nfn mix(x: i32, y: i32) -> i32\n"
+        "    return (x % 97) + (y % 89)\n\nfn main() -> i32\n"
+        "    print(mix(10, 20))\n    return 0\n",
+    )
+    mix_body = remainders.split("lm_remainders_mix", 2)[2]
+    expect("lm_add_i32" not in mix_body.split("int main", 1)[0], mix_body)
+    expect("% INT32_C(97)" in mix_body and "% INT32_C(89)" in mix_body, mix_body)
+
+    open_add = emit(
+        "open_add",
+        "module open_add\n\nfn mix(x: i32, y: i32) -> i32\n"
+        "    return (x % 97) + y\n\nfn main() -> i32\n"
+        "    print(mix(10, 20))\n    return 0\n",
+    )
+    expect("lm_add_i32" in open_add.split("lm_open_u5f_add_mix", 1)[1], open_add)
+
+    near_max = emit(
+        "near_max",
+        "module near_max\n\nfn main() -> i32\n"
+        "    return ∑ k ∈ 2147483640..2147483647, k + 10\n",
+    )
+    expect("lm_add_i32(v_k, INT32_C(10))" in near_max, near_max)
+
+    literal_limit = emit(
+        "literal_limit",
+        "module literal_limit\n\nfn main() -> i32\n"
+        "    let p: i32 = 3 % 1009\n    return ∑ k ∈ 0..24, p + k\n",
+    )
+    expect("lm_add_i32" not in literal_limit.split("for (; v_k", 1)[1].split("}", 1)[0], literal_limit)
+
+    slice_step = emit(
+        "slice_step",
+        "module slice_step\n\nfn main() -> i32\n"
+        "    let xs: []i32 = [1, 2]\n    return ∑ x ∈ xs, x\n",
+    )
+    expect("t_3 = (t_3 + INT32_C(1));" in slice_step, slice_step)
+    expect("lm_add_i32(t_3" not in slice_step, slice_step)
+
+    max_edge = emit(
+        "max_edge",
+        "module max_edge\n\nfn main() -> i32\n    print(2147483646 + 1)\n    return 0\n",
+    )
+    expect("(INT32_C(2147483646) + INT32_C(1))" in max_edge, max_edge)
+    expect("lm_add_i32(INT32_C(2147483646)" not in max_edge, max_edge)
+
+    struct_field = emit(
+        "struct_field",
+        "module struct_field\n\nstruct Point\n    x: i32\n    y: i32\n\n"
+        "fn main() -> i32\n    print(Point { x: 3, y: 4 }.x + 1)\n    return 0\n",
+    )
+    expect("lm_add_i32" not in struct_field.split("int main", 1)[1], struct_field)
+
+
+def test_range_python_and_lemma0_agree(tmp: Path) -> None:
+    source = tmp / "range_agree.lm"
+    source.write_text(
+        "module range_agree\n\n"
+        "struct Point\n    x: i32\n    y: i32\n\n"
+        "fn mix(i: i32) -> i32\n"
+        "    let p: Point = Point { x: i % 1009, y: (i / 1009) % 1009 }\n"
+        "    return ∑ k ∈ 0..24, ((p.x + k) % 97) + ((p.y + k) % 89)\n\n"
+        "fn bump(k: i32) -> i32\n    return k + 1\n\n"
+        "fn main() -> i32\n    print(mix(3) + bump(4))\n    return 0\n",
+        encoding="utf-8",
+    )
+    work = tmp / "range_agree"
+    work.mkdir()
+    py_c = work / "range.python.c"
+    py_bin = work / "range_py"
+    proc = subprocess.run(
+        ["./lemma", "build", str(source), "-o", str(py_bin), "--emit-c", str(py_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stderr)
+    emitted = py_c.read_text(encoding="utf-8")
+    expect("((v_p).f_x + v_k)" in emitted, emitted)
+    expect("lm_add_i32(v_k, INT32_C(1))" in emitted, emitted)
+    py_ran = run_binary(py_bin)
+    expect(py_ran.returncode == 0, py_ran.stderr)
+
+    lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
+    if not lemma0.is_file():
+        if shutil.which("cargo") is None:
+            expect(not os.environ.get("CI"), "cargo is required in CI to build lemma0")
+            return
+        built = subprocess.run(
+            ["cargo", "build", "--release"],
+            cwd=ROOT / "stage0",
+            capture_output=True,
+            text=True,
+        )
+        expect(built.returncode == 0, built.stderr)
+    rs_c = work / "range.rust.c"
+    rs_bin = work / "range_rs"
+    rs_build = subprocess.run(
+        [str(lemma0), "build", str(source), "-o", str(rs_bin), "--emit-c", str(rs_c)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(rs_build.returncode == 0, rs_build.stderr)
+    expect(rs_c.read_text(encoding="utf-8") == emitted, "lemma0 C differed from Python")
+    rs_ran = run_binary(rs_bin)
+    expect(rs_ran.returncode == py_ran.returncode, rs_ran.stderr)
+    expect(rs_ran.stdout == py_ran.stdout, repr(rs_ran.stdout))
+
+
 def test_bad_example_is_refused(tmp: Path) -> None:
     bindir = tmp / "bin"
     bindir.mkdir()
@@ -2933,6 +3085,8 @@ def main() -> int:
             lambda: test_phase1_checks_and_bounds(tmp),
             lambda: test_slice_string_python_and_lemma0_agree(tmp),
             lambda: test_arith_python_and_lemma0_agree(tmp),
+            lambda: test_range_elision_and_kept_checks(tmp),
+            lambda: test_range_python_and_lemma0_agree(tmp),
             lambda: test_issue13_happy(tmp),
             lambda: test_issue13_rejects(tmp),
             lambda: test_issue13_traps(tmp),
