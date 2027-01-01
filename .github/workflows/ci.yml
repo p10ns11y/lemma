@@ -28,6 +28,10 @@ jobs:
         run: node tests/check_latex_chars.mjs
       - name: Run tests
         run: python3 tests/test_lemma.py
+      - name: Run lemma test on sample files
+        run: ./lemma test tests/lm/pass.lm
+      - name: Check lemma test exit codes
+        run: python3 tests/test_runner.py
 
   readme:
     runs-on: ubuntu-latest

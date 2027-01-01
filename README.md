@@ -16,7 +16,7 @@ A `.lmi` file holds public signatures, `axiom` and `invariant` contracts, and `n
 
 Install Python 3 and a C compiler named `cc` or `gcc`. Run every command from the repository root. CI runs every `sh` block below.
 
-The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, and `escapes`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error.
+The CLI commands on `main` are `build`, `tokens`, `parse`, `latex`, `load`, `fmt`, `escapes`, and `test`. `./lemma build` calls `verify` and stops before it writes a binary when `verify` reports an error.
 
 1. Build and run the hello program.
 
@@ -104,6 +104,29 @@ cargo build --release
 ```
 
 Why: `lemma0` is the Rust seed. Today it lexes and parses. Checking and C emission stay in the Python compiler.
+
+## Test runner
+
+`lemma test` finds `fn test_*() -> bool` functions, builds each one through the C backend, compiles with `cc`, runs the binary, and reports pass, fail, and time.
+
+```mermaid
+flowchart LR
+  D["discover test_*"] --> E["emit C"]
+  E --> C["cc"]
+  C --> R["run"]
+  R --> P["report"]
+```
+
+A test is a function whose name starts with `test_`, takes no parameters, and returns `bool`. The runner looks in `.lm` files. A directory walk skips `stage0`, `.git`, and `node_modules`. A file may omit `main`; the runner supplies `fn main() -> i32` for `verify`. For each test it rewrites `main` so a `true` result exits 0 and a `false` result exits 1. `--filter <pattern>` keeps tests whose path or name contains the pattern. Any failure, including a build error, makes `lemma test` exit non-zero.
+
+```sh
+./lemma test tests/lm/pass.lm
+./lemma test tests/lm/pass.lm --filter test_add
+if ./lemma test tests/lm/fail.lm; then
+  echo "tests/lm/fail.lm passed" >&2
+  exit 1
+fi
+```
 
 ## What Lemma solves better
 
