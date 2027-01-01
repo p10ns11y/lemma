@@ -50,7 +50,7 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
-      - name: Run README command blocks
+      - name: Run README and docs command blocks
         run: python3 tests/run_readme.py
 
   stage0:
