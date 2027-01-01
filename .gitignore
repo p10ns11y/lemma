@@ -9,3 +9,4 @@ bench/results.md
 bench/work/
 .zerolang-bin/
 .zerolang-work/
+.check-bin-work/

@@ -1687,6 +1687,108 @@ def test_emit_custom_entry_links_dispatcher(tmp: Path) -> None:
     expect(ran.stdout == "hello\n", repr(ran.stdout))
 
 
+def _cc() -> str:
+    compiler = shutil.which("cc") or shutil.which("gcc")
+    expect(compiler is not None, "C compiler not found")
+    return compiler
+
+
+def _check_bin(binary: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["./lemma", "check-bin", str(binary)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_check_bin_wx(tmp: Path) -> None:
+    obj = tmp / "wx.o"
+    binary = tmp / "wx"
+    assembled = subprocess.run(
+        ["as", "-o", str(obj), str(ROOT / "tests/check_bin/wx.s")],
+        capture_output=True,
+        text=True,
+    )
+    expect(assembled.returncode == 0, assembled.stderr)
+    linked = subprocess.run(
+        ["ld", "-T", str(ROOT / "tests/check_bin/wx.ld"), "-o", str(binary), str(obj)],
+        capture_output=True,
+        text=True,
+    )
+    expect(linked.returncode == 0, linked.stderr)
+    checked = _check_bin(binary)
+    expect(checked.returncode != 0, checked.stdout + checked.stderr)
+    expect(
+        any(line.startswith("wx:") for line in checked.stdout.splitlines()),
+        checked.stdout,
+    )
+
+
+def test_check_bin_import(tmp: Path) -> None:
+    binary = tmp / "import"
+    built = subprocess.run(
+        [_cc(), "-o", str(binary), str(ROOT / "tests/check_bin/import.c")],
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    checked = _check_bin(binary)
+    expect(checked.returncode != 0, checked.stdout + checked.stderr)
+    expect(
+        any(line.startswith("import:") and "getenv" in line for line in checked.stdout.splitlines()),
+        checked.stdout,
+    )
+
+
+def test_check_bin_syscall(tmp: Path) -> None:
+    binary = tmp / "syscall"
+    built = subprocess.run(
+        [_cc(), "-o", str(binary), str(ROOT / "tests/check_bin/syscall.c")],
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    checked = _check_bin(binary)
+    expect(checked.returncode != 0, checked.stdout + checked.stderr)
+    expect(
+        any(line.startswith("syscall:") for line in checked.stdout.splitlines()),
+        checked.stdout,
+    )
+
+
+def test_check_bin_bounds(tmp: Path) -> None:
+    binary = tmp / "bounds"
+    built = subprocess.run(
+        [
+            _cc(),
+            "-O0",
+            "-fno-inline",
+            "-o",
+            str(binary),
+            str(ROOT / "tests/check_bin/bounds.c"),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    checked = _check_bin(binary)
+    expect(checked.returncode != 0, checked.stdout + checked.stderr)
+    expect(
+        any(line.startswith("bounds:") for line in checked.stdout.splitlines()),
+        checked.stdout,
+    )
+
+
+def test_check_bin_corpus_hello(tmp: Path) -> None:
+    binary = tmp / "hello"
+    proc = compile_source("bench/corpus/hello.lm", binary)
+    expect(proc.returncode == 0, proc.stderr)
+    checked = _check_bin(binary)
+    expect(checked.returncode == 0, checked.stdout + checked.stderr)
+    expect(checked.stdout == "", checked.stdout)
+
+
 def test_hello_and_calc(tmp: Path) -> None:
     hello = tmp / "hello"
     proc = compile_source("examples/hello.lm", hello)
@@ -2169,6 +2271,11 @@ def main() -> int:
             lambda: test_selfhost_lexer_matches_python_tokens(),
             lambda: test_default_emitter_matches_main_golden(),
             lambda: test_emit_custom_entry_links_dispatcher(tmp),
+            lambda: test_check_bin_wx(tmp),
+            lambda: test_check_bin_import(tmp),
+            lambda: test_check_bin_syscall(tmp),
+            lambda: test_check_bin_bounds(tmp),
+            lambda: test_check_bin_corpus_hello(tmp),
             lambda: test_hello_and_calc(tmp),
             lambda: test_bad_example_is_refused(tmp),
             lambda: test_other_checks_refuse(tmp),
