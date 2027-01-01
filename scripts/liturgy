@@ -1,0 +1,50 @@
+#!/bin/sh
+# Minimal Liturgy Guard task dispatcher for p10ns11y/lemma.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT"
+
+cmd=${1:-}
+case "$cmd" in
+  liturgy:bdd)
+    exec python3 "$ROOT/tests/bdd/run_bdd.py"
+    ;;
+  liturgy:tdd)
+    exec python3 "$ROOT/tests/tdd/run_tdd.py"
+    ;;
+  liturgy:mbt)
+    exec python3 "$ROOT/tests/mbt/run_mbt.py"
+    ;;
+  liturgy:pbt)
+    exec python3 "$ROOT/tests/pbt/run_pbt.py"
+    ;;
+  liturgy:mutate)
+    exec python3 "$ROOT/scripts/liturgy_mutate.py"
+    ;;
+  liturgy:coverage)
+    exec python3 "$ROOT/scripts/liturgy_coverage.py"
+    ;;
+  liturgy:crap)
+    exec python3 "$ROOT/scripts/liturgy_crap.py"
+    ;;
+  liturgy:formal)
+    exec python3 "$ROOT/scripts/liturgy_formal.py"
+    ;;
+  liturgy:rc)
+    exec python3 "$ROOT/scripts/liturgy_rc.py"
+    ;;
+  liturgy:drift)
+    exec python3 "$ROOT/scripts/liturgy_drift.py"
+    ;;
+  liturgy:guard)
+    exec "$ROOT/scripts/liturgy-guard.sh"
+    ;;
+  *)
+    echo "usage: scripts/liturgy <command>" >&2
+    echo "commands:" >&2
+    echo "  liturgy:bdd  liturgy:tdd  liturgy:mbt  liturgy:pbt  liturgy:mutate" >&2
+    echo "  liturgy:coverage  liturgy:crap  liturgy:formal  liturgy:rc  liturgy:guard" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,30 @@
+{
+  "pbt": {
+    "seed": 20260401,
+    "well_typed_count": 20,
+    "ill_typed_count": 15
+  },
+  "mutate": {
+    "targets": [
+      "src/lemma/check.py",
+      "src/lemma/emit.py"
+    ],
+    "seed": 20260401,
+    "max_mutants_per_file": 35,
+    "min_score": 0.74,
+    "timeout_seconds": 20
+  },
+  "coverage": {
+    "min_line_pct": 81.0,
+    "min_branch_pct": 68.0
+  },
+  "crap": {
+    "max_crap": 125.0,
+    "worst_count": 10
+  },
+  "rc": {
+    "seed": 20260401,
+    "mutations_per_file": 20,
+    "timeout_seconds": 2.0
+  }
+}
