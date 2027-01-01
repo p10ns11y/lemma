@@ -1,5 +1,5 @@
 {
-  "commit": "d6795403110a390cc86cb33d0dced1cd09bc94c3",
+  "commit": "895f7f421b9ec69b02aa5338862e123dcf9bdbf4",
   "date": "2027-01-01",
   "machine_class": "Linux x86_64, 4 CPU",
   "runs": 31,
@@ -95,43 +95,43 @@
       "programs": [
         {
           "name": "calc",
-          "front_end_ms": 1.591,
-          "check_ms": 0.294,
-          "cc_ms": 36.178,
-          "runtime_ms": 0.723,
-          "c_runtime_ms": 0.515
+          "front_end_ms": 1.415,
+          "check_ms": 0.213,
+          "cc_ms": 33.078,
+          "runtime_ms": 0.676,
+          "c_runtime_ms": 0.583
         },
         {
           "name": "hello",
-          "front_end_ms": 0.381,
-          "check_ms": 0.070,
-          "cc_ms": 35.080,
-          "runtime_ms": 0.719,
-          "c_runtime_ms": 0.519
+          "front_end_ms": 0.304,
+          "check_ms": 0.050,
+          "cc_ms": 31.486,
+          "runtime_ms": 0.655,
+          "c_runtime_ms": 0.580
         },
         {
           "name": "mix_points",
-          "front_end_ms": 1.194,
-          "check_ms": 0.240,
-          "cc_ms": 49.342,
-          "runtime_ms": 77.696,
-          "c_runtime_ms": 77.621
+          "front_end_ms": 1.055,
+          "check_ms": 0.175,
+          "cc_ms": 43.431,
+          "runtime_ms": 77.847,
+          "c_runtime_ms": 77.199
         },
         {
           "name": "range_sum",
-          "front_end_ms": 0.498,
-          "check_ms": 0.118,
-          "cc_ms": 39.374,
-          "runtime_ms": 0.799,
-          "c_runtime_ms": 0.584
+          "front_end_ms": 0.459,
+          "check_ms": 0.067,
+          "cc_ms": 35.546,
+          "runtime_ms": 0.744,
+          "c_runtime_ms": 0.620
         },
         {
           "name": "shapes",
-          "front_end_ms": 2.983,
-          "check_ms": 0.556,
-          "cc_ms": 40.555,
-          "runtime_ms": 0.701,
-          "c_runtime_ms": 0.515
+          "front_end_ms": 2.575,
+          "check_ms": 0.390,
+          "cc_ms": 36.741,
+          "runtime_ms": 0.678,
+          "c_runtime_ms": 0.591
         }
       ]
     }

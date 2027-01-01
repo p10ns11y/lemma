@@ -171,19 +171,19 @@ The `-O0` table below is from the CI bench job on 1 January 2027. Runner: ubuntu
 | range_sum | 0.479 | 0.088 | 31.590 | 0.792 | 0.623 |
 | shapes | 2.870 | 0.529 | 35.874 | 0.649 | 0.497 |
 
-The `-O2` table below is from the CI bench job on head `d679540`, 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
+The `-O2` table below is from the CI bench job on head `895f7f4`, 1 January 2027. Runner: ubuntu-latest, image ubuntu-26.04 version 20261220.41.1 (Ubuntu 26.04.1 LTS). Machine class: Linux x86_64, 4 CPU. Median of 31 runs. Times are milliseconds.
 
 | Program | Front end (ms) | Check (ms) | cc (ms) | Runtime (ms) | Hand-written C runtime (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| calc | 1.591 | 0.294 | 36.178 | 0.723 | 0.515 |
-| hello | 0.381 | 0.070 | 35.080 | 0.719 | 0.519 |
-| mix_points | 1.194 | 0.240 | 49.342 | 77.696 | 77.621 |
-| range_sum | 0.498 | 0.118 | 39.374 | 0.799 | 0.584 |
-| shapes | 2.983 | 0.556 | 40.555 | 0.701 | 0.515 |
+| calc | 1.415 | 0.213 | 33.078 | 0.676 | 0.583 |
+| hello | 0.304 | 0.050 | 31.486 | 0.655 | 0.580 |
+| mix_points | 1.055 | 0.175 | 43.431 | 77.847 | 77.199 |
+| range_sum | 0.459 | 0.067 | 35.546 | 0.744 | 0.620 |
+| shapes | 2.575 | 0.390 | 36.741 | 0.678 | 0.591 |
 
-The `-O2` floors come from the spread between the CI bench job and the CI README job on head `d679540`, same commit, two runner machines: front end 0.438 ms, check 0.166 ms, `cc` 5.770 ms, runtime 0.088 ms, hand-written C runtime 0.280 ms. The stored `-O2` floors round those maxima up to 0.44, 0.17, 5.77, 0.09, and 0.28 ms. `-O2` `mix_points` uses runtime floors of 7.77 ms and 7.76 ms, each 10% of that program's `-O2` CI median.
+The `-O2` floors come from the spread between the CI bench job and the CI README job on head `d679540`, same commit, two runner machines: front end 0.438 ms, check 0.166 ms, `cc` 5.770 ms, runtime 0.088 ms, hand-written C runtime 0.280 ms. The stored `-O2` floors round those maxima up to 0.44, 0.17, 5.77, 0.09, and 0.28 ms. `-O2` `mix_points` uses runtime floors of 7.78 ms and 7.72 ms, each 10% of that program's `-O2` CI median on head `895f7f4`.
 
-`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824` at `-O0` and at `-O2`. At `-O0`, Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281. At `-O2`, Lemma runtime is 77.696 ms and hand-written C runtime is 77.621 ms, a Lemma-to-C ratio of 1.001.
+`mix_points` walks 1,500,000 struct values and prints a checksum. The Lemma binary and the hand-written C twin both print `36294824` at `-O0` and at `-O2`. At `-O0`, Lemma runtime is 155.924 ms and hand-written C runtime is 121.688 ms, a Lemma-to-C ratio of 1.281. At `-O2`, Lemma runtime is 77.847 ms and hand-written C runtime is 77.199 ms, a Lemma-to-C ratio of 1.008.
 
 ```sh
 python3 bench/run

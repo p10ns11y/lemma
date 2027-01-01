@@ -25,8 +25,8 @@
       },
       "program_noise_floor_ms": {
         "mix_points": {
-          "runtime_ms": 7.77,
-          "c_runtime_ms": 7.76
+          "runtime_ms": 7.78,
+          "c_runtime_ms": 7.72
         }
       }
     }
