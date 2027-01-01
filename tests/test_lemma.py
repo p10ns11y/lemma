@@ -2121,8 +2121,15 @@ def test_range_elision_and_kept_checks(tmp: Path) -> None:
     )
     mix_body = remainders.split("lm_remainders_mix", 2)[2]
     expect("lm_add_i32" not in mix_body.split("int main", 1)[0], mix_body)
-    expect("lm_mod_i32(v_x, INT32_C(97))" in mix_body, mix_body)
-    expect("lm_mod_i32(v_y, INT32_C(89))" in mix_body, mix_body)
+    expect("% INT32_C(97)" in mix_body and "% INT32_C(89)" in mix_body, mix_body)
+    expect("lm_mod_i32" not in mix_body, mix_body)
+
+    open_mod = emit(
+        "open_mod",
+        "module open_mod\n\nfn rem(x: i32, d: i32) -> i32\n"
+        "    return x % d\n\nfn main() -> i32\n    print(rem(10, 3))\n    return 0\n",
+    )
+    expect("lm_mod_i32(v_x, v_d)" in open_mod, open_mod)
 
     open_add = emit(
         "open_add",

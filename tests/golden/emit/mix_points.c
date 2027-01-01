@@ -72,11 +72,11 @@ int main(void);
 
 static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
     int32_t t_1;
-    t_1 = lm_mod_i32(v_i, INT32_C(1009));
+    t_1 = (v_i % INT32_C(1009));
     int32_t t_2;
-    t_2 = lm_div_i32(v_i, INT32_C(1009));
+    t_2 = (v_i / INT32_C(1009));
     int32_t t_3;
-    t_3 = lm_mod_i32(t_2, INT32_C(1009));
+    t_3 = (t_2 % INT32_C(1009));
     lm_t_mix_u5f_points_Point t_4;
     t_4 = (lm_t_mix_u5f_points_Point){ .f_x = t_1, .f_y = t_3 };
     lm_t_mix_u5f_points_Point v_p = t_4;
@@ -92,11 +92,11 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
             int32_t t_8;
             t_8 = ((v_p).f_x + v_k);
             int32_t t_9;
-            t_9 = lm_mod_i32(t_8, INT32_C(97));
+            t_9 = (t_8 % INT32_C(97));
             int32_t t_10;
             t_10 = ((v_p).f_y + v_k);
             int32_t t_11;
-            t_11 = lm_mod_i32(t_10, INT32_C(89));
+            t_11 = (t_10 % INT32_C(89));
             int32_t t_12;
             t_12 = (t_9 + t_11);
             if (__builtin_add_overflow(t_5, t_12, &t_5)) { lm_trap("integer overflow"); }
@@ -105,7 +105,7 @@ static int32_t lm_mix_u5f_points_mix(int32_t v_i) {
     }
     int32_t v_inner = t_5;
     int32_t t_13;
-    t_13 = lm_mod_i32(v_inner, INT32_C(50));
+    t_13 = (v_inner % INT32_C(50));
     return (int32_t)(t_13);
 }
 

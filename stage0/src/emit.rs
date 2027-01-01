@@ -1537,9 +1537,17 @@ fn combine_expr(
                     format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
                 }
             } else if op == "/" {
-                format!("lm_div_i32({}, {})", rendered[0], rendered[1])
+                if op_fits(expr, emitter) {
+                    format!("({} / {})", rendered[0], rendered[1])
+                } else {
+                    format!("lm_div_i32({}, {})", rendered[0], rendered[1])
+                }
             } else if op == "%" {
-                format!("lm_mod_i32({}, {})", rendered[0], rendered[1])
+                if op_fits(expr, emitter) {
+                    format!("({} % {})", rendered[0], rendered[1])
+                } else {
+                    format!("lm_mod_i32({}, {})", rendered[0], rendered[1])
+                }
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }

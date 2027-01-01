@@ -1234,8 +1234,12 @@ def _combine_expr(
                 return f"({left} * {right})"
             return f"lm_mul_i32({left}, {right})"
         if expr.op == "/":
+            if proven:
+                return f"({left} / {right})"
             return f"lm_div_i32({left}, {right})"
         if expr.op == "%":
+            if proven:
+                return f"({left} % {right})"
             return f"lm_mod_i32({left}, {right})"
         return f"({left} {expr.op} {right})"
     if isinstance(expr, Call):
