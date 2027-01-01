@@ -9,52 +9,20 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
-static int32_t lm_add_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_add_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_sub_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_sub_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_mul_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_mul_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_neg_i32(int32_t x) {
-    int32_t r;
-    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
 int main(void);
 
 int main(void) {
     int32_t t_1;
-    t_1 = lm_add_i32(INT32_C(20), INT32_C(22));
+    if (__builtin_add_overflow(INT32_C(20), INT32_C(22), &t_1)) { lm_trap("integer overflow"); }
     int32_t v_total = t_1;
     int32_t t_2;
-    t_2 = lm_sub_i32(v_total, INT32_C(2));
+    if (__builtin_sub_overflow(v_total, INT32_C(2), &t_2)) { lm_trap("integer overflow"); }
     int32_t v_diff = t_2;
     int32_t t_3;
-    t_3 = lm_mul_i32(v_diff, INT32_C(2));
+    if (__builtin_mul_overflow(v_diff, INT32_C(2), &t_3)) { lm_trap("integer overflow"); }
     int32_t v_scaled = t_3;
     int32_t t_4;
-    t_4 = lm_neg_i32(v_scaled);
+    if (__builtin_sub_overflow(INT32_C(0), v_scaled, &t_4)) { lm_trap("integer overflow"); }
     int32_t v_neg = t_4;
     printf("%" PRId32 "\n", v_total);
     printf("%" PRId32 "\n", v_diff);

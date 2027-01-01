@@ -52,7 +52,6 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.level -= 1;
     writer.line("}");
     writer.line("");
-    emit_arith_helpers(&mut writer);
 
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
@@ -162,57 +161,6 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
     writer.level -= 1;
     writer.line("}");
     writer.line("return s.data[i];");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-}
-
-fn emit_arith_helpers(writer: &mut Writer) {
-    writer.line("static int32_t lm_add_i32(int32_t a, int32_t b) {");
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_add_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line("static int32_t lm_sub_i32(int32_t a, int32_t b) {");
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_sub_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line("static int32_t lm_mul_i32(int32_t a, int32_t b) {");
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_mul_overflow(a, b, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("");
-    writer.line("static int32_t lm_neg_i32(int32_t x) {");
-    writer.level += 1;
-    writer.line("int32_t r;");
-    writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {");
-    writer.level += 1;
-    writer.line("lm_trap(\"integer overflow\");");
-    writer.level -= 1;
-    writer.line("}");
-    writer.line("return r;");
     writer.level -= 1;
     writer.line("}");
     writer.line("");
@@ -712,10 +660,20 @@ impl Emitter<'_> {
                             ));
                         }
                     }
-                    let combined =
-                        combine_expr(self.program, self.typed, &self.module, node, &rendered, self.entry_name);
                     let temp = self.fresh(&self.ty_of(node));
-                    self.writer.line(&format!("{temp} = {combined};"));
+                    if let Some(check) = overflow_check(node, &rendered, &temp) {
+                        self.writer.line(&check);
+                    } else {
+                        let combined = combine_expr(
+                            self.program,
+                            self.typed,
+                            &self.module,
+                            node,
+                            &rendered,
+                            self.entry_name,
+                        );
+                        self.writer.line(&format!("{temp} = {combined};"));
+                    }
                     values.push(temp);
                 }
             }
@@ -756,7 +714,7 @@ impl Emitter<'_> {
             (
                 format!("{} < {hi}", var_name(name)),
                 format!(
-                    "{} = lm_add_i32({}, INT32_C(1));",
+                    "if (__builtin_add_overflow({}, INT32_C(1), &{})) {{ lm_trap(\"integer overflow\"); }}",
                     var_name(name),
                     var_name(name)
                 ),
@@ -771,7 +729,9 @@ impl Emitter<'_> {
                 .line(&format!("{} {};", c_type(&elem_ty), var_name(name)));
             (
                 format!("{idx} < ({domain_val}).len"),
-                format!("{idx} = lm_add_i32({idx}, INT32_C(1));"),
+                format!(
+                    "if (__builtin_add_overflow({idx}, INT32_C(1), &{idx})) {{ lm_trap(\"integer overflow\"); }}"
+                ),
                 format!("({domain_val}).len == INT32_C(0)"),
                 Some(format!(
                     "{} = lm_idx_{}({domain_val}, {idx});",
@@ -956,9 +916,13 @@ fn emit_leaf(typed: &Typed, expr: &Expr) -> Option<String> {
                 None
             }
         }
-        Expr::FieldAccess { .. } => typed.enum_variant(expr).map(|(emod, ename, variant)| {
-            enum_variant(emod, ename, variant)
-        }),
+        Expr::FieldAccess { target, field, .. } => {
+            if let Some((emod, ename, variant)) = typed.enum_variant(expr) {
+                Some(enum_variant(emod, ename, variant))
+            } else {
+                emit_leaf(typed, target).map(|rendered| format!("({rendered}).{}", field_name(field)))
+            }
+        }
         Expr::SliceLit { elements, .. } if elements.is_empty() => {
             let ty = typed.expr_ty(expr).expect("slice type");
             Some(format!("({}){{ NULL, INT32_C(0) }}", slice_c_name(ty)))
@@ -980,6 +944,28 @@ fn emit_children(expr: &Expr) -> Vec<&Expr> {
     }
 }
 
+fn overflow_check(expr: &Expr, rendered: &[String], dest: &str) -> Option<String> {
+    match expr {
+        Expr::Unary { op, .. } if op == "-" => Some(format!(
+            "if (__builtin_sub_overflow(INT32_C(0), {}, &{dest})) {{ lm_trap(\"integer overflow\"); }}",
+            rendered[0]
+        )),
+        Expr::Binary { op, .. } => {
+            let builtin = match op.as_str() {
+                "+" => "__builtin_add_overflow",
+                "-" => "__builtin_sub_overflow",
+                "*" => "__builtin_mul_overflow",
+                _ => return None,
+            };
+            Some(format!(
+                "if ({builtin}({}, {}, &{dest})) {{ lm_trap(\"integer overflow\"); }}",
+                rendered[0], rendered[1]
+            ))
+        }
+        _ => None,
+    }
+}
+
 fn combine_expr(
     program: &Program,
     typed: &Typed,
@@ -990,21 +976,11 @@ fn combine_expr(
 ) -> String {
     match expr {
         Expr::Unary { op, .. } => {
-            if op == "-" {
-                format!("lm_neg_i32({})", rendered[0])
-            } else {
-                format!("({op}({}))", rendered[0])
-            }
+            format!("({op}({}))", rendered[0])
         }
         Expr::Binary { op, .. } => {
             if op == "<=>" {
                 format!("(({}) == ({}))", rendered[0], rendered[1])
-            } else if op == "+" {
-                format!("lm_add_i32({}, {})", rendered[0], rendered[1])
-            } else if op == "-" {
-                format!("lm_sub_i32({}, {})", rendered[0], rendered[1])
-            } else if op == "*" {
-                format!("lm_mul_i32({}, {})", rendered[0], rendered[1])
             } else {
                 format!("({} {op} {})", rendered[0], rendered[1])
             }

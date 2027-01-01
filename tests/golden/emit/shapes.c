@@ -9,38 +9,6 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
-static int32_t lm_add_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_add_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_sub_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_sub_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_mul_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_mul_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_neg_i32(int32_t x) {
-    int32_t r;
-    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
 typedef enum {
     lm_e_geom_Quadrant_Origin,
     lm_e_geom_Quadrant_First,
@@ -76,7 +44,7 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
     t_1 = (v_n < INT32_C(0));
     if (t_1) {
         int32_t t_2;
-        t_2 = lm_neg_i32(v_n);
+        if (__builtin_sub_overflow(INT32_C(0), v_n, &t_2)) { lm_trap("integer overflow"); }
         return (int32_t)(t_2);
     }
     return (int32_t)(v_n);
@@ -84,53 +52,41 @@ static int32_t lm_geom_abs_u5f_i32(int32_t v_n) {
 
 static int32_t lm_geom_manhattan(lm_t_geom_Point v_p) {
     int32_t t_1;
-    t_1 = (v_p).f_x;
+    t_1 = lm_geom_abs_u5f_i32((v_p).f_x);
     int32_t t_2;
-    t_2 = lm_geom_abs_u5f_i32(t_1);
+    t_2 = lm_geom_abs_u5f_i32((v_p).f_y);
     int32_t t_3;
-    t_3 = (v_p).f_y;
-    int32_t t_4;
-    t_4 = lm_geom_abs_u5f_i32(t_3);
-    int32_t t_5;
-    t_5 = lm_add_i32(t_2, t_4);
-    return (int32_t)(t_5);
+    if (__builtin_add_overflow(t_1, t_2, &t_3)) { lm_trap("integer overflow"); }
+    return (int32_t)(t_3);
 }
 
 static lm_t_geom_Quadrant lm_geom_classify(lm_t_geom_Point v_p) {
-    int32_t t_1;
-    t_1 = (v_p).f_x;
+    bool t_1;
+    t_1 = ((v_p).f_x == INT32_C(0));
     bool t_2;
-    t_2 = (t_1 == INT32_C(0));
-    bool t_3;
-    t_3 = t_2;
-    if (t_3) {
-        int32_t t_4;
-        t_4 = (v_p).f_y;
-        bool t_5;
-        t_5 = (t_4 == INT32_C(0));
-        t_3 = t_5;
+    t_2 = t_1;
+    if (t_2) {
+        bool t_3;
+        t_3 = ((v_p).f_y == INT32_C(0));
+        t_2 = t_3;
     } else {
-        t_3 = false;
+        t_2 = false;
     }
-    if (t_3) {
+    if (t_2) {
         return (lm_t_geom_Quadrant)(lm_e_geom_Quadrant_Origin);
     }
-    int32_t t_6;
-    t_6 = (v_p).f_x;
-    bool t_7;
-    t_7 = (t_6 > INT32_C(0));
-    bool t_8;
-    t_8 = t_7;
-    if (t_8) {
-        int32_t t_9;
-        t_9 = (v_p).f_y;
-        bool t_10;
-        t_10 = (t_9 > INT32_C(0));
-        t_8 = t_10;
+    bool t_4;
+    t_4 = ((v_p).f_x > INT32_C(0));
+    bool t_5;
+    t_5 = t_4;
+    if (t_5) {
+        bool t_6;
+        t_6 = ((v_p).f_y > INT32_C(0));
+        t_5 = t_6;
     } else {
-        t_8 = false;
+        t_5 = false;
     }
-    if (t_8) {
+    if (t_5) {
         return (lm_t_geom_Quadrant)(lm_e_geom_Quadrant_First);
     }
     return (lm_t_geom_Quadrant)(lm_e_geom_Quadrant_Other);
@@ -148,7 +104,7 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
             int32_t t_3;
             t_3 = lm_geom_manhattan(v_p);
             if (__builtin_add_overflow(t_1, t_3, &t_1)) { lm_trap("integer overflow"); }
-            t_2 = lm_add_i32(t_2, INT32_C(1));
+            if (__builtin_add_overflow(t_2, INT32_C(1), &t_2)) { lm_trap("integer overflow"); }
         }
     }
     return (int32_t)(t_1);

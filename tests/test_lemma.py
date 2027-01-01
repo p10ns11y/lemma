@@ -1605,38 +1605,6 @@ static void lm_trap(const char *msg) {
     abort();
 }
 
-static int32_t lm_add_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_add_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_sub_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_sub_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_mul_i32(int32_t a, int32_t b) {
-    int32_t r;
-    if (__builtin_mul_overflow(a, b, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
-static int32_t lm_neg_i32(int32_t x) {
-    int32_t r;
-    if (__builtin_sub_overflow(INT32_C(0), x, &r)) {
-        lm_trap("integer overflow");
-    }
-    return r;
-}
-
 int main(void);
 
 int main(void) {
@@ -2003,8 +1971,8 @@ def test_arith_python_and_lemma0_agree(tmp: Path) -> None:
     expect(py_ran.returncode == 0, py_ran.stderr)
     expect(py_ran.stdout == "42\n40\n80\n-80\n", repr(py_ran.stdout))
     emitted = py_c.read_text(encoding="utf-8")
-    expect("lm_add_i32" in emitted and "lm_sub_i32" in emitted, emitted)
-    expect("lm_mul_i32" in emitted and "lm_neg_i32" in emitted, emitted)
+    expect("__builtin_add_overflow" in emitted and "__builtin_sub_overflow" in emitted, emitted)
+    expect("__builtin_mul_overflow" in emitted, emitted)
 
     lemma0 = ROOT / "stage0" / "target" / "release" / "lemma0"
     if not lemma0.is_file():
