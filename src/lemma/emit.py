@@ -42,6 +42,7 @@ from lemma.check import (
     parse_named_type,
     slice_elem,
 )
+from lemma.emit_facts import FactLog
 
 C_PRIMITIVE = {
     "i32": "int32_t",
@@ -54,9 +55,10 @@ I32_MAX = 2147483647
 
 
 class Writer:
-    def __init__(self) -> None:
+    def __init__(self, facts: FactLog | None = None) -> None:
         self.lines: list[str] = []
         self.level = 0
+        self.facts = facts
 
     def line(self, text: str = "") -> None:
         if text:
@@ -66,6 +68,13 @@ class Writer:
 
     def text(self) -> str:
         return "\n".join(self.lines) + "\n"
+
+
+class FactWriter(Writer):
+    def line(self, text: str = "") -> None:
+        Writer.line(self, text)
+        if text and self.facts is not None:
+            self.facts.note_line(max(self.level - 1, 0))
 
 
 _ARITH_HELPERS = (
@@ -78,8 +87,10 @@ _ARITH_HELPERS = (
 )
 
 
-def emit_c(program: Program, entry_name: str | None = None) -> str:
-    body = Writer()
+def emit_c(
+    program: Program, entry_name: str | None = None, facts: FactLog | None = None
+) -> str:
+    body: Writer = FactWriter(facts) if facts is not None else Writer()
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
     option_types = _collect_option_types(program, order)
@@ -87,11 +98,17 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     # 1. Enums
     for name in order:
         for enum_decl in program.modules[name].source.enums:
+            if facts is not None:
+                facts.section("types")
+                facts.symbol(_type_ident(name, enum_decl.name))
             body.line("typedef enum {")
             body.level += 1
             for idx, variant in enumerate(enum_decl.variants):
                 comma = "," if idx + 1 < len(enum_decl.variants) else ""
-                body.line(f"{_enum_variant(name, enum_decl.name, variant.name)}{comma}")
+                variant_name = _enum_variant(name, enum_decl.name, variant.name)
+                if facts is not None:
+                    facts.symbol(variant_name)
+                body.line(f"{variant_name}{comma}")
             body.level -= 1
             body.line(f"}} {_type_ident(name, enum_decl.name)};")
             body.line()
@@ -99,11 +116,16 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     # 2. Slice typedefs for primitives & enums (may appear inside struct fields)
     non_struct_slices = [t for t in slice_types if not is_struct_type(slice_elem(t))]
     for st in non_struct_slices:
+        if facts is not None:
+            facts.section("types")
         _emit_slice_def(body, st)
 
     # 3. Structs
     for name in order:
         for struct_decl in program.modules[name].source.structs:
+            if facts is not None:
+                facts.section("types")
+                facts.symbol(_type_ident(name, struct_decl.name))
             body.line("typedef struct {")
             body.level += 1
             for field in struct_decl.fields:
@@ -116,9 +138,14 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     # 4. Slice typedefs for structs
     struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
     for st in struct_slices:
+        if facts is not None:
+            facts.section("types")
         _emit_slice_def(body, st)
 
     for ot in option_types:
+        if facts is not None:
+            facts.section("types")
+            facts.symbol(_option_c_name(ot))
         _emit_option_def(body, ot)
 
     # 5. Prototypes
@@ -130,12 +157,15 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     # 6. Function definitions
     for name in order:
         for func in program.modules[name].source.funcs:
+            emitted = _func(program, name, func.name, entry_name)
+            if facts is not None:
+                facts.section("main" if emitted == "main" else "functions")
             _emit_function(body, program, name, func, entry_name)
             body.line()
 
     body_text = body.text()
     used = tuple(name for name in _ARITH_HELPERS if f"{name}(" in body_text)
-    writer = Writer()
+    writer: Writer = FactWriter(facts) if facts is not None else Writer()
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
     writer.line("#include <inttypes.h>")
@@ -145,10 +175,38 @@ def emit_c(program: Program, entry_name: str | None = None) -> str:
     if "lm_trap(" in body_text or used:
         _emit_trap(writer)
     _emit_arith_helpers(writer, used)
+    if facts is not None:
+        prefix = ["includes"]
+        if "lm_trap(" in body_text or used:
+            prefix.append("helpers")
+        facts.sections = prefix + facts.sections
     return writer.text() + body_text
 
 
+def _begin(writer: Writer, name: str) -> None:
+    if writer.facts is not None:
+        writer.facts.begin_func(name)
+
+
+def _end(writer: Writer) -> None:
+    if writer.facts is not None:
+        writer.facts.end_func()
+
+
+def _note_lit(writer: Writer, value: int, named: bool = False) -> None:
+    facts = writer.facts
+    if facts is not None:
+        facts.literal(value, named)
+
+
+def _note_call(writer: Writer, callee: str) -> None:
+    facts = writer.facts
+    if facts is not None:
+        facts.call(callee)
+
+
 def _emit_trap(writer: Writer) -> None:
+    _begin(writer, "lm_trap")
     writer.line("static void lm_trap(const char *msg) {")
     writer.level += 1
     writer.line('fprintf(stderr, "panic: %s\\n", msg);')
@@ -157,10 +215,12 @@ def _emit_trap(writer: Writer) -> None:
     writer.level -= 1
     writer.line("}")
     writer.line()
+    _end(writer)
 
 
 def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
     if "lm_add_i32" in used:
+        _begin(writer, "lm_add_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {"
         )
@@ -168,6 +228,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.line("int32_t r;")
         writer.line("if (__builtin_add_overflow(a, b, &r)) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -175,7 +236,9 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
     if "lm_sub_i32" in used:
+        _begin(writer, "lm_sub_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {"
         )
@@ -183,6 +246,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.line("int32_t r;")
         writer.line("if (__builtin_sub_overflow(a, b, &r)) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -190,7 +254,9 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
     if "lm_mul_i32" in used:
+        _begin(writer, "lm_mul_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {"
         )
@@ -198,6 +264,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.line("int32_t r;")
         writer.line("if (__builtin_mul_overflow(a, b, &r)) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -205,14 +272,18 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
     if "lm_neg_i32" in used:
+        _begin(writer, "lm_neg_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {"
         )
         writer.level += 1
         writer.line("int32_t r;")
+        _note_lit(writer, 0)
         writer.line("if (__builtin_sub_overflow(INT32_C(0), x, &r)) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -220,18 +291,24 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
     if "lm_div_i32" in used:
+        _begin(writer, "lm_div_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {"
         )
         writer.level += 1
+        _note_lit(writer, 0)
         writer.line("if (b == 0) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("division by zero");')
         writer.level -= 1
         writer.line("}")
+        _note_lit(writer, -1)
         writer.line("if (a == INT32_MIN && b == -1) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -239,18 +316,24 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
     if "lm_mod_i32" in used:
+        _begin(writer, "lm_mod_i32")
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {"
         )
         writer.level += 1
+        _note_lit(writer, 0)
         writer.line("if (b == 0) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("modulo by zero");')
         writer.level -= 1
         writer.line("}")
+        _note_lit(writer, -1)
         writer.line("if (a == INT32_MIN && b == -1) {")
         writer.level += 1
+        _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
         writer.level -= 1
         writer.line("}")
@@ -258,6 +341,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.level -= 1
         writer.line("}")
         writer.line()
+        _end(writer)
 
 
 def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
@@ -265,6 +349,8 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     c_elem = _c_type(elem)
     sname = _slice_c_name(slice_ty)
     iname = _slice_idx_name(slice_ty)
+    if writer.facts is not None:
+        writer.facts.symbol(sname)
     writer.line("typedef struct {")
     writer.level += 1
     writer.line(f"{_slice_elem_storage(elem)} *data;")
@@ -272,8 +358,12 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     writer.level -= 1
     writer.line(f"}} {sname};")
     writer.line()
+    if writer.facts is not None:
+        writer.facts.section("helpers")
+    _begin(writer, iname)
     writer.line(f"static {c_elem} {iname}({sname} s, int32_t i) {{")
     writer.level += 1
+    _note_lit(writer, 0)
     writer.line("if (i < 0 || i >= s.len) {")
     writer.level += 1
     writer.line(
@@ -288,6 +378,7 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     writer.level -= 1
     writer.line("}")
     writer.line()
+    _end(writer)
 
 
 def _collect_slice_types(program: Program, order: list[str]) -> list[str]:
@@ -464,15 +555,19 @@ def _resolve_typeref(program: Program, current_mod: str, ref: TypeRef) -> str:
     return f"[]{base}" if ref.is_slice else base
 
 
-def _zero_value(ty: str) -> str:
+def _zero_value(ty: str, writer: Writer | None = None) -> str:
     if ty == "i32":
+        if writer is not None:
+            _note_lit(writer, 0)
         return "INT32_C(0)"
     if ty == "bool":
         return "false"
     if ty == "string":
         return "NULL"
     if is_option_type(ty):
-        return f"({_c_type(ty)}){{ false, {_zero_value(option_elem(ty))} }}"
+        return f"({_c_type(ty)}){{ false, {_zero_value(option_elem(ty), writer)} }}"
+    if writer is not None:
+        _note_lit(writer, 0)
     return "{0}"
 
 
@@ -947,11 +1042,13 @@ class _Emitter:
                     if node.ty is None:
                         raise AssertionError("unchecked none")
                     values.append(
-                        f"({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty))} }}"
+                        f"({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty), self.writer)} }}"
                     )
                     continue
                 leaf = _emit_leaf(node)
                 if leaf is not None:
+                    if self.writer.facts is not None:
+                        _note_leaf_literals(self.writer, node)
                     values.append(leaf)
                     continue
                 if isinstance(node, Binary):
@@ -1022,12 +1119,15 @@ class _Emitter:
                 if isinstance(node, Call):
                     self.emit_call_measure(node, rendered)
                     if isinstance(node.callee, Name) and node.callee.name == "get":
+                        _note_call(self.writer, "lm_trap")
                         self.writer.line(
                             f"if (!({rendered[0]}).some) {{ lm_trap(\"get of none\"); }}"
                         )
                 combined = _combine_expr(
                     self.program, self.module, node, rendered, self.entry_name, self
                 )
+                if self.writer.facts is not None:
+                    _note_combined_facts(self, node)
                 temp = self.fresh(node.ty)
                 self.writer.line(f"{temp} = {combined};")
                 values.append(temp)
@@ -1054,32 +1154,52 @@ class _Emitter:
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
             length_test = f"{_var(node.name)} < {hi}"
             step = _range_step(node.name, node.domain)
+            _note_lit(writer, 1)
+            if not (
+                isinstance(node.domain, Range)
+                and _literal_value(node.domain.end) is not None
+            ):
+                _note_call(writer, "lm_add_i32")
             empty = f"{hi} <= {lo}"
+            bounded = _literal_bound(node.domain.start) and _literal_bound(node.domain.end)
         else:
             idx = self.fresh("i32")
+            _note_lit(writer, 0)
             writer.line(f"{idx} = INT32_C(0);")
             domain = self.emit_expr(node.domain)
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
             length_test = f"{idx} < ({domain}).len"
+            _note_lit(writer, 1)
             step = f"{idx} = ({idx} + INT32_C(1));"
+            _note_lit(writer, 0)
             empty = f"({domain}).len == INT32_C(0)"
+            _note_call(writer, f"lm_idx_{_mangle_type(node.elem_ty)}")
             bind = f"{_var(node.name)} = lm_idx_{_mangle_type(node.elem_ty)}({domain}, {idx});"
+            bounded = True
+        if self.func is not None and self.func.decreases is not None:
+            bounded = True
+        if writer.facts is not None:
+            writer.facts.loop(bounded)
         if node.op == "sum":
+            _note_lit(writer, 0)
             writer.line(f"{result} = INT32_C(0);")
         elif node.op == "prod":
+            _note_lit(writer, 1)
             writer.line(f"{result} = INT32_C(1);")
         elif node.op == "forall":
             writer.line(f"{result} = true;")
         elif node.op == "exists":
             writer.line(f"{result} = false;")
         elif node.op in {"max", "min"}:
+            _note_call(writer, "lm_trap")
             writer.line(f"if ({empty}) {{ lm_trap(\"empty max or min\"); }}")
+            _note_lit(writer, 0)
             writer.line(f"{result} = INT32_C(0);")
             started = self.fresh("bool")
             writer.line(f"{started} = false;")
         elif node.op == "first":
             writer.line(
-                f"{result} = ({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty))} }};"
+                f"{result} = ({_c_type(node.ty)}){{ false, {_zero_value(option_elem(node.ty), writer)} }};"
             )
         writer.line(f"for (; {length_test}; ) {{")
         writer.level += 1
@@ -1140,6 +1260,8 @@ class _Emitter:
         if target is None or target.decreases is None:
             return
         measure = _subst_params(target.decreases, target, rendered)
+        _note_lit(self.writer, 0)
+        _note_call(self.writer, "lm_trap")
         self.writer.line(f"if (({measure}) < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
         callee_key: tuple[str, str] | None = None
         if isinstance(callee, Name):
@@ -1177,6 +1299,82 @@ def _subst_params(expr: Expr, func: Func, rendered: list[str]) -> str:
         raise AssertionError("decreases measure must be an integer expression")
 
     return walk(expr)
+
+
+def _literal_bound(expr: Expr) -> bool:
+    if isinstance(expr, IntLit):
+        return True
+    return isinstance(expr, Unary) and expr.op == "-" and isinstance(expr.expr, IntLit)
+
+
+def _note_i32(writer: Writer, value: int) -> None:
+    if value == I32_MIN:
+        _note_lit(writer, 2147483647)
+        _note_lit(writer, 1)
+        return
+    _note_lit(writer, value)
+
+
+def _note_leaf_literals(writer: Writer, expr: Expr) -> None:
+    if isinstance(expr, IntLit):
+        _note_i32(writer, expr.value)
+        return
+    if isinstance(expr, Unary) and expr.op == "-" and isinstance(expr.expr, IntLit):
+        _note_i32(writer, -expr.expr.value)
+        return
+    if isinstance(expr, FieldAccess) and expr.enum_variant is None:
+        _note_leaf_literals(writer, expr.target)
+        return
+    if isinstance(expr, SliceLit) and not expr.elements:
+        _note_lit(writer, 0)
+
+
+def _note_combined_facts(emitter: _Emitter, node: Expr) -> None:
+    writer = emitter.writer
+    if isinstance(node, Call):
+        callee = node.callee
+        if isinstance(callee, Name) and callee.name in {
+            "len",
+            "some",
+            "is_some",
+            "get",
+            "print",
+        }:
+            return
+        if isinstance(callee, Name):
+            _note_call(
+                writer, _func(emitter.program, emitter.module, callee.name, emitter.entry_name)
+            )
+            return
+        if isinstance(callee, Select):
+            _note_call(
+                writer,
+                _func(emitter.program, callee.module, callee.name, emitter.entry_name),
+            )
+        return
+    if isinstance(node, Binary) and node.op in {"+", "-", "*", "/", "%"}:
+        if _folded_compare(node) is not None:
+            return
+        if _op_fits(node, emitter):
+            return
+        helper = {
+            "+": "lm_add_i32",
+            "-": "lm_sub_i32",
+            "*": "lm_mul_i32",
+            "/": "lm_div_i32",
+            "%": "lm_mod_i32",
+        }[node.op]
+        _note_call(writer, helper)
+        return
+    if isinstance(node, Unary) and node.op == "-":
+        if not _op_fits(node, emitter):
+            _note_call(writer, "lm_neg_i32")
+        return
+    if isinstance(node, SliceLit) and node.elements:
+        _note_lit(writer, len(node.elements))
+        return
+    if isinstance(node, Index) and node.target.ty is not None:
+        _note_call(writer, _slice_idx_name(node.target.ty))
 
 
 def _emit_leaf(expr: Expr) -> str | None:
@@ -1318,6 +1516,7 @@ def _emit_function(
     func: Func,
     entry_name: str | None = None,
 ) -> None:
+    _begin(writer, _func(program, module, func.name, entry_name))
     writer.line(_prototype(program, module, func, entry_name) + " {")
     writer.level += 1
     emitter = _Emitter(writer, program, module, entry_name)
@@ -1327,11 +1526,14 @@ def _emit_function(
     if func.decreases is not None:
         emitter.measure_name = "lm_measure"
         writer.line(f"int32_t {emitter.measure_name} = {emitter.emit_expr(func.decreases)};")
+        _note_lit(writer, 0)
+        _note_call(writer, "lm_trap")
         writer.line(f"if ({emitter.measure_name} < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
     for stmt in func.body or []:
         _emit_stmt(emitter, func, stmt)
     writer.level -= 1
     writer.line("}")
+    _end(writer)
 
 
 def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
@@ -1381,6 +1583,8 @@ def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
         writer.line("}")
         return
     if isinstance(stmt, Forever):
+        if writer.facts is not None:
+            writer.facts.loop(func.decreases is not None)
         writer.line("while (true) {")
         writer.level += 1
         for child in stmt.body:
@@ -1394,6 +1598,8 @@ def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
             _emit_stmt(emitter, func, child)
         return
     if isinstance(stmt, While):
+        if writer.facts is not None:
+            writer.facts.loop(func.decreases is not None)
         writer.line("while (true) {")
         writer.level += 1
         writer.line(f"if (!({emitter.emit_expr(stmt.cond)})) {{")

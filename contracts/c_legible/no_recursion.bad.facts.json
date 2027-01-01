@@ -1,0 +1,214 @@
+{
+  "domains": {
+    "Func": [
+      "lm_a",
+      "lm_b"
+    ],
+    "Loop": [
+      "lm_mainish_0"
+    ],
+    "Symbol": [
+      "lm_a",
+      "lm_b"
+    ],
+    "Lit": [
+      "lit_0"
+    ],
+    "Section": [
+      "includes",
+      "functions"
+    ]
+  },
+  "facts": {
+    "lines": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": 4
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": 4
+      }
+    ],
+    "depth": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": 0
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": 0
+      }
+    ],
+    "has_goto": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": false
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          "lm_a",
+          "lm_a"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "lm_a",
+          "lm_b"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_b",
+          "lm_a"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_b",
+          "lm_b"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "lm_a",
+          "lm_a"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_a",
+          "lm_b"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_b",
+          "lm_a"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_b",
+          "lm_b"
+        ],
+        "value": true
+      }
+    ],
+    "prefixed": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": true
+      }
+    ],
+    "hosted": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": false
+      }
+    ],
+    "literal_ok": [
+      {
+        "args": [
+          "lit_0"
+        ],
+        "value": true
+      }
+    ],
+    "rank": [
+      {
+        "args": [
+          "includes"
+        ],
+        "value": 1
+      },
+      {
+        "args": [
+          "functions"
+        ],
+        "value": 5
+      }
+    ],
+    "before": [
+      {
+        "args": [
+          "includes",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "includes",
+          "functions"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "functions",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "functions",
+          "functions"
+        ],
+        "value": false
+      }
+    ],
+    "bounded": [
+      {
+        "args": [
+          "lm_mainish_0"
+        ],
+        "value": true
+      }
+    ]
+  }
+}

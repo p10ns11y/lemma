@@ -2,7 +2,7 @@
 
 `./lemma check-contract <spec.lmi> --facts <facts.json>` typechecks a contract interface and evaluates every `invariant` over the finite domains and fact tables in `facts.json`. Exit 0 prints `holds over facts`. A failed invariant exits 1 and prints one line per failure: the invariant name and, for `forall`, the binding that broke it, or for `exists`, that no witness exists in the domain. A missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty` exits 2. This command reports whether the invariants hold over the given facts.
 
-The facts file is a JSON object with `domains` and `facts`. Each domain name maps to a list of member strings. Each fact name maps to a list of rows `{"args": [...], "value": ...}`. Later PRs add fact extractors for the emitted C and the binary.
+The facts file is a JSON object with `domains` and `facts`. Each domain name maps to a list of member strings. Each fact name maps to a list of rows `{"args": [...], "value": ...}`. `lemma c-facts` extracts the emitted-C facts. A later change adds facts for the binary.
 
 ```sh
 ./lemma check-contract contracts/examples/lines.lmi --facts contracts/examples/lines.facts.json
@@ -55,3 +55,40 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 ./lemma bbox-facts contracts/examples/bbox.facts.json -o /tmp/bbox.closed.json
 ./lemma check-contract contracts/bbox.lmi --facts contracts/examples/bbox.facts.json
 ```
+
+## C legibility
+
+`./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
+
+`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI runs the corpus in report-only mode until every emitted corpus program holds.
+
+The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order, with helper prototypes and helpers as one section, then functions, then `main`.
+
+Depth counts blocks inside a function body. The function body starts at depth 0. Each `if`, `else`, `for`, `while`, and bare `{` block inside the body adds 1. The function's own braces do not count. The recorded depth is the maximum.
+
+A line is a non-empty line of an emitted function definition, from the signature through the closing brace.
+
+Symbols are file-scope names the emitter writes: functions, types, and enum constants. The emitter writes no macros and no globals today. Locals named `v_`, fields named `f_`, and temporaries named `t_` are not symbols. Helper parameters are not symbols. The hosted entry `main` is recorded as `hosted`, because the host requires that name.
+
+An integer literal is a number the emitter writes, including the argument of `INT32_C` and a bare `0`, `1`, or `-1`. The value is acceptable when it is 0 or 1, or when it is written through a named constant. The emitter writes no named constants today. A trap message string is not an integer literal. `INT32_MIN` is a header macro, not an integer literal written by the emitter.
+
+A loop is bounded when it is a range loop whose ends are integer literals, or a slice loop bounded by `len`, or when the enclosing function has a `decreases` measure.
+
+`reach` reuses the flow closure. A function reaches another when one of its direct callees reaches that function in the reflexive closure. A self-call counts. A function does not reach itself merely because the closure is reflexive.
+
+| Rule | Invariant | Fact | Source |
+| --- | --- | --- | --- |
+| Function length | `short` | `lines` | emitted definition lines |
+| Nesting | `shallow` | `depth` | block depth while writing the body |
+| Recursion | `no_recursion` | `reach` | call edges closed like flow `reach` |
+| Goto | `no_goto` | `has_goto` | the emitter writes no `goto` |
+| Symbol prefix | `prefixed` | `prefixed`, `hosted` | file-scope names written by the emitter |
+| Integer literals | `literals` | `literal_ok` | integer values written by the emitter |
+| File layout | `layout` | `before`, `rank` | section order while writing the file |
+| Loops | `loops` | `bounded` | range ends, slice `len`, or `decreases` |
+
+```sh
+./lemma c-facts examples/hello.lm -o /tmp/hello.c-facts.json
+./lemma check-contract contracts/c_legible.lmi --facts /tmp/hello.c-facts.json
+```
+

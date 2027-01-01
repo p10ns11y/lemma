@@ -68,6 +68,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     bbox_facts.add_argument("file", help="bbox facts JSON")
     bbox_facts.add_argument("-o", "--output", required=True, help="facts JSON to write")
+    c_facts = sub.add_parser(
+        "c-facts",
+        help="extract C legibility facts from a .lm module",
+    )
+    c_facts.add_argument("file", help="program file (.lm)")
+    c_facts.add_argument("-o", "--output", required=True, help="facts JSON to write")
     flow_facts = sub.add_parser(
         "flow-facts",
         help="extract check-contract facts from an XState v5 machine JSON file",
@@ -119,6 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         from lemma.bbox_facts import run_bbox_facts
 
         return run_bbox_facts(args.file, args.output)
+    if args.command == "c-facts":
+        from lemma.c_facts import run_c_facts
+
+        return run_c_facts(args.file, args.output)
     if args.command == "flow-facts":
         from lemma.flow_facts import run_flow_facts
 

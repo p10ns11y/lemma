@@ -155,6 +155,7 @@ from lemma.emit import (
     _same_expr,
     emit_c,
 )
+from lemma.c_facts import facts_from_program
 from lemma.load import load_program
 from lemma.parse import parse
 
@@ -400,6 +401,9 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     not_cmp = prints[7].args[0]
     check(_expr_pure(not_cmp.left), "!b is pure")
     check(_folded_compare(not_cmp) == "true", "!b == !b folds")
+    bool_cmp = prints[6].args[0]
+    check(_folded_compare(bool_cmp) == "true", "b <=> b folds")
+    check(_same_expr(bool_cmp.left, bool_cmp.right), "same bool names")
     nested_cmp = prints[12].args[0]
     check(_expr_pure(nested_cmp.left), "x == x is pure")
     check(_folded_compare(nested_cmp) == "true", "(x == x) == (x == x) folds")
@@ -459,6 +463,35 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
         lmi_path = ROOT / lmi_rel
         mod = parse(lmi_path.read_text(encoding="utf-8"), lmi_rel, interface=True)
         check(verify_interface(mod) == [], f"verify_interface {lmi_rel}")
+
+    hello_loaded = load_program("examples/hello.lm")
+    check(hello_loaded.program is not None and not verify(hello_loaded.program), "hello loads for facts")
+    hello_facts = facts_from_program(hello_loaded.program)
+    hello_lines = {row["args"][0]: row["value"] for row in hello_facts["facts"]["lines"]}
+    hello_depth = {row["args"][0]: row["value"] for row in hello_facts["facts"]["depth"]}
+    check(hello_lines.get("main") == 4, str(hello_lines))
+    check(hello_depth.get("main") == 0, str(hello_depth))
+    check(hello_facts["domains"]["Section"] == ["includes", "main"], str(hello_facts["domains"]))
+
+    shapes_loaded = load_program("examples/shapes.lm")
+    check(shapes_loaded.program is not None and not verify(shapes_loaded.program), "shapes loads for facts")
+    shapes_facts = facts_from_program(shapes_loaded.program)
+    shape_lines = {row["args"][0]: row["value"] for row in shapes_facts["facts"]["lines"]}
+    shape_depth = {row["args"][0]: row["value"] for row in shapes_facts["facts"]["depth"]}
+    check(shape_lines.get("lm_trap") == 5, str(shape_lines))
+    check(shape_depth.get("lm_geom_sum_u5f_manhattan") == 2, str(shape_depth))
+    check(shapes_facts["domains"]["Section"][:2] == ["includes", "helpers"], str(shapes_facts["domains"]))
+    reach_rows = {
+        (row["args"][0], row["args"][1]): row["value"]
+        for row in shapes_facts["facts"]["reach"]
+    }
+    check(reach_rows.get(("main", "lm_geom_manhattan")) is True, str(reach_rows))
+    neg_calls = [
+        row
+        for row in shapes_facts["facts"]["calls"]
+        if row["args"][1] == "lm_neg_i32" and row["value"]
+    ]
+    check(len(neg_calls) >= 1, str(shapes_facts["facts"]["calls"]))
 """
 
 
