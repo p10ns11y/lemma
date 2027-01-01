@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Stdlib AST mutation tester over src/lemma/check.py and src/lemma/emit.py.
+
+Mutants execute in isolated temporary module copies so the working tree is
+never modified. Surviving mutants are printed and appended to GITHUB_STEP_SUMMARY.
+"""
+
+from __future__ import annotations
+
+import ast
+import concurrent.futures
+import copy
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_PATH = ROOT / "config" / "liturgy-guard.json"
+SRC_LEMMA = ROOT / "src" / "lemma"
+
+
+@dataclass(frozen=True)
+class Mutant:
+    mid: int
+    rel_path: str
+    lineno: int
+    description: str
+    mutated_source: str
+
+
+COMPARE_SWAPS: dict[type[ast.cmpop], tuple[str, type[ast.cmpop]]] = {
+    ast.Eq: ("== -> !=", ast.NotEq),
+    ast.NotEq: ("!= -> ==", ast.Eq),
+    ast.Lt: ("< -> <=", ast.LtE),
+    ast.LtE: ("<= -> <", ast.Lt),
+    ast.Gt: ("> -> >=", ast.GtE),
+    ast.GtE: (">= -> >", ast.Gt),
+    ast.In: ("in -> not in", ast.NotIn),
+    ast.NotIn: ("not in -> in", ast.In),
+    ast.Is: ("is -> is not", ast.IsNot),
+    ast.IsNot: ("is not -> is", ast.Is),
+}
+
+BOOLOP_SWAPS: dict[type[ast.boolop], tuple[str, type[ast.boolop]]] = {
+    ast.And: ("and -> or", ast.Or),
+    ast.Or: ("or -> and", ast.And),
+}
+
+
+def _collect_sites(tree: ast.AST) -> list[tuple[int, int, str]]:
+    """Return (node_index, lineno, description) for candidate mutation nodes."""
+    sites: list[tuple[int, int, str]] = []
+    for idx, node in enumerate(ast.walk(tree)):
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            op_type = type(node.ops[0])
+            if op_type in COMPARE_SWAPS:
+                sites.append((idx, getattr(node, "lineno", 0), f"compare {COMPARE_SWAPS[op_type][0]}"))
+        elif isinstance(node, ast.BoolOp) and type(node.op) in BOOLOP_SWAPS:
+            sites.append((idx, getattr(node, "lineno", 0), f"boolop {BOOLOP_SWAPS[type(node.op)][0]}"))
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            sites.append((idx, getattr(node, "lineno", 0), "drop unary not"))
+        elif isinstance(node, ast.If):
+            sites.append((idx, getattr(node, "lineno", 0), "negate if condition"))
+    return sites
+
+
+def _apply_mutation(tree: ast.AST, target_idx: int) -> str | None:
+    cloned = copy.deepcopy(tree)
+    for idx, node in enumerate(ast.walk(cloned)):
+        if idx != target_idx:
+            continue
+        if isinstance(node, ast.Compare) and len(node.ops) == 1:
+            op_type = type(node.ops[0])
+            if op_type in COMPARE_SWAPS:
+                node.ops[0] = COMPARE_SWAPS[op_type][1]()
+        elif isinstance(node, ast.BoolOp) and type(node.op) in BOOLOP_SWAPS:
+            node.op = BOOLOP_SWAPS[type(node.op)][1]()
+        elif isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+            # Replace `not expr` with `(expr)` via BoolOp(And, [expr])? Easier: double-not -> invert
+            # Set node.op to UAdd? No, safe bool identity: compare expr is True? Even cleaner:
+            # Wrap parent or mutate by replacing `not x` with `bool(x)` using ast.Call!
+            inner = node.operand
+            node.__class__ = ast.Call  # type: ignore[assignment]
+            node.__dict__.clear()
+            node.__dict__.update(
+                ast.Call(
+                    func=ast.Name(id="bool", ctx=ast.Load()),
+                    args=[inner],
+                    keywords=[],
+                ).__dict__
+            )
+        elif isinstance(node, ast.If):
+            node.test = ast.UnaryOp(op=ast.Not(), operand=node.test)
+        else:
+            return None
+        ast.fix_missing_locations(cloned)
+        try:
+            return ast.unparse(cloned) + "\n"
+        except Exception:
+            return None
+    return None
+
+
+def generate_mutants(targets: list[str], seed: int, max_per_file: int) -> list[Mutant]:
+    rng = random.Random(seed)
+    mutants: list[Mutant] = []
+    mid = 1
+    for rel_path in targets:
+        full_path = ROOT / rel_path
+        if not full_path.is_file():
+            raise FileNotFoundError(f"mutation target missing: {rel_path}")
+        source = full_path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=rel_path)
+        sites = _collect_sites(tree)
+        # Keep deterministic order, then sample evenly across the file.
+        sites.sort(key=lambda item: (item[1], item[0]))
+        if len(sites) > max_per_file:
+            chosen_indices = sorted(rng.sample(range(len(sites)), max_per_file))
+            sites = [sites[i] for i in chosen_indices]
+        for node_idx, lineno, desc in sites:
+            mutated = _apply_mutation(tree, node_idx)
+            if mutated is None or mutated == source:
+                continue
+            mutants.append(Mutant(mid, rel_path, lineno, desc, mutated))
+            mid += 1
+    return mutants
+
+
+# In-process test oracle that imports mutated `lemma` directly from PYTHONPATH.
+ORACLE_SCRIPT = r"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(os.environ["LEMMA_ROOT"])
+os.chdir(ROOT)
+
+from lemma.build import compile_c
+from lemma.check import verify, verify_interface
+from lemma.emit import emit_c
+from lemma.load import load_program
+from lemma.parse import parse
+
+def check(cond, msg):
+    if not cond:
+        raise AssertionError(msg)
+
+# 1. Golden emit checks (exercises emit.py and check.py across corpus)
+for name in ("hello", "calc", "shapes", "range_sum", "mix_points"):
+    loaded = load_program(f"bench/corpus/{name}.lm")
+    check(loaded.program is not None and not loaded.diagnostics, f"load {name}")
+    diags = verify(loaded.program)
+    check(diags == [], f"verify {name}: {diags}")
+    actual = emit_c(loaded.program)
+    golden = (ROOT / "tests" / "golden" / "emit" / f"{name}.c").read_text(encoding="utf-8")
+    check(actual == golden, f"golden mismatch {name}")
+
+# Custom entry emit
+loaded_h = load_program("examples/hello.lm")
+check(loaded_h.program is not None and not verify(loaded_h.program), "load/verify hello")
+custom = emit_c(loaded_h.program, entry_name="lm_entry_main")
+check("int main(void)" not in custom and "static int lm_entry_main(void)" in custom, "custom entry")
+
+# slice_strings emit + check
+loaded_ss = load_program("bench/corpus/slice_strings.lm")
+check(loaded_ss.program is not None and not verify(loaded_ss.program), "slice_strings verify")
+ss_c = emit_c(loaded_ss.program)
+check("lm_idx_" in ss_c, "slice_strings bounds helper")
+
+# 2. Ill-typed and check refusals
+bad_cases = [
+    ("examples/bad.lm", "expected i32, found bool"),
+    ("tests/fixtures/uninit.lm", "used before it is initialised"),
+    ("tests/fixtures/half.lm", "used before it is initialised"),
+    ("tests/fixtures/divzero.lm", "division by zero"),
+    ("tests/fixtures/mismatch.lm", "does not match mismatch.lmi"),
+    ("tests/fixtures/missing.lm", "does not define it"),
+    ("tests/fixtures/peek.lm", "box.lmi does not declare hidden"),
+    ("tests/fixtures/arity.lm", "expects 1 argument"),
+    ("examples/math.lm", "program needs fn main() -> i32"),
+]
+for rel, needle in bad_cases:
+    loaded = load_program(rel)
+    diags = list(loaded.diagnostics)
+    if loaded.program is not None and not diags:
+        diags.extend(verify(loaded.program))
+    check(len(diags) > 0, f"{rel} should fail")
+    joined = "\n".join(d.message for d in diags)
+    check(needle in joined, f"{rel}: {needle!r} not in {joined!r}")
+
+# 3. Inline check/emit feature coverage (folds, recursion, decreases, options, escapes, structs, enums)
+with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
+    tmp = Path(td)
+
+    def write_lm(name, src, iface=None):
+        d = tmp / name
+        d.mkdir(parents=True, exist_ok=True)
+        p = d / f"{name}.lm"
+        p.write_text(src, encoding="utf-8")
+        if iface is not None:
+            (d / f"{name}.lmi").write_text(iface, encoding="utf-8")
+        return p
+
+    def must_reject(name, src, needle, iface=None):
+        p = write_lm(name, src, iface)
+        loaded = load_program(str(p))
+        diags = list(loaded.diagnostics)
+        if loaded.program is not None and not diags:
+            diags.extend(verify(loaded.program))
+        check(len(diags) > 0, f"{name} accepted")
+        joined = "\n".join(d.message for d in diags)
+        check(needle in joined, f"{name}: {needle!r} not in {joined!r}")
+
+    must_reject("while_bad", "module while_bad\n\nfn main() -> i32\n    while true\n        return 0\n    return 0\n", "while is not allowed")
+    must_reject("ret_slice", "module ret_slice\n\nfn make() -> []i32\n    return [1, 2]\n\nfn main() -> i32\n    return 0\n", "cannot return a slice")
+    must_reject("bad_struct", "module bad_struct\n\nstruct Pair\n    a: i32\n    b: i32\n\nfn main() -> i32\n    let p: Pair = Pair { a: 1 }\n    return p.a\n", "missing field b")
+    must_reject("missing_dec", "module missing_dec\n\nfn f(n: i32) -> i32\n    if n <= 0\n        return 0\n    return 1 + f(n - 1)\n\nfn main() -> i32\n    return f(1)\n", "decreases")
+    must_reject("nested_forever", "module nested_forever\n\nfn main() -> i32\n    forever\n        forever\n            return 0\n    return 0\n", "forever cannot be nested")
+    must_reject("helper_forever", "module helper_forever\n\nfn spin() -> i32\n    forever\n        return 0\n\nfn main() -> i32\n    return spin()\n", "entry point")
+    must_reject("escape_denied", "module escape_denied\n\nfn main() -> i32\n    escape \"raw\"\n        return 1\n", "escapes")
+    must_reject("escape_forever", "module escape_forever\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        forever\n            return 0\n    return 0\n", "escape cannot wrap forever")
+    must_reject("escape_first", "module escape_first\nescapes\n\nfn main() -> i32\n    escape \"raw\"\n        let found: ?i32 = first i in 0..1, true\n        return 0\n", "escape cannot wrap first")
+    must_reject("bad_spec", "module bad_spec\n\nfn main() -> i32\n    return 0\n", "expected bool, found i32", "module bad_spec\n\nfn main() -> i32\naxiom bad: forall x: i32. x + 1\n")
+    must_reject("impure_spec", "module impure_spec\n\nfn main() -> i32\n    return 0\n", "print cannot be used in a specification", "module impure_spec\n\nfn main() -> i32\ninvariant bad: print(1)\n")
+    must_reject("bad_lmi_struct", "module bad_lmi_struct\n\nstruct S\n    a: i32\n\nfn main() -> i32\n    return 0\n", "does not match", "module bad_lmi_struct\n\nstruct S\n    a: bool\n\nfn main() -> i32\n")
+    must_reject("missing_ax", "module missing_ax\nescapes\n\nfn main() -> i32\n    escape \"sec\"\n        return 1\n", "matching axiom", "module missing_ax\n\nfn main() -> i32\n")
+
+    # Happy fold + option + measured recursion + compile & run
+    happy = write_lm(
+        "happy",
+        "module happy\n\n"
+        "fn count(n: i32) -> i32\n"
+        "    decreases n\n"
+        "    if n <= 0\n"
+        "        return 0\n"
+        "    return 1 + count(n - 1)\n\n"
+        "fn main() -> i32\n"
+        "    let s: i32 = sum i in 0..4, i\n"
+        "    let p: i32 = prod i in 1..4, i\n"
+        "    let a: bool = forall i in 0..3, i >= 0\n"
+        "    let e: bool = exists i in 0..3, i == 2\n"
+        "    let hi: i32 = max i in 1..4, i\n"
+        "    let lo: i32 = min i in 1..4, i\n"
+        "    let found: ?i32 = first i in 0..4, i == 2\n"
+        "    let xs: []i32 = [1, 2, 3]\n"
+        "    print(s)\n"
+        "    print(p)\n"
+        "    print(a)\n"
+        "    print(e)\n"
+        "    print(hi)\n"
+        "    print(lo)\n"
+        "    print(is_some(found))\n"
+        "    print(get(found))\n"
+        "    print(count(3))\n"
+        "    print(sum x in xs, x)\n"
+        "    return 0\n",
+    )
+    loaded = load_program(str(happy))
+    check(loaded.program is not None and not verify(loaded.program), "happy failed verify")
+    c_src = emit_c(loaded.program)
+    bin_path = tmp / "happy_bin"
+    check(compile_c(c_src, bin_path) == 0, "happy compile_c failed")
+    ran = subprocess.run([str(bin_path)], capture_output=True, text=True, check=False)
+    check(ran.returncode == 0 and ran.stdout == "6\n6\ntrue\ntrue\n3\n1\ntrue\n2\n3\n6\n", repr(ran.stdout))
+
+    # Interface checks
+    for lmi_rel in ("examples/geom.lmi", "examples/math.lmi", "contracts/examples/lines.lmi"):
+        lmi_path = ROOT / lmi_rel
+        mod = parse(lmi_path.read_text(encoding="utf-8"), lmi_rel, interface=True)
+        check(verify_interface(mod) == [], f"verify_interface {lmi_rel}")
+"""
+
+
+def _run_one_mutant(args: tuple[Mutant, int]) -> tuple[Mutant, str]:
+    mutant, timeout_s = args
+    with tempfile.TemporaryDirectory(prefix=f"lemma-mut-{mutant.mid}-") as directory:
+        tmp = Path(directory)
+        pkg = tmp / "lemma"
+        pkg.mkdir()
+        target_name = Path(mutant.rel_path).name
+        for pyfile in SRC_LEMMA.glob("*.py"):
+            dest = pkg / pyfile.name
+            if pyfile.name == target_name:
+                dest.write_text(mutant.mutated_source, encoding="utf-8")
+            else:
+                os.symlink(pyfile, dest)
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(tmp)
+        env["LEMMA_ROOT"] = str(ROOT)
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-c", ORACLE_SCRIPT],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+            return mutant, ("killed" if proc.returncode != 0 else "survived")
+        except subprocess.TimeoutExpired:
+            return mutant, "timeout"
+
+
+def _verify_baseline_oracle(timeout_s: int) -> None:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "src")
+    env["LEMMA_ROOT"] = str(ROOT)
+    proc = subprocess.run(
+        [sys.executable, "-c", ORACLE_SCRIPT],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout_s,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"unmutated oracle failed (exit {proc.returncode}):\n{proc.stderr}\n{proc.stdout}"
+        )
+
+
+def _write_summary(
+    mutants_total: int,
+    killed: int,
+    timeouts: int,
+    survived: list[Mutant],
+    score: float,
+    min_score: float,
+) -> None:
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not step_summary:
+        return
+    lines = [
+        "## Liturgy Guard — Mutation Testing",
+        "",
+        f"- Total mutants: {mutants_total}",
+        f"- Killed: {killed}",
+        f"- Timeouts (counted killed): {timeouts}",
+        f"- Survived: {len(survived)}",
+        f"- Mutation score: {score * 100:.1f}% (minimum {min_score * 100:.1f}%)",
+        "",
+    ]
+    if survived:
+        lines.extend(
+            [
+                "### Surviving mutants",
+                "",
+                "| ID | File | Line | Mutation |",
+                "| --- | --- | --- | --- |",
+            ]
+        )
+        for m in survived:
+            lines.append(f"| M{m.mid} | `{m.rel_path}` | {m.lineno} | {m.description} |")
+        lines.append("")
+    with open(step_summary, "a", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+
+def main() -> int:
+    cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["mutate"]
+    targets = list(cfg["targets"])
+    seed = int(cfg["seed"])
+    max_per_file = int(cfg["max_mutants_per_file"])
+    min_score = float(cfg["min_score"])
+    timeout_s = int(cfg["timeout_seconds"])
+
+    _verify_baseline_oracle(timeout_s)
+    mutants = generate_mutants(targets, seed, max_per_file)
+    if not mutants:
+        print("mutate: zero mutants generated", file=sys.stderr)
+        return 1
+
+    workers = max(1, min(os.cpu_count() or 2, 8))
+    results: list[tuple[Mutant, str]] = []
+    with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+        for res in pool.map(_run_one_mutant, [(m, timeout_s) for m in mutants]):
+            results.append(res)
+
+    killed = sum(1 for _m, st in results if st == "killed")
+    timeouts = sum(1 for _m, st in results if st == "timeout")
+    survived = [m for m, st in results if st == "survived"]
+    total = len(results)
+    score = (killed + timeouts) / total
+
+    if survived:
+        print("Surviving mutants:")
+        for m in survived:
+            print(f"  M{m.mid}  {m.rel_path}:{m.lineno}  {m.description}")
+
+    print(
+        f"mutate: score={score * 100:.1f}% (min={min_score * 100:.1f}%) "
+        f"killed={killed} timeout={timeouts} survived={len(survived)} total={total}"
+    )
+    _write_summary(total, killed, timeouts, survived, score, min_score)
+    if score < min_score:
+        print(
+            f"mutate: FAIL score {score * 100:.1f}% is below minimum {min_score * 100:.1f}%",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
