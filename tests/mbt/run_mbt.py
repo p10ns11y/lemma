@@ -330,8 +330,8 @@ def test_inv_5_check_contract_rejects_missing_or_empty(tmp: Path) -> None:
     expect("holds over facts" not in proc2.stdout, proc2.stdout)
 
 
-def test_inv_6_signed_overflow_pending_34(tmp: Path) -> None:
-    """Covers INV-6 (runtime fold overflow trap active; static MiniZinc counterexample pending #34)."""
+def test_inv_6_signed_overflow(tmp: Path) -> None:
+    """Covers INV-6 (runtime fold overflow trap and check-contract --program signed overflow UB)."""
     src = _write_lm(
         tmp,
         "ovf_sum",
@@ -343,6 +343,60 @@ def test_inv_6_signed_overflow_pending_34(tmp: Path) -> None:
     ran = _run([str(binary)])
     expect(ran.returncode != 0, "fold signed overflow did not trap")
     expect("integer overflow" in ran.stderr, ran.stderr)
+
+    math_proc = _run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/examples/math.lmi",
+            "--program",
+            "contracts/examples/math.lm",
+        ]
+    )
+    expect(math_proc.returncode == 1, math_proc.stdout + math_proc.stderr)
+    expect("add_comm: counterexample" in math_proc.stdout, math_proc.stdout)
+    expect("signed overflow (UB): +" in math_proc.stdout, math_proc.stdout)
+
+    # Check unary negation, multiplication, and control-flow/operator paths in --program mode.
+    prog = _write_lm(
+        tmp,
+        "ovf_ops",
+        "module ovf_ops\n\n"
+        "fn helper(x: i32) -> i32\n"
+        "    return x + 1\n\n"
+        "fn neg_ovf(a: i32) -> i32\n"
+        "    return -a\n\n"
+        "fn mul_ovf(a: i32, b: i32) -> i32\n"
+        "    let t: i32 = a\n"
+        "    t = t * b\n"
+        "    if b == 0\n"
+        "        return 0\n"
+        "    return t\n\n"
+        "fn mix_ops(a: i32, b: i32, flag: bool) -> i32\n"
+        "    let c: bool = (!flag && a < b) || (flag && a > b) || (a <= b && a >= b) || (a != b)\n"
+        "    if c\n"
+        "        return helper((a / 2) + (b % 3) - (-1))\n"
+        "    else\n"
+        "        return helper(a)\n",
+    )
+    spec = tmp / "ovf_ops.lmi"
+    spec.write_text(
+        "module ovf_ops\n\n"
+        "fn neg_ovf(a: i32) -> i32\n"
+        "fn mul_ovf(a: i32, b: i32) -> i32\n"
+        "fn mix_ops(a: i32, b: i32, flag: bool) -> i32\n\n"
+        "invariant neg_twice: forall a: i32. neg_ovf(neg_ovf(a)) == a\n"
+        "invariant mul_comm: forall a: i32. forall b: i32. mul_ovf(a, b) == mul_ovf(b, a)\n"
+        "invariant mix_id: forall a: i32. forall b: i32. forall flag: bool. mix_ops(a, b, flag) == a\n",
+        encoding="utf-8",
+    )
+    ops_proc = _run(["./lemma", "check-contract", str(spec), "--program", str(prog)])
+    expect(ops_proc.returncode == 1, ops_proc.stdout + ops_proc.stderr)
+    expect("neg_twice: counterexample" in ops_proc.stdout, ops_proc.stdout)
+    expect("signed overflow (UB): -" in ops_proc.stdout, ops_proc.stdout)
+    expect("mul_comm: counterexample" in ops_proc.stdout, ops_proc.stdout)
+    expect("signed overflow (UB): *" in ops_proc.stdout, ops_proc.stdout)
+    expect("mix_id: counterexample" in ops_proc.stdout, ops_proc.stdout)
 
 
 def test_inv_7_no_artifact_on_refusal(tmp: Path) -> None:
@@ -380,7 +434,7 @@ def main() -> int:
         test_inv_3_slice_bounds_checked,
         test_inv_4_recursion_requires_decreases,
         test_inv_5_check_contract_rejects_missing_or_empty,
-        test_inv_6_signed_overflow_pending_34,
+        test_inv_6_signed_overflow,
         test_inv_7_no_artifact_on_refusal,
     ]
     if not tests:

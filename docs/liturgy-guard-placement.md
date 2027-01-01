@@ -32,7 +32,7 @@ Why:
 | `./scripts/liturgy liturgy:mutate` | `scripts/liturgy_mutate.py` | Mutate `src/lemma/check.py` and `src/lemma/emit.py`; enforce minimum kill score. |
 | `./scripts/liturgy liturgy:coverage` | `scripts/liturgy_coverage.py` | Measure line and branch coverage over `src/lemma/`; enforce baselines. |
 | `./scripts/liturgy liturgy:crap` | `scripts/liturgy_crap.py` | Compute CRAP per function from coverage and cyclomatic complexity; list worst ten. |
-| `./scripts/liturgy liturgy:formal` | `scripts/liturgy_formal.py` | Run `lemma check-contract` on `contracts/examples` and zerolang report when installed. |
+| `./scripts/liturgy liturgy:formal` | `scripts/liturgy_formal.py` | Run `lemma check-contract` on `contracts/examples` (facts and program contracts) and zerolang checks (required in CI; prints `SKIPPED` locally when absent). |
 | `./scripts/liturgy liturgy:rc` | `scripts/liturgy_rc.py` | Run seeded corpus mutations against parser and checker with per-input timeout. |
 | `./scripts/liturgy liturgy:guard` | `scripts/liturgy-guard.sh` | Run `bdd`, `tdd`, `mbt`, `pbt`, `mutate`, `coverage`, `crap`, `formal`, `rc`, `drift` in order. |
 

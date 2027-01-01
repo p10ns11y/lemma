@@ -26,5 +26,17 @@
     "seed": 20260401,
     "mutations_per_file": 20,
     "timeout_seconds": 2.0
+  },
+  "formal": {
+    "program_contracts": [
+      {
+        "spec": "contracts/examples/math.lmi",
+        "program": "contracts/examples/math.lm",
+        "expected_labels": {
+          "add_zero": "proven",
+          "add_comm": "counterexample"
+        }
+      }
+    ]
   }
 }

@@ -13,7 +13,7 @@ This file lists the checked invariants and the compiler pipeline state machine. 
 | `INV-3` | Every slice index is bounds-checked at runtime and traps out-of-bounds indices with `abort`. | active | `tests/mbt/run_mbt.py::test_inv_3_slice_bounds_checked` |
 | `INV-4` | Every recursive function requires a `decreases` measure; `verify` refuses recursion without one. | active | `tests/mbt/run_mbt.py::test_inv_4_recursion_requires_decreases` |
 | `INV-5` | `lemma check-contract` never passes on missing facts or undeclared empty domains. | active | `tests/mbt/run_mbt.py::test_inv_5_check_contract_rejects_missing_or_empty` |
-| `INV-6` | Signed `i32` overflow in folds traps at runtime; static signed overflow counterexample check is pending #34. | pending #34 | `tests/mbt/run_mbt.py::test_inv_6_signed_overflow_pending_34` |
+| `INV-6` | Signed `i32` overflow in folds traps at runtime; `lemma check-contract --program` reports signed `i32` overflow in ordinary arithmetic as a `signed overflow (UB)` counterexample (#34). | active | `tests/mbt/run_mbt.py::test_inv_6_signed_overflow` |
 | `INV-7` | No refusal before C compilation writes an output binary or invokes the C compiler. | active | `tests/mbt/run_mbt.py::test_inv_7_no_artifact_on_refusal` |
 
 ## Pipeline State Machine

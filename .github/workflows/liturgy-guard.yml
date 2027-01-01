@@ -19,6 +19,10 @@ jobs:
             sudo apt-get install -y gcc
           fi
           cc --version
+      - name: Install pinned MiniZinc 2.11.1
+        run: scripts/install_minizinc.sh
+      - name: Install pinned zerolang v0.21.1
+        run: scripts/install_zerolang.sh
       - name: Install KaTeX
         working-directory: tests
         run: npm ci --ignore-scripts

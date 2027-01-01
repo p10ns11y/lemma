@@ -89,7 +89,7 @@ def _gen_bool_expr(rng: random.Random, int_vars: list[str], bool_vars: list[str]
     if choice == "cmp":
         a = _gen_i32_expr(rng, int_vars, 1)
         b = _gen_i32_expr(rng, int_vars, 1)
-        # Avoid identical operand self-comparisons (known -Werror=tautological-compare bug).
+        # Avoid identical operand self-comparisons until #40 is fixed (cc -Werror=tautological-compare).
         if b == a:
             b = f"(({b}) + 1)"
         op = rng.choice(["==", "!=", "<", "<=", ">", ">="])
@@ -319,6 +319,67 @@ def shrink_program(source: str, check_fn, lemma0: Path, work: Path, expect_valid
     return best
 
 
+PINNED_SELF_CMP_ISSUE_40 = (
+    "module self_cmp\n\n"
+    "fn main() -> i32\n"
+    "    let x: i32 = 1\n"
+    "    if x > x\n"
+    "        return 1\n"
+    "    return 0\n"
+)
+
+
+def check_pinned_self_comparison_issue_40(lemma0: Path, work: Path) -> RunResult:
+    """Assert the current #40 cc -Werror=tautological-compare failure so this flips when #40 is fixed."""
+    sys.path.insert(0, str(ROOT / "src"))
+    from lemma.check import verify
+    from lemma.load import load_program
+
+    lm = work / "self_cmp.lm"
+    py_bin = work / "self_cmp_py"
+    rs_bin = work / "self_cmp_rs"
+    lm.write_text(PINNED_SELF_CMP_ISSUE_40, encoding="utf-8")
+
+    loaded = load_program(str(lm))
+    verify_diags = verify(loaded.program) if loaded.program is not None else []
+    if loaded.program is None or loaded.diagnostics or verify_diags:
+        return RunResult(
+            False,
+            f"pinned #40 case is unexpectedly ill-typed: load={loaded.diagnostics} verify={verify_diags}",
+        )
+
+    py_build = subprocess.run(
+        ["./lemma", "build", str(lm), "-o", str(py_bin)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    rs_build = subprocess.run(
+        [str(lemma0), "build", str(lm), "-o", str(rs_bin)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if py_build.returncode == 0 or rs_build.returncode == 0:
+        return RunResult(
+            False,
+            "pinned #40 self-comparison (x > x) now compiles "
+            f"(python={py_build.returncode}, rust={rs_build.returncode}); "
+            "remove the #40 exclusion in _gen_bool_expr and replace this pinned check",
+        )
+    if "tautological-compare" not in py_build.stderr or "tautological-compare" not in rs_build.stderr:
+        return RunResult(
+            False,
+            "pinned #40 self-comparison failed with an unexpected error: "
+            f"python={py_build.stderr.strip()!r} rust={rs_build.stderr.strip()!r}",
+        )
+    if py_bin.exists() or rs_bin.exists():
+        return RunResult(False, "pinned #40 failing build unexpectedly wrote a binary")
+    return RunResult(True, "")
+
+
 def test_inv_1_ddc_agreement() -> int:
     """Covers INV-1."""
     cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["pbt"]
@@ -333,6 +394,13 @@ def test_inv_1_ddc_agreement() -> int:
     rng = random.Random(seed)
     with tempfile.TemporaryDirectory(prefix="lemma-pbt-") as directory:
         root_tmp = Path(directory)
+
+        pin_dir = root_tmp / "pinned_issue_40"
+        pin_dir.mkdir()
+        pin_res = check_pinned_self_comparison_issue_40(lemma0, pin_dir)
+        if not pin_res.ok:
+            print(f"pbt: FAIL pinned issue #40 check: {pin_res.reason}", file=sys.stderr)
+            return 1
 
         for i in range(well_count):
             src = generate_well_typed(rng, i)
@@ -364,7 +432,7 @@ def test_inv_1_ddc_agreement() -> int:
 
     print(
         f"pbt: seed={seed} well_typed={well_count} ill_typed={ill_count} "
-        f"total={well_count + ill_count} passed (INV-1)"
+        f"pinned_issue_40=1 total={well_count + ill_count + 1} passed (INV-1)"
     )
     return 0
 
