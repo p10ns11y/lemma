@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from lemma.build import build_program
 from lemma.escapes import emit_escapes
@@ -72,8 +73,13 @@ def main(argv: list[str] | None = None) -> int:
         "c-facts",
         help="extract C legibility facts from a .lm module",
     )
-    c_facts.add_argument("file", help="program file (.lm)")
-    c_facts.add_argument("-o", "--output", required=True, help="facts JSON to write")
+    c_facts.add_argument("file", nargs="?", help="program file (.lm)")
+    c_facts.add_argument("--project", help="C project directory with compile_commands.json")
+    c_facts.add_argument("--prefix", default="lm_", help="required prefix for project symbols")
+    c_facts.add_argument("--allow", action="append", default=[], help="allowed external helper")
+    c_facts.add_argument("--header", help="public header for the ABI check")
+    c_facts.add_argument("--base-header", help="base header for the ABI bump check")
+    c_facts.add_argument("-o", "--output", required=True, help="facts JSON, or a directory of profile facts")
     flow_facts = sub.add_parser(
         "flow-facts",
         help="extract check-contract facts from an XState v5 machine JSON file",
@@ -126,6 +132,20 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_bbox_facts(args.file, args.output)
     if args.command == "c-facts":
+        if args.project:
+            from lemma.c_project import run_c_facts_project
+
+            return run_c_facts_project(
+                args.project,
+                args.output,
+                args.prefix,
+                args.allow,
+                args.header,
+                args.base_header,
+            )
+        if not args.file:
+            print("error: c-facts needs a .lm file or --project", file=sys.stderr)
+            return 2
         from lemma.c_facts import run_c_facts
 
         return run_c_facts(args.file, args.output)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from lemma.ast import format_diagnostic
@@ -104,11 +105,49 @@ def run_c_facts(module_path: str, output_path: str) -> int:
         if not diagnostics:
             print(f"{display}: error: cannot emit facts", file=sys.stderr)
         return 1
+    output = Path(output_path)
+    if output.suffix != ".json":
+        return _write_program_profiles(loaded.program, Path(module_path), output)
     payload = facts_from_program(loaded.program)
     text = json.dumps(payload, indent=2, sort_keys=True) + "\n"
     try:
-        Path(output_path).write_text(text, encoding="utf-8")
+        output.write_text(text, encoding="utf-8")
     except OSError as err:
         print(f"error: cannot write facts to {output_path}: {err}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _write_program_profiles(program: object, module_path: Path, output: Path) -> int:
+    # Local import breaks the cycle: c_project reads RANKS from this module.
+    from lemma.c_project import facts_from_project, write_profile_facts
+
+    mutation = module_path.parent / "mutation.json"
+    if not mutation.is_file():
+        print("error: profile facts need mutation.json beside the module", file=sys.stderr)
+        return 2
+    try:
+        with tempfile.TemporaryDirectory(prefix="lemma-c-program-") as directory:
+            project = Path(directory)
+            source = project / "generated.c"
+            source.write_text(emit_c(program), encoding="utf-8")  # type: ignore[arg-type]
+            (project / "compile_commands.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "directory": str(project),
+                            "arguments": ["clang", "-std=c11", "-c", "generated.c", "-o", "generated.o"],
+                            "file": "generated.c",
+                        }
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (project / "mutation.json").write_text(mutation.read_text(encoding="utf-8"), encoding="utf-8")
+            payload = facts_from_project(project, "lm_", set(), None, None)
+            write_profile_facts(payload, output)
+    except (OSError, ValueError, json.JSONDecodeError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 2
     return 0

@@ -60,6 +60,8 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
 
+`./lemma c-facts --project <dir> -o <facts-dir>` reads `compile_commands.json` and writes one facts file per profile. The facts come from clang's JSON AST, the preprocessor dump, `-fstack-usage`, gcov, and the ELF object reader. `./lemma c-facts <module.lm> -o <facts-dir>` emits the module to C and writes the same profile files. A missing compile database, a failed tool run, or a missing `mutation.json` exits 2.
+
 `./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI requires every emitted corpus program to hold.
 
 The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order: includes, then constants, then types, then helpers, then functions, then `main`.
