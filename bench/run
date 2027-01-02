@@ -81,8 +81,18 @@ def _parse_program_floors(raw: object, label: str) -> dict[str, dict[str, float]
 def load_config() -> dict[str, object]:
     data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
     runs = int(data["runs"])
+    front_end_runs = int(data["front_end_runs"])
+    calibration_runs = int(data["calibration_runs"])
     threshold = float(data["threshold"])
     calibration_iterations = int(data["calibration_iterations"])
+    bounds = data["calibration_median_ms"]
+    if not isinstance(bounds, dict):
+        raise SystemExit("bench/config.json: calibration_median_ms must be an object")
+    calibration_min_ms = float(bounds["min"])
+    calibration_max_ms = float(bounds["max"])
+    calibration_reason = str(bounds.get("reason", "")).strip()
+    if not calibration_reason:
+        raise SystemExit("bench/config.json: calibration_median_ms needs a reason")
     floors = _parse_floors(data["noise_floor_ms"], "noise_floor_ms")
     program_floors = _parse_program_floors(
         data.get("program_noise_floor_ms", {}), "program_noise_floor_ms"
@@ -109,6 +119,14 @@ def load_config() -> dict[str, object]:
         }
     if runs < 1:
         raise SystemExit("bench/config.json: runs must be at least 1")
+    if front_end_runs < 1:
+        raise SystemExit("bench/config.json: front_end_runs must be at least 1")
+    if calibration_runs < 1:
+        raise SystemExit("bench/config.json: calibration_runs must be at least 1")
+    if calibration_min_ms <= 0 or calibration_max_ms < calibration_min_ms:
+        raise SystemExit(
+            "bench/config.json: calibration_median_ms min and max must be a positive range"
+        )
     if threshold <= 0:
         raise SystemExit("bench/config.json: threshold must be positive")
     ratio_floor = float(data.get("ratio_min_c_runtime_ms", 0.0))
@@ -118,6 +136,11 @@ def load_config() -> dict[str, object]:
         raise SystemExit("bench/config.json: calibration_iterations must be at least 1")
     return {
         "runs": runs,
+        "front_end_runs": front_end_runs,
+        "calibration_runs": calibration_runs,
+        "calibration_min_ms": calibration_min_ms,
+        "calibration_max_ms": calibration_max_ms,
+        "calibration_reason": calibration_reason,
         "threshold": threshold,
         "ratio_min_c_runtime_ms": ratio_floor,
         "calibration_iterations": calibration_iterations,
@@ -236,6 +259,7 @@ def measure_program(
     c_path: Path,
     compiler: str,
     runs: int,
+    front_end_runs: int,
     work: Path,
     flags: tuple[str, ...],
     profile: str,
@@ -269,9 +293,11 @@ def measure_program(
     runtime_samples: list[float] = []
     c_runtime_samples: list[float] = []
 
-    for _ in range(runs):
+    for _ in range(front_end_runs):
         front_end_samples.append(time_call(emit))
         generated.write_text(source_holder["text"], encoding="utf-8")
+
+    for _ in range(runs):
         check_samples.append(time_call(lambda program=checked: check_only(program)))
         cc_samples.append(
             time_call(
@@ -320,9 +346,11 @@ def profile_programs(results: dict[str, object], profile: str) -> list[object]:
     raise SystemExit(f"bench results missing profile {profile}")
 
 
-def run_bench(runs: int, calibration_iterations: int) -> dict[str, object]:
+def run_bench(
+    runs: int, calibration_iterations: int, front_end_runs: int, calibration_runs: int
+) -> dict[str, object]:
     compiler = compiler_path()
-    calibration_ms = measure_calibration(runs, calibration_iterations)
+    calibration_ms = measure_calibration(calibration_runs, calibration_iterations)
     profiles: dict[str, dict[str, object]] = {}
     with tempfile.TemporaryDirectory(prefix="lemma-bench-") as directory:
         work = Path(directory)
@@ -332,7 +360,15 @@ def run_bench(runs: int, calibration_iterations: int) -> dict[str, object]:
             for name, lm_path, c_path in programs():
                 measured.append(
                     measure_program(
-                        name, lm_path, c_path, compiler, runs, work, flags, profile
+                        name,
+                        lm_path,
+                        c_path,
+                        compiler,
+                        runs,
+                        front_end_runs,
+                        work,
+                        flags,
+                        profile,
                     )
                 )
             profiles[profile] = {"programs": measured}
@@ -348,6 +384,8 @@ def run_bench(runs: int, calibration_iterations: int) -> dict[str, object]:
         "date": date.today().isoformat(),
         "machine_class": machine_class(),
         "runs": runs,
+        "front_end_runs": front_end_runs,
+        "calibration_runs": calibration_runs,
         "compiler": Path(compiler).name,
         "calibration_iterations": calibration_iterations,
         "calibration_ms": calibration_ms,
@@ -523,12 +561,27 @@ def write_outputs(results: dict[str, object], json_path: Path, markdown_path: Pa
     return table
 
 
+def bad_runner_message(calibration_ms: float, config: dict[str, object]) -> str | None:
+    low = float(config["calibration_min_ms"])
+    high = float(config["calibration_max_ms"])
+    if calibration_ms < low or calibration_ms > high:
+        return (
+            f"bad runner: calibration median {calibration_ms:.3f} ms "
+            f"outside {low:.0f}–{high:.0f} ms"
+        )
+    return None
+
+
 def check_baseline(
     results: dict[str, object],
     runs: int,
     threshold: float,
     config: dict[str, object],
 ) -> int:
+    bad = bad_runner_message(calibration_ms_of(results), config)
+    if bad is not None:
+        print(bad)
+        return 1
     if not BASELINE_PATH.is_file():
         print("no baseline exists; recorded this run and passed")
         return 0
@@ -541,7 +594,16 @@ def check_baseline(
     for line in first:
         print(f"  {line}")
     print("confirmation rerun")
-    confirmed = run_bench(runs, int(config["calibration_iterations"]))
+    confirmed = run_bench(
+        runs,
+        int(config["calibration_iterations"]),
+        int(config["front_end_runs"]),
+        int(config["calibration_runs"]),
+    )
+    bad = bad_runner_message(calibration_ms_of(confirmed), config)
+    if bad is not None:
+        print(bad)
+        return 1
     second = profile_regressions(confirmed, baseline, threshold, config)
     if not second:
         print("confirmation rerun is within the baseline threshold")
@@ -564,12 +626,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     config = load_config()
     runs = int(config["runs"])
-    results = run_bench(runs, int(config["calibration_iterations"]))
+    results = run_bench(
+        runs,
+        int(config["calibration_iterations"]),
+        int(config["front_end_runs"]),
+        int(config["calibration_runs"]),
+    )
     table = write_outputs(results, args.json, args.markdown)
     print(f"machine class: {results['machine_class']}")
     print(f"date: {results['date']}")
     print(f"runs: {runs}")
+    print(f"front-end runs: {config['front_end_runs']}")
+    print(f"calibration runs: {config['calibration_runs']}")
     print(table, end="")
+    bad = bad_runner_message(calibration_ms_of(results), config)
+    if bad is not None:
+        print(bad)
+        return 1
     if args.check_baseline:
         threshold = float(config["threshold"])
         return check_baseline(results, runs, threshold, config)
