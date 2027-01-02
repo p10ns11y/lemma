@@ -3305,9 +3305,9 @@ def _extract_c_project(root: Path, facts: Path, header: bool = True, base: bool 
 
 
 def test_c_project_facts(tmp: Path) -> None:
-    project = tmp / "ok"
+    project = tmp / "cproj-ok"
     _write_c_project(project, OK_SOURCE, OK_HEADER, OK_HEADER)
-    facts = tmp / "ok-facts"
+    facts = tmp / "cproj-ok-facts"
     extracted = _extract_c_project(project, facts, base=True)
     expect(extracted.returncode == 0, extracted.stderr)
     profiles = {
@@ -3327,21 +3327,21 @@ def test_c_project_facts(tmp: Path) -> None:
         expect(proc.returncode == 0, name + " " + proc.stdout + proc.stderr)
 
     missing = subprocess.run(
-        ["./lemma", "c-facts", "--project", str(tmp / "missing"), "-o", str(tmp / "missing-facts")],
+        ["./lemma", "c-facts", "--project", str(tmp / "cproj-missing"), "-o", str(tmp / "cproj-missing-facts")],
         cwd=ROOT,
         capture_output=True,
         text=True,
     )
     expect(missing.returncode == 2, missing.stderr)
 
-    generated_src = tmp / "hello"
+    generated_src = tmp / "cproj-hello"
     generated_src.mkdir()
     (generated_src / "hello.lm").write_text((ROOT / "examples/hello.lm").read_text(encoding="utf-8"), encoding="utf-8")
     (generated_src / "mutation.json").write_text(
         '{"score": 0.96, "min": 0.95, "crap_limit": 6}\n',
         encoding="utf-8",
     )
-    generated = tmp / "generated-facts"
+    generated = tmp / "cproj-generated-facts"
     emitted = subprocess.run(
         ["./lemma", "c-facts", str(generated_src / "hello.lm"), "-o", str(generated)],
         cwd=ROOT,
@@ -3401,7 +3401,7 @@ def test_c_project_facts(tmp: Path) -> None:
         ("mutation", "contracts/c/quality.lmi", "quality", OK_SOURCE),
     ]
     for rule, spec, profile, source in cases:
-        bad = tmp / rule
+        bad = tmp / ("cproj-" + rule)
         header = OK_HEADER
         base = None
         mutation = '{"score": 0.96, "min": 0.95, "crap_limit": 6}'
@@ -3434,7 +3434,7 @@ def test_c_project_facts(tmp: Path) -> None:
                 .replace("lm_add(1, 0)", "lm_add(1)")
             )
         _write_c_project(bad, source, header, base, mutation=mutation)
-        out = tmp / (rule + "-facts")
+        out = tmp / ("cproj-" + rule + "-facts")
         extracted = _extract_c_project(bad, out, base=base is not None)
         expect(extracted.returncode == 0, rule + " " + extracted.stderr)
         proc = subprocess.run(
