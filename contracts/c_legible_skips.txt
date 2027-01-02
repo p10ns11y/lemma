@@ -1,0 +1,10 @@
+# Programs the C legibility corpus check may skip.
+# Each line is: <label><TAB><reason>
+# The reason is the compiler error text after "error:".
+# A skip that is not listed fails the check.
+# A listed program that now emits successfully also fails, so this list stays current.
+bench/corpus/geom.lm	program needs fn main() -> i32
+bench/corpus/math.lm	program needs fn main() -> i32
+examples/bad.lm	expected i32, found bool
+examples/geom.lm	program needs fn main() -> i32
+examples/math.lm	program needs fn main() -> i32
