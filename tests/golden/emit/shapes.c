@@ -7,6 +7,29 @@
 #include <unistd.h>
 #endif
 
+enum {
+    lm_c_3 = 3,
+    lm_c_4 = 4,
+    lm_c_m2 = -2,
+    lm_c_5 = 5
+};
+
+typedef enum {
+    lm_e_geom_Quadrant_Origin,
+    lm_e_geom_Quadrant_First,
+    lm_e_geom_Quadrant_Other
+} lm_t_geom_Quadrant;
+
+typedef struct {
+    int32_t f_x;
+    int32_t f_y;
+} lm_t_geom_Point;
+
+typedef struct {
+    const lm_t_geom_Point *data;
+    int32_t len;
+} lm_slice_geom_Point;
+
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     fflush(stderr);
@@ -32,22 +55,6 @@ static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {
     }
     return r;
 }
-
-typedef enum {
-    lm_e_geom_Quadrant_Origin,
-    lm_e_geom_Quadrant_First,
-    lm_e_geom_Quadrant_Other
-} lm_t_geom_Quadrant;
-
-typedef struct {
-    int32_t f_x;
-    int32_t f_y;
-} lm_t_geom_Point;
-
-typedef struct {
-    const lm_t_geom_Point *data;
-    int32_t len;
-} lm_slice_geom_Point;
 
 static lm_t_geom_Point lm_idx_geom_Point(lm_slice_geom_Point s, int32_t i) {
     if (i < 0 || i >= s.len) {
@@ -141,16 +148,16 @@ static int32_t lm_geom_sum_u5f_manhattan(lm_slice_geom_Point v_pts) {
 
 int main(void) {
     lm_t_geom_Point t_1;
-    t_1 = (lm_t_geom_Point){ .f_x = INT32_C(3), .f_y = INT32_C(4) };
+    t_1 = (lm_t_geom_Point){ .f_x = lm_c_3, .f_y = lm_c_4 };
     lm_t_geom_Point v_p1 = t_1;
     lm_t_geom_Point t_2;
-    t_2 = (lm_t_geom_Point){ .f_x = INT32_C(-2), .f_y = INT32_C(5) };
+    t_2 = (lm_t_geom_Point){ .f_x = lm_c_m2, .f_y = lm_c_5 };
     lm_t_geom_Point v_p2 = t_2;
     lm_t_geom_Point t_3;
     t_3 = (lm_t_geom_Point){ .f_x = INT32_C(0), .f_y = INT32_C(0) };
     lm_t_geom_Point v_origin = t_3;
     lm_slice_geom_Point t_4;
-    t_4 = (lm_slice_geom_Point){ (const lm_t_geom_Point[]){ v_p1, v_p2, v_origin }, INT32_C(3) };
+    t_4 = (lm_slice_geom_Point){ (const lm_t_geom_Point[]){ v_p1, v_p2, v_origin }, lm_c_3 };
     lm_slice_geom_Point v_pts = t_4;
     int32_t t_5;
     t_5 = lm_geom_sum_u5f_manhattan(v_pts);
