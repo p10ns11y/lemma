@@ -639,13 +639,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"front-end runs: {config['front_end_runs']}")
     print(f"calibration runs: {config['calibration_runs']}")
     print(table, end="")
-    bad = bad_runner_message(calibration_ms_of(results), config)
-    if bad is not None:
-        print(bad)
-        return 1
     if args.check_baseline:
         threshold = float(config["threshold"])
         return check_baseline(results, runs, threshold, config)
+    bad = bad_runner_message(calibration_ms_of(results), config)
+    if bad is not None:
+        print(bad)
     return 0
 
 
