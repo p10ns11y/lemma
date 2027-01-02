@@ -249,6 +249,8 @@ def _note_stack(writer: Writer, nbytes: int) -> None:
 
 
 def _note_ty_stack(writer: Writer, program: Program, ty: str) -> None:
+    if writer.facts is None:
+        return
     size, _align = _stack_layout(program, ty)
     _note_stack(writer, size)
 
