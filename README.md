@@ -63,6 +63,7 @@ SI writes the code. A contract label is the `check-contract` result.
 - [Syntax](docs/REFERENCE.md)
 - [Migrating `while`](docs/WHILE.md)
 - [check-contract](docs/check-contract.md)
+- [C rules](docs/c-rules.md)
 - [check-bin](docs/check-bin.md)
 - [Diverse Double-Compiling](docs/ddc.md)
 - [Benchmarks](docs/bench.md)
