@@ -60,9 +60,9 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
 
-`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI runs the corpus in report-only mode until every emitted corpus program holds.
+`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI requires every emitted corpus program to hold.
 
-The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order, with helper prototypes and helpers as one section, then functions, then `main`.
+The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order: includes, then constants, then types, then helpers, then functions, then `main`.
 
 Depth counts blocks inside a function body. The function body starts at depth 0. Each `if`, `else`, `for`, `while`, and bare `{` block inside the body adds 1. The function's own braces do not count. The recorded depth is the maximum.
 
@@ -70,7 +70,7 @@ A line is a non-empty line of an emitted function definition, from the signature
 
 Symbols are file-scope names the emitter writes: functions, types, and enum constants. The emitter writes no macros and no globals today. Locals named `v_`, fields named `f_`, and temporaries named `t_` are not symbols. Helper parameters are not symbols. The hosted entry `main` is recorded as `hosted`, because the host requires that name.
 
-An integer literal is a number the emitter writes, including the argument of `INT32_C` and a bare `0`, `1`, or `-1`. The value is acceptable when it is 0 or 1, or when it is written through a named constant. The emitter writes no named constants today. A trap message string is not an integer literal. `INT32_MIN` is a header macro, not an integer literal written by the emitter.
+An integer literal is a number the emitter writes, including the argument of `INT32_C` and a bare `0`, `1`, or `-1`. The value is acceptable when it is 0 or 1, or when it is written through a named constant. The emitter writes a named constant for every other integer. A trap message string is not an integer literal. `INT32_MIN` is a header macro, not an integer literal written by the emitter.
 
 A loop is bounded when it is a range loop whose ends are integer literals, or a slice loop bounded by `len`, or when the enclosing function has a `decreases` measure.
 
