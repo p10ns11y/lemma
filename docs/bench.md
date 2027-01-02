@@ -8,7 +8,11 @@ The calibration step is a deterministic integer loop with no I/O. Each of `calib
 
 `bench/config.json` stores the calibration band `calibration_median_ms` with `min` 40, `max` 90, and a `reason`. `python3 bench/run --check-baseline` is the CI bench check. When the before median or the after median is below 40 ms or above 90 ms, that check exits 1 and prints `bad runner: calibration median X ms outside 40–90 ms` for each median outside the band. That result is a bad runner. It is not a regression, and the job does not compare ratios against `bench/baseline.json`. `python3 bench/run` still records the tables and prints the same bad-runner line. The baseline ratios and the 10% threshold are unchanged.
 
-The before numbers below are from the main bench probe, CI job 165065870104. That run used one calibration median of 31 samples. Calibration median 66.903 ms. `-O0` front-end total over calibration 0.133694. `-O2` front-end total over calibration 0.132480. Front-end totals use the five baseline programs: `calc`, `hello`, `mix_points`, `range_sum`, and `shapes`. The after numbers come from this change's CI bench job and are filled in when that job is green.
+The numbers below are from CI bench jobs. Front-end totals use the five baseline programs: `calc`, `hello`, `mix_points`, `range_sum`, and `shapes`.
+
+Before, from the main bench probe, CI job 165065870104. That run used one calibration median of 31 samples. Calibration median 66.903 ms. `-O0` front-end total over calibration 0.133694. `-O2` front-end total over calibration 0.132480.
+
+After, from this change's CI bench job 165078209928. Before calibration median 65.171 ms. After calibration median 64.479 ms. Drift -0.691 ms. Combined median 64.690 ms. `-O0` front-end total over calibration 0.114311. `-O2` front-end total over calibration 0.112731. The ratios were within the baseline threshold.
 
 `-O0` compares unoptimized code. `-O2` is closer to real builds.
 
