@@ -3447,6 +3447,50 @@ def test_c_project_facts(tmp: Path) -> None:
         expect(any(line.startswith(rule + ":") for line in proc.stdout.splitlines()), rule + " " + proc.stdout)
 
 
+def test_c_legible_skip_list(tmp: Path) -> None:
+    listed = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(listed.returncode == 0, listed.stdout + listed.stderr)
+    expect("skipped 5" in listed.stdout, listed.stdout)
+
+    missing = tmp / "missing-skips.txt"
+    missing.write_text(
+        "bench/corpus/geom.lm\tprogram needs fn main() -> i32\n",
+        encoding="utf-8",
+    )
+    unexpected = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py", str(missing)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(unexpected.returncode == 1, unexpected.stdout + unexpected.stderr)
+    expect("unexpected skip examples/bad.lm:" in unexpected.stdout, unexpected.stdout)
+
+    stale = tmp / "stale-skips.txt"
+    stale.write_text(
+        (ROOT / "contracts" / "c_legible_skips.txt").read_text(encoding="utf-8")
+        + "examples/hello.lm\tprogram needs fn main() -> i32\n",
+        encoding="utf-8",
+    )
+    current = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py", str(stale)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(current.returncode == 1, current.stdout + current.stderr)
+    expect(
+        "examples/hello.lm now emits successfully; update" in current.stdout,
+        current.stdout,
+    )
+    expect("skip list stays current" in current.stdout, current.stdout)
+
+
 def test_c_overlay_profiles() -> None:
     profiles = {
         "contracts/c/legible.lmi": "contracts/c/legible",
@@ -3993,6 +4037,7 @@ def main() -> int:
             lambda: test_c_legible_hello(tmp),
             lambda: test_c_legible_shapes_depth(tmp),
             lambda: test_c_legible_bad_cases(),
+            lambda: test_c_legible_skip_list(tmp),
             lambda: test_c_overlay_profiles(),
             lambda: test_c_project_facts(tmp),
             lambda: test_bbox_contract_bad_cases(),

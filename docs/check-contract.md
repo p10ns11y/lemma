@@ -64,6 +64,8 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI requires every emitted corpus program to hold.
 
+`scripts/c_legible_ci.py` skips a program only when `lemma c-facts` fails and the program is listed in `contracts/c_legible_skips.txt`. Each line is the program label, a tab, and the compiler reason after `error:`. The check fails when a skip is missing from that list, when the reason differs, or when a listed program now emits successfully. Update the list when a skip changes.
+
 The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order: includes, then constants, then types, then helpers, then functions, then `main`.
 
 Depth counts blocks inside a function body. The function body starts at depth 0. Each `if`, `else`, `for`, `while`, and bare `{` block inside the body adds 1. The function's own braces do not count. The recorded depth is the maximum.
