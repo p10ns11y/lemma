@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Report contracts/c_legible.lmi over the emitted corpus.
+"""Check contracts/c_legible.lmi over the emitted corpus.
 
-The step is report-only until every emitted corpus program holds.
+The step fails when any emitted corpus program breaks a rule.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ def main() -> int:
     emitted = 0
     skipped = 0
     held = 0
-    print("c-legible: report-only")
+    print("c-legible: required")
     with tempfile.TemporaryDirectory(prefix="lemma-c-legible-") as directory:
         work = Path(directory)
         units = program_paths()
@@ -120,6 +120,8 @@ def main() -> int:
     )
     for rule in RULES:
         print(f"c-legible: {rule} failures {failed_rules[rule]}")
+    if held != emitted:
+        return 1
     return 0
 
 
