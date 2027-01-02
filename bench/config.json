@@ -1,5 +1,11 @@
 {
   "runs": 31,
+  "calibration_runs": 9,
+  "calibration_median_ms": {
+    "min": 40,
+    "max": 90,
+    "reason": "A calibration median below 40 ms or above 90 ms means this runner is outside the speed band the front-end ratio was measured in. That is a bad runner, not a regression."
+  },
   "threshold": 0.10,
   "ratio_min_c_runtime_ms": 5.0,
   "calibration_iterations": 500000,

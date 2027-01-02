@@ -1531,6 +1531,31 @@ def test_bench_short_program_ratio_is_report_only() -> None:
     expect(found == [], str(found))
 
 
+def test_bench_bad_runner_is_not_a_regression() -> None:
+    config = bench_run.load_config()
+    expect(int(config["runs"]) == 31, "front-end runs must stay 31")
+    expect(int(config["calibration_runs"]) == 9, "calibration runs must be 9")
+    expect(float(config["calibration_min_ms"]) == 40.0, "calibration min changed")
+    expect(float(config["calibration_max_ms"]) == 90.0, "calibration max changed")
+    expect(str(config["calibration_reason"]) != "", "calibration bounds need a reason")
+    low = bench_run.bad_runner_message(33.481, config)
+    expect(
+        low == "bad runner: calibration median 33.481 ms outside 40–90 ms",
+        str(low),
+    )
+    high = bench_run.bad_runner_message(91.0, config)
+    expect(
+        high == "bad runner: calibration median 91.000 ms outside 40–90 ms",
+        str(high),
+    )
+    expect(bench_run.bad_runner_message(40.0, config) is None, "40 ms is inside the band")
+    expect(bench_run.bad_runner_message(90.0, config) is None, "90 ms is inside the band")
+    expect(
+        bench_run.bad_runner_message(66.903, config) is None,
+        "a calibration median inside the band was called a bad runner",
+    )
+
+
 def test_bench_one_front_end_rise_within_total_passes() -> None:
     config = bench_run.load_config()
     threshold = float(config["threshold"])
@@ -3775,6 +3800,7 @@ def main() -> int:
             lambda: test_bench_lemma_to_c_ratio_rise_fails(),
             lambda: test_bench_front_end_ratio_rise_fails(),
             lambda: test_bench_short_program_ratio_is_report_only(),
+            lambda: test_bench_bad_runner_is_not_a_regression(),
             lambda: test_bench_one_front_end_rise_within_total_passes(),
             lambda: test_mix_points_o2_keeps_checksum(tmp),
             lambda: test_emit_c_keeps_generated_c(tmp),
