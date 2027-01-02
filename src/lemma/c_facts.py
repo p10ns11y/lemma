@@ -31,6 +31,48 @@ def _bool_rows(names: list[str], truth: set[tuple[str, str]]) -> list[dict[str, 
     return rows
 
 
+def _is_helper(name: str) -> bool:
+    return name == "lm_trap" or name.startswith("lm_idx_") or name in {
+        "lm_add_i32",
+        "lm_sub_i32",
+        "lm_mul_i32",
+        "lm_neg_i32",
+        "lm_div_i32",
+        "lm_mod_i32",
+    }
+
+
+def _chain_lengths(
+    funcs: list[str], calls: set[tuple[str, str]]
+) -> dict[str, int]:
+    users = [name for name in funcs if not _is_helper(name)]
+    succ: dict[str, list[str]] = {name: [] for name in users}
+    for caller, callee in calls:
+        if caller in succ and callee in succ:
+            succ[caller].append(callee)
+    memo: dict[str, int] = {}
+    visiting: set[str] = set()
+
+    def depth(name: str) -> int:
+        if name in visiting:
+            return len(funcs) + 1
+        cached = memo.get(name)
+        if cached is not None:
+            return cached
+        visiting.add(name)
+        best = 1
+        for callee in succ[name]:
+            best = max(best, 1 + depth(callee))
+        visiting.remove(name)
+        memo[name] = best
+        return best
+
+    lengths = {name: 1 for name in funcs}
+    for name in users:
+        lengths[name] = depth(name)
+    return lengths
+
+
 def _before_pairs(events: list[str]) -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for index, left in enumerate(events):
@@ -52,6 +94,7 @@ def facts_from_program(program: object) -> dict[str, object]:
     loops = [name for name, _bounded in log.loops]
     lits = [f"lit_{index}" for index in range(len(log.literals))]
     reach = ancestor_pairs(funcs, log.calls)
+    chains = _chain_lengths(funcs, log.calls)
     return {
         "domains": {
             "Func": funcs,
@@ -61,6 +104,14 @@ def facts_from_program(program: object) -> dict[str, object]:
             "Section": sections,
         },
         "facts": {
+            "stack": [
+                {"args": [name], "value": int(log.funcs[name]["stack"])} for name in funcs
+            ],
+            "chain": [{"args": [name], "value": chains[name]} for name in funcs],
+            "indirect": [
+                {"args": [name], "value": bool(log.funcs[name]["indirect"])}
+                for name in funcs
+            ],
             "lines": [
                 {"args": [name], "value": int(log.funcs[name]["lines"])} for name in funcs
             ],

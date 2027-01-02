@@ -135,6 +135,30 @@
         ],
         "value": false
       }
+    ],
+    "stack": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 16
+      }
+    ],
+    "chain": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 1
+      }
+    ],
+    "indirect": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
     ]
   }
 }

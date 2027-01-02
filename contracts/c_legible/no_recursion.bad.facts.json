@@ -209,6 +209,48 @@
         ],
         "value": true
       }
+    ],
+    "stack": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": 16
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": 16
+      }
+    ],
+    "chain": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": 1
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": 1
+      }
+    ],
+    "indirect": [
+      {
+        "args": [
+          "lm_a"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "lm_b"
+        ],
+        "value": false
+      }
     ]
   }
 }

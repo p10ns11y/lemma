@@ -2,7 +2,7 @@
 
 `./lemma check-contract <spec.lmi> --facts <facts.json>` typechecks a contract interface and evaluates every `invariant` over the finite domains and fact tables in `facts.json`. Exit 0 prints `holds over facts`. A failed invariant exits 1 and prints one line per failure: the invariant name and, for `forall`, the binding that broke it, or for `exists`, that no witness exists in the domain. A missing fact, a value outside its domain, a negative `Nat` value, or an empty domain that is not declared `may_be_empty` exits 2. This command reports whether the invariants hold over the given facts.
 
-The facts file is a JSON object with `domains` and `facts`. Each domain name maps to a list of member strings. Each fact name maps to a list of rows `{"args": [...], "value": ...}`. `lemma c-facts` extracts the emitted-C facts. A later change adds facts for the binary.
+The facts file is a JSON object with `domains` and `facts`. Each domain name maps to a list of member strings. Each fact name maps to a list of rows `{"args": [...], "value": ...}`. `lemma c-facts` extracts the emitted-C facts. Helper allowlist facts come from `check-bin` imports on the linked binary.
 
 ```sh
 ./lemma check-contract contracts/examples/lines.lmi --facts contracts/examples/lines.facts.json
@@ -60,7 +60,7 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
 
-`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI runs the corpus in report-only mode until every emitted corpus program holds.
+`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eleven invariants. CI runs the corpus in report-only mode until every emitted corpus program holds.
 
 The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order, with helper prototypes and helpers as one section, then functions, then `main`.
 
@@ -86,9 +86,18 @@ A loop is bounded when it is a range loop whose ends are integer literals, or a 
 | Integer literals | `literals` | `literal_ok` | integer values written by the emitter |
 | File layout | `layout` | `before`, `rank` | section order while writing the file |
 | Loops | `loops` | `bounded` | range ends, slice `len`, or `decreases` |
+| Stack cap | `stack` | `stack` | bytes of locals and parameters the emitter declares |
+| Call chain | `chain` | `chain` | longest path of program functions; emitted helpers are not counted |
+| Indirect calls | `no_indirect` | `indirect` | a call whose callee is not a direct name |
 
 ```sh
 ./lemma c-facts examples/hello.lm -o /tmp/hello.c-facts.json
 ./lemma check-contract contracts/c_legible.lmi --facts /tmp/hello.c-facts.json
 ```
+
+## eBPF style
+
+`contracts/ebpf_style.lmi` checks loop bounds, a 2 KiB stack cap, a call chain of at most four functions, no indirect calls, no recursion, and a helper allowlist. Loop, stack, chain, indirect, and recursion facts come from the Python emitter through `lemma c-facts`. Helper facts come from `check-bin`: the undefined dynamic symbols of the linked binary, marked allowed when the name is on `config/check-bin-allowlist.toml`. The checker does not parse C text.
+
+CI builds the corpus, writes those facts, and requires every checked program to hold. Each invariant has a bad-case facts file under `contracts/ebpf_style/`.
 

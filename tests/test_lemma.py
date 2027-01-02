@@ -38,6 +38,7 @@ from lemma.latex import print_module
 from lemma.symbols import SYMBOL_LATEX
 from lemma.emit import _assigned_names, emit_c
 from lemma.lex import lex
+from lemma.ebpf_facts import ebpf_facts_from
 from lemma.load import load_program
 from lemma.parse import parse
 from lemma.teximport import parse_tex
@@ -3215,10 +3216,74 @@ def test_c_legible_bad_cases() -> None:
         ("contracts/c_legible/literals.bad.facts.json", "literals: n=lit_0"),
         ("contracts/c_legible/layout.bad.facts.json", "layout: a=helpers"),
         ("contracts/c_legible/loops.bad.facts.json", "loops: loop=lm_mainish_0"),
+        ("contracts/c_legible/stack.bad.facts.json", "stack: f=lm_mainish"),
+        ("contracts/c_legible/chain.bad.facts.json", "chain: f=lm_mainish"),
+        ("contracts/c_legible/no_indirect.bad.facts.json", "no_indirect: f=lm_mainish"),
     ]
     for facts, witness in cases:
         proc = subprocess.run(
             ["./lemma", "check-contract", "contracts/c_legible.lmi", "--facts", facts],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, proc.stdout + proc.stderr)
+        expect(witness in proc.stdout, proc.stdout)
+        failed = [line.split(":", 1)[0] for line in proc.stdout.splitlines() if line.strip()]
+        expect(failed == [witness.split(":", 1)[0]], proc.stdout)
+
+
+def test_ebpf_style_hello(tmp: Path) -> None:
+    binary = tmp / "hello"
+    built = subprocess.run(
+        ["./lemma", "build", "examples/hello.lm", "-o", str(binary)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(built.returncode == 0, built.stderr)
+    loaded = load_program("examples/hello.lm")
+    expect(loaded.program is not None, "hello program")
+    expect(not loaded.diagnostics, str(loaded.diagnostics))
+    expect(not verify(loaded.program), "hello verify")
+    payload = ebpf_facts_from(loaded.program, binary)
+    facts = tmp / "hello.ebpf-facts.json"
+    facts.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/ebpf_style.lmi",
+            "--facts",
+            str(facts),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(proc.returncode == 0, proc.stdout + proc.stderr)
+    expect(proc.stdout.strip() == "holds over facts", proc.stdout)
+    helpers = payload["domains"]["Helper"]
+    expect("puts" in helpers, str(helpers))
+    allowed = {row["args"][0]: row["value"] for row in payload["facts"]["allowed"]}
+    expect(allowed["puts"] is True, str(allowed))
+    stack = {row["args"][0]: row["value"] for row in payload["facts"]["stack"]}
+    expect(stack["main"] <= 2048, str(stack))
+    expect(payload["facts"]["indirect"][0]["value"] is False, str(payload["facts"]["indirect"]))
+
+
+def test_ebpf_style_bad_cases() -> None:
+    cases = [
+        ("contracts/ebpf_style/loops.bad.facts.json", "loops: loop=lm_mainish_0"),
+        ("contracts/ebpf_style/stack.bad.facts.json", "stack: f=lm_mainish"),
+        ("contracts/ebpf_style/chain.bad.facts.json", "chain: f=lm_mainish"),
+        ("contracts/ebpf_style/no_indirect.bad.facts.json", "no_indirect: f=lm_mainish"),
+        ("contracts/ebpf_style/no_recursion.bad.facts.json", "no_recursion: f=lm_mainish"),
+        ("contracts/ebpf_style/helpers.bad.facts.json", "helpers: h=printf"),
+    ]
+    for facts, witness in cases:
+        proc = subprocess.run(
+            ["./lemma", "check-contract", "contracts/ebpf_style.lmi", "--facts", facts],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -3747,6 +3812,8 @@ def main() -> int:
             lambda: test_c_legible_hello(tmp),
             lambda: test_c_legible_shapes_depth(tmp),
             lambda: test_c_legible_bad_cases(),
+            lambda: test_ebpf_style_hello(tmp),
+            lambda: test_ebpf_style_bad_cases(),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),

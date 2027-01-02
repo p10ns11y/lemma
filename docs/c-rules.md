@@ -6,7 +6,7 @@ This table maps every C-related rule from the four source skills to exactly one 
 - **(b)** enforced elsewhere, with a pointer
 - **(c)** skill-only, with the reason it cannot be checked here
 
-Facts for (a) come from `lemma c-facts` (the Python emitter) and, later, from `check-bin`. The checker does not parse C text. `contracts/c_legible.lmi` is report-only in CI until every corpus program holds. The bad-case tests still run.
+Facts for (a) come from `lemma c-facts` (the Python emitter) and from `check-bin`. The checker does not parse C text. `contracts/c_legible.lmi` is report-only in CI until every corpus program holds. `contracts/ebpf_style.lmi` is required. The bad-case tests still run.
 
 ## Sources
 
@@ -66,7 +66,7 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 | W41 | Unions tagged; variables initialized; designated initializers | (c) | The emitter does not record initializer form. |
 | W42 | Declare every object at the smallest scope, at the latest point | (c) | Scope placement is not a current fact. |
 | W43 | One dereference per expression | (c) | Expression shape is not a current fact. |
-| W44 | Function pointers only as entries in `static const` dispatch tables | (c) | `c-facts` does not yet record indirect calls. A later contract can take that fact from the emitter. |
+| W44 | Function pointers only as entries in `static const` dispatch tables | (a) | `contracts/c_legible.lmi` invariant `no_indirect`; bad case `contracts/c_legible/no_indirect.bad.facts.json`. The emitter records a call whose callee is not a direct name. |
 | W45 | Public entry points validate arguments and return `ERR_ARG` | (c) | Lemma `main` takes no arguments. |
 | W46 | Internal helpers assert invariants and do not re-validate | (c) | Emitted helpers trap; they do not use `assert`. |
 | W47 | Assertion density, including two asserts per function | (c) | The emitted C has no `assert` calls. |
@@ -126,17 +126,17 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 | P12 | Keep a program slot free for rollback | (c) | PFP account limit. |
 | P13 | Skill feedback needs user approval and must omit secrets | (c) | Process for filing skill issues. |
 | P14 | Bound every loop so the verifier can prove termination | (a) | Same bound as W29, invariant `loops` in `contracts/c_legible.lmi`. |
-| P15 | Keep each function within 2 KiB of stack; at most four functions in a call chain | (c) | `c-facts` does not yet record stack bytes. A later contract can take that fact from the emitter. |
-| P16 | No unbounded memory; no large stack arrays; no variable-index stack writes in a loop | (c) | Needs stack and index facts the emitter does not yet export. |
+| P15 | Keep each function within 2 KiB of stack; at most four functions in a call chain | (a) | `contracts/ebpf_style.lmi` invariants `stack` and `chain`; bad cases `contracts/ebpf_style/stack.bad.facts.json` and `contracts/ebpf_style/chain.bad.facts.json`. The same facts are also invariants in `contracts/c_legible.lmi`. |
+| P16 | No unbounded memory; no large stack arrays; no variable-index stack writes in a loop | (c) | The stack cap bounds declared locals. Variable-index stack writes are not a fact the emitter records. |
 | P17 | No C library in a PFP program; helper calls only | (b) | `check-bin` rejects an undefined dynamic symbol that is not on `config/check-bin-allowlist.toml`. |
 | P18 | Warnings are errors, including `-Wconversion` | (b) | `scripts/strict_c.py`. |
 | P19 | No inline assembly | (b) | `check-bin` rejects `syscall`, `sysenter`, and `int 0x80` in executable sections. |
 | P20 | Initialize buffers; pass valid pointers to helpers | (c) | Pointer validity is not a current fact. |
 | P21 | Check packet bounds against `data_end`; do not trust packet length fields | (c) | Lemma C does not parse packets. |
-| P22 | Verifier-friendly control: no indirect calls | (c) | `c-facts` does not yet record indirect calls. |
+| P22 | Verifier-friendly control: no indirect calls | (a) | `contracts/ebpf_style.lmi` invariant `no_indirect`; bad case `contracts/ebpf_style/no_indirect.bad.facts.json`. |
 | P23 | No recursion | (a) | Same as W30, invariant `no_recursion`. |
 | P24 | A verifier pass proves safety, not that the verdict is correct | (c) | Correctness of a decision is not a C shape check. |
-| P25 | Helper allowlist | (b) | `check-bin` import allowlist in `config/check-bin-allowlist.toml`. |
+| P25 | Helper allowlist | (a) | `contracts/ebpf_style.lmi` invariant `helpers`; bad case `contracts/ebpf_style/helpers.bad.facts.json`. Facts are the undefined dynamic symbols `check-bin` reads, marked allowed from `config/check-bin-allowlist.toml`. |
 
 ## craft
 
@@ -170,4 +170,4 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 
 ## Current corpus
 
-`python3 scripts/c_legible_ci.py` is report-only. On current `main` the corpus holds `shallow`, `no_recursion`, `no_goto`, `prefixed`, and `loops`. It still fails `short`, `literals`, and `layout`. Those three stay (a): the invariant and the bad-case test exist, and a later emitter change is what makes the corpus hold.
+`python3 scripts/c_legible_ci.py` is report-only. The corpus holds `shallow`, `no_recursion`, `no_goto`, `prefixed`, `loops`, `stack`, `chain`, and `no_indirect`. It still fails `short`, `literals`, and `layout`. Those three stay (a): the invariant and the bad-case test exist, and a later emitter change is what makes the corpus hold. `python3 scripts/ebpf_style_ci.py` is required, and the corpus holds it.

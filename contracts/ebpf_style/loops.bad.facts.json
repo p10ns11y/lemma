@@ -1,0 +1,64 @@
+{
+  "domains": {
+    "Func": [
+      "lm_mainish"
+    ],
+    "Loop": [
+      "lm_mainish_0"
+    ],
+    "Helper": [
+      "printf"
+    ]
+  },
+  "facts": {
+    "bounded": [
+      {
+        "args": [
+          "lm_mainish_0"
+        ],
+        "value": false
+      }
+    ],
+    "stack": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 16
+      }
+    ],
+    "chain": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": 1
+      }
+    ],
+    "indirect": [
+      {
+        "args": [
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "lm_mainish",
+          "lm_mainish"
+        ],
+        "value": false
+      }
+    ],
+    "allowed": [
+      {
+        "args": [
+          "printf"
+        ],
+        "value": true
+      }
+    ]
+  }
+}

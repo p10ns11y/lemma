@@ -17,6 +17,9 @@ fn literal_ok(n: Lit) -> Bool
 fn rank(s: Section) -> Nat
 fn before(a: Section, b: Section) -> Bool
 fn bounded(loop: Loop) -> Bool
+fn stack(f: Func) -> Nat
+fn chain(f: Func) -> Nat
+fn indirect(f: Func) -> Bool
 
 invariant short: forall f: Func. lines(f) <= 40
 invariant shallow: forall f: Func. depth(f) <= 2
@@ -26,3 +29,6 @@ invariant prefixed: forall s: Symbol. prefixed(s) || hosted(s)
 invariant literals: forall n: Lit. literal_ok(n)
 invariant layout: forall a: Section. forall b: Section. !before(a, b) || rank(a) <= rank(b)
 invariant loops: forall loop: Loop. bounded(loop)
+invariant stack: forall f: Func. stack(f) <= 2048
+invariant chain: forall f: Func. chain(f) <= 4
+invariant no_indirect: forall f: Func. !indirect(f)

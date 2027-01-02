@@ -30,6 +30,9 @@ RULES = (
     "literals",
     "layout",
     "loops",
+    "stack",
+    "chain",
+    "no_indirect",
 )
 
 

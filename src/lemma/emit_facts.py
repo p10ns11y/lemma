@@ -27,7 +27,13 @@ class FactLog:
         self.func_lines = 0
         self.max_depth = 0
         self.symbol(name)
-        self.funcs[name] = {"lines": 0, "depth": 0, "goto": False}
+        self.funcs[name] = {
+            "lines": 0,
+            "depth": 0,
+            "goto": False,
+            "stack": 0,
+            "indirect": False,
+        }
 
     def note_line(self, depth: int) -> None:
         if self.current is None:
@@ -43,6 +49,8 @@ class FactLog:
             "lines": self.func_lines,
             "depth": self.max_depth,
             "goto": bool(previous["goto"]),
+            "stack": int(previous["stack"]),
+            "indirect": bool(previous["indirect"]),
         }
         self.current = None
 
@@ -51,7 +59,13 @@ class FactLog:
             return
         self.symbol(callee)
         if callee not in self.funcs:
-            self.funcs[callee] = {"lines": 0, "depth": 0, "goto": False}
+            self.funcs[callee] = {
+                "lines": 0,
+                "depth": 0,
+                "goto": False,
+                "stack": 0,
+                "indirect": False,
+            }
         self.calls.add((self.current, callee))
 
     def literal(self, value: int, named: bool = False) -> None:
@@ -66,3 +80,13 @@ class FactLog:
         if self.current is None:
             return
         self.funcs[self.current]["goto"] = True
+
+    def add_stack(self, nbytes: int) -> None:
+        if self.current is None:
+            return
+        self.funcs[self.current]["stack"] = int(self.funcs[self.current]["stack"]) + nbytes
+
+    def mark_indirect(self) -> None:
+        if self.current is None:
+            return
+        self.funcs[self.current]["indirect"] = True

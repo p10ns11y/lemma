@@ -208,6 +208,57 @@ def _note_call(writer: Writer, callee: str) -> None:
         facts.call(callee)
 
 
+def _align_up(size: int, align: int) -> int:
+    if align <= 1:
+        return size
+    return (size + align - 1) // align * align
+
+
+def _stack_layout(program: Program, ty: str) -> tuple[int, int]:
+    if ty == "i32" or is_enum_type(ty):
+        return 4, 4
+    if ty == "bool":
+        return 1, 1
+    if ty == "string":
+        return 8, 8
+    if is_slice_type(ty):
+        return 16, 8
+    if is_option_type(ty):
+        elem_size, elem_align = _stack_layout(program, option_elem(ty))
+        align = max(elem_align, 1)
+        size = _align_up(_align_up(1, align) + elem_size, align)
+        return size, align
+    if is_struct_type(ty):
+        mod, name = parse_named_type(ty)
+        decl = next(item for item in program.modules[mod].source.structs if item.name == name)
+        size = 0
+        align = 1
+        for field in decl.fields:
+            field_ty = _resolve_typeref(program, mod, field.type)
+            field_size, field_align = _stack_layout(program, field_ty)
+            align = max(align, field_align)
+            size = _align_up(size, field_align) + field_size
+        return _align_up(size, align), align
+    raise AssertionError(ty)
+
+
+def _note_stack(writer: Writer, nbytes: int) -> None:
+    facts = writer.facts
+    if facts is not None:
+        facts.add_stack(nbytes)
+
+
+def _note_ty_stack(writer: Writer, program: Program, ty: str) -> None:
+    size, _align = _stack_layout(program, ty)
+    _note_stack(writer, size)
+
+
+def _note_indirect(writer: Writer) -> None:
+    facts = writer.facts
+    if facts is not None:
+        facts.mark_indirect()
+
+
 def _emit_trap_exit(writer: Writer) -> None:
     writer.line("#if defined(LM_TRAP_EXIT) && LM_TRAP_EXIT && !defined(__wasi__)")
     writer.line("_exit(134);")
@@ -218,6 +269,7 @@ def _emit_trap_exit(writer: Writer) -> None:
 
 def _emit_trap(writer: Writer) -> None:
     _begin(writer, "lm_trap")
+    _note_stack(writer, 8)
     writer.line("static void lm_trap(const char *msg) {")
     writer.level += 1
     writer.line('fprintf(stderr, "panic: %s\\n", msg);')
@@ -232,6 +284,7 @@ def _emit_trap(writer: Writer) -> None:
 def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
     if "lm_add_i32" in used:
         _begin(writer, "lm_add_i32")
+        _note_stack(writer, 12)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_add_i32(int32_t a, int32_t b) {"
         )
@@ -250,6 +303,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
     if "lm_sub_i32" in used:
         _begin(writer, "lm_sub_i32")
+        _note_stack(writer, 12)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_sub_i32(int32_t a, int32_t b) {"
         )
@@ -268,6 +322,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
     if "lm_mul_i32" in used:
         _begin(writer, "lm_mul_i32")
+        _note_stack(writer, 12)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_mul_i32(int32_t a, int32_t b) {"
         )
@@ -286,6 +341,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
     if "lm_neg_i32" in used:
         _begin(writer, "lm_neg_i32")
+        _note_stack(writer, 8)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_neg_i32(int32_t x) {"
         )
@@ -305,6 +361,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
     if "lm_div_i32" in used:
         _begin(writer, "lm_div_i32")
+        _note_stack(writer, 8)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_div_i32(int32_t a, int32_t b) {"
         )
@@ -330,6 +387,7 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
     if "lm_mod_i32" in used:
         _begin(writer, "lm_mod_i32")
+        _note_stack(writer, 8)
         writer.line(
             "static inline __attribute__((always_inline)) int32_t lm_mod_i32(int32_t a, int32_t b) {"
         )
@@ -372,6 +430,7 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     if writer.facts is not None:
         writer.facts.section("helpers")
     _begin(writer, iname)
+    _note_stack(writer, 20)
     writer.line(f"static {c_elem} {iname}({sname} s, int32_t i) {{")
     writer.level += 1
     _note_lit(writer, 0)
@@ -1017,6 +1076,7 @@ class _Emitter:
         self.temps += 1
         name = f"t_{self.temps}"
         self.writer.line(f"{_c_type(ty)} {name};")
+        _note_ty_stack(self.writer, self.program, ty)
         return name
 
     def emit_expr(self, expr: Expr) -> str:
@@ -1163,6 +1223,7 @@ class _Emitter:
             writer.line(f"{lo} = {start};")
             writer.line(f"{hi} = {end};")
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)} = {lo};")
+            _note_ty_stack(writer, self.program, node.elem_ty)
             length_test = f"{_var(node.name)} < {hi}"
             step = _range_step(node.name, node.domain)
             _note_lit(writer, 1)
@@ -1179,6 +1240,8 @@ class _Emitter:
             writer.line(f"{idx} = INT32_C(0);")
             domain = self.emit_expr(node.domain)
             writer.line(f"{_c_type(node.elem_ty)} {_var(node.name)};")
+            _note_ty_stack(writer, self.program, node.elem_ty)
+            _note_ty_stack(writer, self.program, "i32")
             length_test = f"{idx} < ({domain}).len"
             _note_lit(writer, 1)
             step = f"{idx} = ({idx} + INT32_C(1));"
@@ -1362,6 +1425,8 @@ def _note_combined_facts(emitter: _Emitter, node: Expr) -> None:
                 writer,
                 _func(emitter.program, callee.module, callee.name, emitter.entry_name),
             )
+            return
+        _note_indirect(writer)
         return
     if isinstance(node, Binary) and node.op in {"+", "-", "*", "/", "%"}:
         if _folded_compare(node) is not None:
@@ -1383,6 +1448,9 @@ def _note_combined_facts(emitter: _Emitter, node: Expr) -> None:
         return
     if isinstance(node, SliceLit) and node.elements:
         _note_lit(writer, len(node.elements))
+        if node.ty is not None:
+            elem_size, _align = _stack_layout(emitter.program, slice_elem(node.ty))
+            _note_stack(writer, elem_size * len(node.elements))
         return
     if isinstance(node, Index) and node.target.ty is not None:
         _note_call(writer, _slice_idx_name(node.target.ty))
@@ -1534,9 +1602,12 @@ def _emit_function(
     emitter.func = func
     emitter.assigned = _assigned_names(func.body or [])
     emitter.ranges = {param.name: None for param in func.params}
+    for param in func.params:
+        _note_ty_stack(writer, program, _resolve_typeref(program, module, param.type))
     if func.decreases is not None:
         emitter.measure_name = "lm_measure"
         writer.line(f"int32_t {emitter.measure_name} = {emitter.emit_expr(func.decreases)};")
+        _note_ty_stack(writer, program, "i32")
         _note_lit(writer, 0)
         _note_call(writer, "lm_trap")
         writer.line(f"if ({emitter.measure_name} < INT32_C(0)) {{ lm_trap(\"decreases measure is negative\"); }}")
@@ -1558,9 +1629,11 @@ def _emit_stmt(emitter: _Emitter, func: Func, stmt: Stmt) -> None:
         name = _var(stmt.name)
         if stmt.init is None:
             writer.line(f"{rendered} {name};")
+            _note_ty_stack(writer, program, stmt.ty)
             _record_let(emitter, stmt.name, None)
         else:
             writer.line(f"{rendered} {name} = {emitter.emit_expr(stmt.init)};")
+            _note_ty_stack(writer, program, stmt.ty)
             _record_let(emitter, stmt.name, stmt.init)
         return
     if isinstance(stmt, Assign):
