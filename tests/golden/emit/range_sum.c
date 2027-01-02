@@ -7,6 +7,10 @@
 #include <unistd.h>
 #endif
 
+enum {
+    lm_c_100000 = 100000
+};
+
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     fflush(stderr);
@@ -25,7 +29,7 @@ int main(void) {
         int32_t t_2;
         int32_t t_3;
         t_2 = INT32_C(0);
-        t_3 = INT32_C(100000);
+        t_3 = lm_c_100000;
         int32_t v_i = t_2;
         t_1 = INT32_C(0);
         for (; v_i < t_3; ) {
