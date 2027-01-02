@@ -12,7 +12,7 @@ The numbers below are from CI bench jobs. Front-end totals use the five baseline
 
 Before, from the main bench probe, CI job 165065870104. That run used one calibration median of 31 samples. Calibration median 66.903 ms. `-O0` front-end total over calibration 0.133694. `-O2` front-end total over calibration 0.132480.
 
-After, from this change's CI bench job 165078209928. Before calibration median 65.171 ms. After calibration median 64.479 ms. Drift -0.691 ms. Combined median 64.690 ms. `-O0` front-end total over calibration 0.114311. `-O2` front-end total over calibration 0.112731. The ratios were within the baseline threshold.
+After, from this change's CI bench job 165082085639. Before calibration median 64.727 ms. After calibration median 61.637 ms. Drift -3.091 ms. Combined median 62.908 ms. `-O0` front-end total over calibration 0.132553. `-O2` front-end total over calibration 0.132608. The ratios were within the baseline threshold.
 
 `-O0` compares unoptimized code. `-O2` is closer to real builds.
 
