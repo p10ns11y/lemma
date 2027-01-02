@@ -60,6 +60,8 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
 
+`./lemma c-facts --project <dir> -o <facts-dir>` reads `compile_commands.json` and writes one facts file per profile. The facts come from clang's JSON AST, the preprocessor dump, `-fstack-usage`, gcov, and the ELF object reader. `./lemma c-facts <module.lm> -o <facts-dir>` emits the module to C and writes the same profile files. A missing compile database, a failed tool run, or a missing `mutation.json` exits 2.
+
 `./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eight invariants. CI requires every emitted corpus program to hold.
 
 `scripts/c_legible_ci.py` skips a program only when `lemma c-facts` fails and the program is listed in `contracts/c_legible_skips.txt`. Each line is the program label, a tab, and the compiler reason after `error:`. The check fails when a skip is missing from that list, when the reason differs, or when a listed program now emits successfully. Update the list when a skip changes.

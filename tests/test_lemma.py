@@ -3232,6 +3232,221 @@ def test_c_legible_bad_cases() -> None:
         expect(failed == [witness.split(":", 1)[0]], proc.stdout)
 
 
+def _write_c_project(
+    root: Path,
+    source: str,
+    header: str | None = None,
+    base_header: str | None = None,
+    mutation: str = '{"score": 0.96, "min": 0.95, "crap_limit": 6}',
+) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "lm_ok.c").write_text(source, encoding="utf-8")
+    (root / "compile_commands.json").write_text(
+        json.dumps(
+            [
+                {
+                    "directory": str(root),
+                    "arguments": ["clang", "-std=c11", "-I", str(root), "-c", "lm_ok.c", "-o", "lm_ok.o"],
+                    "file": "lm_ok.c",
+                }
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (root / "mutation.json").write_text(mutation + "\n", encoding="utf-8")
+    if header is not None:
+        (root / "lm_ok.h").write_text(header, encoding="utf-8")
+    if base_header is not None:
+        (root / "base.h").write_text(base_header, encoding="utf-8")
+
+
+OK_HEADER = """#ifndef LM_OK_H
+#define LM_OK_H
+#include <stdint.h>
+enum { LM_ABI_VERSION = 1, LM_LIMIT = 4 };
+__attribute__((warn_unused_result)) int32_t lm_add(int32_t a, int32_t b);
+#endif
+"""
+
+OK_SOURCE = """#include "lm_ok.h"
+int32_t lm_add(int32_t a, int32_t b) {
+    if (a > LM_LIMIT) {
+        return b;
+    }
+    return a + b;
+}
+int main(void) {
+    int32_t sum = lm_add(1, 0);
+    if (sum == 0) {
+        return 0;
+    }
+    return 1;
+}
+"""
+
+
+def _extract_c_project(root: Path, facts: Path, header: bool = True, base: bool = False) -> subprocess.CompletedProcess[str]:
+    command = [
+        "./lemma",
+        "c-facts",
+        "--project",
+        str(root),
+        "-o",
+        str(facts),
+        "--prefix",
+        "lm_",
+    ]
+    if header:
+        command.extend(["--header", str(root / "lm_ok.h")])
+    if base:
+        command.extend(["--base-header", str(root / "base.h")])
+    return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+
+
+def test_c_project_facts(tmp: Path) -> None:
+    project = tmp / "cproj-ok"
+    _write_c_project(project, OK_SOURCE, OK_HEADER, OK_HEADER)
+    facts = tmp / "cproj-ok-facts"
+    extracted = _extract_c_project(project, facts, base=True)
+    expect(extracted.returncode == 0, extracted.stderr)
+    profiles = {
+        "legible": "contracts/c/legible.lmi",
+        "ebpf_style": "contracts/c/ebpf_style.lmi",
+        "ffi": "contracts/c/ffi.lmi",
+        "quality": "contracts/c/quality.lmi",
+        "c_legible": "contracts/c_legible.lmi",
+    }
+    for name, spec in profiles.items():
+        proc = subprocess.run(
+            ["./lemma", "check-contract", spec, "--facts", str(facts / f"{name}.facts.json")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 0, name + " " + proc.stdout + proc.stderr)
+
+    missing = subprocess.run(
+        ["./lemma", "c-facts", "--project", str(tmp / "cproj-missing"), "-o", str(tmp / "cproj-missing-facts")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(missing.returncode == 2, missing.stderr)
+
+    generated_src = tmp / "cproj-hello"
+    generated_src.mkdir()
+    (generated_src / "hello.lm").write_text((ROOT / "examples/hello.lm").read_text(encoding="utf-8"), encoding="utf-8")
+    (generated_src / "mutation.json").write_text(
+        '{"score": 0.96, "min": 0.95, "crap_limit": 6}\n',
+        encoding="utf-8",
+    )
+    generated = tmp / "cproj-generated-facts"
+    emitted = subprocess.run(
+        ["./lemma", "c-facts", str(generated_src / "hello.lm"), "-o", str(generated)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(emitted.returncode == 0, emitted.stderr)
+    held = subprocess.run(
+        [
+            "./lemma",
+            "check-contract",
+            "contracts/c_legible.lmi",
+            "--facts",
+            str(generated / "c_legible.facts.json"),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(held.returncode == 0, held.stdout + held.stderr)
+
+    cases = [
+        ("short", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "return a + b;\n" + "    a = b;\n" * 40)),
+        ("shallow", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("if (a > LM_LIMIT) {\n        return b;\n    }", "if (a > LM_LIMIT) {\n        if (b > LM_LIMIT) {\n            if (a > b) {\n                return b;\n            }\n        }\n    }")),
+        ("no_recursion", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "return lm_add(a, b);")),
+        ("no_goto", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "goto done;\ndone:\n    return a + b;")),
+        ("prefixed", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("lm_add", "add")),
+        ("literals", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("a > LM_LIMIT", "a > 4")),
+        ("layout", "contracts/c/legible.lmi", "legible", OK_SOURCE + "typedef int32_t lm_late;\n"),
+        ("loops", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "while (1) {\n        return a;\n    }\n    return a + b;")),
+        ("params", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t lm_add(int32_t a, int32_t b)", "int32_t lm_add(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e)").replace("lm_add(1, 0)", "lm_add(1, 0, 0, 0, 0)")),
+        ("loop_body", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "for (int32_t i = 0; i < LM_LIMIT; i = i + 1) {\n" + "        a = b;\n" * 12 + "    }\n    return a + b;")),
+        ("complexity", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "".join("if (a > LM_LIMIT) {\n        return b;\n    }\n    " for _ in range(16)) + "return a + b;")),
+        ("no_func_static", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "static int32_t lm_seen = 0;\n    lm_seen = a;\n    return a + b;")),
+        ("switches", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "switch (a) {\n    case 0:\n        return b;\n    }\n    return a + b;")),
+        ("deref", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t lm_add(int32_t a, int32_t b) {", "struct lm_box { int32_t *p; };\nint32_t lm_add(int32_t a, int32_t b) {\n    struct lm_box box;\n    struct lm_box *outer = &box;\n    box.p = &a;\n    return *outer->p + b;\n}\nint32_t lm_unused(int32_t a, int32_t b) {")),
+        ("fnptr", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "int32_t (*lm_fn)(int32_t, int32_t) = lm_add;\n    return lm_fn(a, b);")),
+        ("fixed_width", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t sum", "int sum")),
+        ("const_ptr", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t lm_add(int32_t a, int32_t b)", "int32_t lm_add(int32_t *a, int32_t b)").replace("if (a > LM_LIMIT)", "if (*a > LM_LIMIT)").replace("return a + b;", "return *a + b;").replace("lm_add(1, 0)", "lm_add(&one, 0)").replace("int main(void) {", "int main(void) {\n    int32_t one = 1;")),
+        ("union_tag", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace('#include "lm_ok.h"\n', '#include "lm_ok.h"\nunion lm_value { int32_t n; };\n')),
+        ("initialized", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t sum = lm_add(1, 0);", "int32_t sum;\n    sum = lm_add(1, 0);")),
+        ("no_assign_cond", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("if (a > LM_LIMIT)", "if ((a = b))")),
+        ("no_nested_ternary", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("return a + b;", "return a ? b : (b ? a : b);")),
+        ("macros", "contracts/c/legible.lmi", "legible", "#define LM_BAD() return 0\n" + OK_SOURCE),
+        ("headers", "contracts/c/legible.lmi", "legible", OK_SOURCE),
+        ("status_checked", "contracts/c/legible.lmi", "legible", OK_SOURCE.replace("int32_t sum = lm_add(1, 0);", "lm_add(1, 0);\n    int32_t sum = 0;")),
+        ("stack", "contracts/c/ebpf_style.lmi", "ebpf_style", OK_SOURCE.replace("return a + b;", "int32_t lm_buf[800];\n    lm_buf[0] = a;\n    return lm_buf[0] + b;")),
+        ("chain", "contracts/c/ebpf_style.lmi", "ebpf_style", OK_SOURCE.replace('#include "lm_ok.h"\n', '#include "lm_ok.h"\nstatic int32_t lm_e(int32_t v) { return v; }\nstatic int32_t lm_d(int32_t v) { return lm_e(v); }\nstatic int32_t lm_c(int32_t v) { return lm_d(v); }\nstatic int32_t lm_b(int32_t v) { return lm_c(v); }\n').replace("return a + b;", "return lm_b(a) + b;")),
+        ("no_indirect", "contracts/c/ebpf_style.lmi", "ebpf_style", OK_SOURCE.replace("return a + b;", "int32_t (*lm_fn)(int32_t, int32_t) = lm_add;\n    return lm_fn(a, b);")),
+        ("helpers", "contracts/c/ebpf_style.lmi", "ebpf_style", OK_SOURCE.replace("return a + b;", "return a + puts(\"x\");")),
+        ("export_prefix", "contracts/c/ffi.lmi", "ffi", OK_SOURCE.replace("lm_add", "add")),
+        ("nodiscard", "contracts/c/ffi.lmi", "ffi", OK_SOURCE),
+        ("no_mutable_global", "contracts/c/ffi.lmi", "ffi", OK_SOURCE.replace('#include "lm_ok.h"\n', '#include "lm_ok.h"\nint32_t lm_seen = 0;\n')),
+        ("enum_append_only", "contracts/c/ffi.lmi", "ffi", OK_SOURCE),
+        ("abi_bump", "contracts/c/ffi.lmi", "ffi", OK_SOURCE),
+        ("crap", "contracts/c/quality.lmi", "quality", OK_SOURCE.replace("return a + b;", "".join("if (a > LM_LIMIT) {\n        return b;\n    }\n    " for _ in range(8)) + "return a + b;")),
+        ("mutation", "contracts/c/quality.lmi", "quality", OK_SOURCE),
+    ]
+    for rule, spec, profile, source in cases:
+        bad = tmp / ("cproj-" + rule)
+        header = OK_HEADER
+        base = None
+        mutation = '{"score": 0.96, "min": 0.95, "crap_limit": 6}'
+        if rule == "nodiscard":
+            header = OK_HEADER.replace("__attribute__((warn_unused_result)) ", "")
+        if rule == "headers":
+            header = OK_HEADER.replace("#endif\n", "int32_t lm_body(void) { return 0; }\n#endif\n")
+        if rule == "params":
+            header = OK_HEADER.replace("int32_t lm_add(int32_t a, int32_t b);", "int32_t lm_add(int32_t a, int32_t b, int32_t c, int32_t d, int32_t e);")
+        if rule == "const_ptr":
+            header = OK_HEADER.replace("int32_t lm_add(int32_t a, int32_t b);", "int32_t lm_add(int32_t *a, int32_t b);")
+        if rule in {"prefixed", "export_prefix"}:
+            header = OK_HEADER.replace("lm_add", "add")
+        if rule == "mutation":
+            mutation = '{"score": 0.10, "min": 0.95, "crap_limit": 6}'
+        if rule == "crap":
+            mutation = '{"score": 0.96, "min": 0.95, "crap_limit": 1}'
+        if rule == "helpers":
+            source = '#include <stdio.h>\n' + source
+        if rule == "enum_append_only":
+            header = OK_HEADER.replace("LM_LIMIT = 4", "LM_LIMIT = 5")
+            base = OK_HEADER
+        if rule == "abi_bump":
+            header = OK_HEADER.replace("int32_t lm_add(int32_t a, int32_t b);", "int32_t lm_add(int32_t a);")
+            base = OK_HEADER
+            source = (
+                source.replace("int32_t lm_add(int32_t a, int32_t b)", "int32_t lm_add(int32_t a)")
+                .replace("return b;", "return a;")
+                .replace("return a + b;", "return a;")
+                .replace("lm_add(1, 0)", "lm_add(1)")
+            )
+        _write_c_project(bad, source, header, base, mutation=mutation)
+        out = tmp / ("cproj-" + rule + "-facts")
+        extracted = _extract_c_project(bad, out, base=base is not None)
+        expect(extracted.returncode == 0, rule + " " + extracted.stderr)
+        proc = subprocess.run(
+            ["./lemma", "check-contract", spec, "--facts", str(out / f"{profile}.facts.json")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(proc.returncode == 1, rule + " " + proc.stdout + proc.stderr)
+        expect(any(line.startswith(rule + ":") for line in proc.stdout.splitlines()), rule + " " + proc.stdout)
+
+
 def test_c_legible_skip_list(tmp: Path) -> None:
     listed = subprocess.run(
         [sys.executable, "scripts/c_legible_ci.py"],
@@ -3824,6 +4039,7 @@ def main() -> int:
             lambda: test_c_legible_bad_cases(),
             lambda: test_c_legible_skip_list(tmp),
             lambda: test_c_overlay_profiles(),
+            lambda: test_c_project_facts(tmp),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),
