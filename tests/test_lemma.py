@@ -2103,7 +2103,7 @@ def test_range_elision_and_kept_checks(tmp: Path) -> None:
     )
     mix_body = remainders.split("lm_remainders_mix", 2)[2]
     expect("lm_add_i32" not in mix_body.split("int main", 1)[0], mix_body)
-    expect("% INT32_C(97)" in mix_body and "% INT32_C(89)" in mix_body, mix_body)
+    expect("% lm_c_97" in mix_body and "% lm_c_89" in mix_body, mix_body)
     expect("lm_mod_i32" not in mix_body, mix_body)
 
     open_mod = emit(
@@ -2126,7 +2126,7 @@ def test_range_elision_and_kept_checks(tmp: Path) -> None:
         "module near_max\n\nfn main() -> i32\n"
         "    return ∑ k ∈ 2147483640..2147483647, k + 10\n",
     )
-    expect("lm_add_i32(v_k, INT32_C(10))" in near_max, near_max)
+    expect("lm_add_i32(v_k, lm_c_10)" in near_max, near_max)
 
     literal_limit = emit(
         "literal_limit",
@@ -2147,8 +2147,8 @@ def test_range_elision_and_kept_checks(tmp: Path) -> None:
         "max_edge",
         "module max_edge\n\nfn main() -> i32\n    print(2147483646 + 1)\n    return 0\n",
     )
-    expect("(INT32_C(2147483646) + INT32_C(1))" in max_edge, max_edge)
-    expect("lm_add_i32(INT32_C(2147483646)" not in max_edge, max_edge)
+    expect("(lm_c_2147483646 + INT32_C(1))" in max_edge, max_edge)
+    expect("lm_add_i32(lm_c_2147483646" not in max_edge, max_edge)
 
     struct_field = emit(
         "struct_field",
@@ -3203,7 +3203,10 @@ def test_c_legible_shapes_depth(tmp: Path) -> None:
     lines = {row["args"][0]: row["value"] for row in payload["facts"]["lines"]}
     expect(lines["lm_geom_classify"] == 31, str(lines))
     expect(lines["lm_trap"] == 9, str(lines))
-    expect(payload["domains"]["Section"][:2] == ["includes", "helpers"], str(payload["domains"]))
+    expect(
+        payload["domains"]["Section"][:3] == ["includes", "constants", "types"],
+        str(payload["domains"]),
+    )
 
 
 def test_c_legible_bad_cases() -> None:

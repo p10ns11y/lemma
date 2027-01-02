@@ -42,6 +42,8 @@ from lemma.check import (
     parse_named_type,
     slice_elem,
 )
+import re
+
 from lemma.emit_facts import FactLog
 
 C_PRIMITIVE = {
@@ -52,6 +54,27 @@ C_PRIMITIVE = {
 
 I32_MIN = -2147483648
 I32_MAX = 2147483647
+
+_CONSTS: list[int] = []
+_CONST_SEEN: set[int] = set()
+
+
+def _reset_consts() -> None:
+    _CONSTS.clear()
+    _CONST_SEEN.clear()
+
+
+def _const_name(value: int) -> str:
+    if value < 0:
+        return f"lm_c_m{-value}"
+    return f"lm_c_{value}"
+
+
+def _remember_const(value: int) -> None:
+    if value in (0, 1) or value in _CONST_SEEN:
+        return
+    _CONST_SEEN.add(value)
+    _CONSTS.append(value)
 
 
 class Writer:
@@ -87,10 +110,33 @@ _ARITH_HELPERS = (
 )
 
 
+def _emit_constants(writer: Writer) -> None:
+    if not _CONSTS:
+        return
+    if writer.facts is not None:
+        writer.facts.section("constants")
+    writer.line("enum {")
+    writer.level += 1
+    for index, value in enumerate(_CONSTS):
+        comma = "," if index + 1 < len(_CONSTS) else ""
+        if writer.facts is not None:
+            writer.facts.symbol(_const_name(value))
+            writer.facts.literal(value, named=True)
+        if value == I32_MIN:
+            writer.line(f"{_const_name(value)} = (-2147483647 - 1){comma}")
+        else:
+            writer.line(f"{_const_name(value)} = {value}{comma}")
+    writer.level -= 1
+    writer.line("};")
+    writer.line()
+
+
 def emit_c(
     program: Program, entry_name: str | None = None, facts: FactLog | None = None
 ) -> str:
-    body: Writer = FactWriter(facts) if facts is not None else Writer()
+    _reset_consts()
+    types: Writer = FactWriter(facts) if facts is not None else Writer()
+    funcs: Writer = FactWriter(facts) if facts is not None else Writer()
     order = _order(program)
     slice_types = _collect_slice_types(program, order)
     option_types = _collect_option_types(program, order)
@@ -101,24 +147,24 @@ def emit_c(
             if facts is not None:
                 facts.section("types")
                 facts.symbol(_type_ident(name, enum_decl.name))
-            body.line("typedef enum {")
-            body.level += 1
+            types.line("typedef enum {")
+            types.level += 1
             for idx, variant in enumerate(enum_decl.variants):
                 comma = "," if idx + 1 < len(enum_decl.variants) else ""
                 variant_name = _enum_variant(name, enum_decl.name, variant.name)
                 if facts is not None:
                     facts.symbol(variant_name)
-                body.line(f"{variant_name}{comma}")
-            body.level -= 1
-            body.line(f"}} {_type_ident(name, enum_decl.name)};")
-            body.line()
+                types.line(f"{variant_name}{comma}")
+            types.level -= 1
+            types.line(f"}} {_type_ident(name, enum_decl.name)};")
+            types.line()
 
     # 2. Slice typedefs for primitives & enums (may appear inside struct fields)
     non_struct_slices = [t for t in slice_types if not is_struct_type(slice_elem(t))]
     for st in non_struct_slices:
         if facts is not None:
             facts.section("types")
-        _emit_slice_def(body, st)
+        _emit_slice_typedef(types, st)
 
     # 3. Structs
     for name in order:
@@ -126,33 +172,33 @@ def emit_c(
             if facts is not None:
                 facts.section("types")
                 facts.symbol(_type_ident(name, struct_decl.name))
-            body.line("typedef struct {")
-            body.level += 1
+            types.line("typedef struct {")
+            types.level += 1
             for field in struct_decl.fields:
                 ty = _resolve_typeref(program, name, field.type)
-                body.line(f"{_c_type(ty)} {_field(field.name)};")
-            body.level -= 1
-            body.line(f"}} {_type_ident(name, struct_decl.name)};")
-            body.line()
+                types.line(f"{_c_type(ty)} {_field(field.name)};")
+            types.level -= 1
+            types.line(f"}} {_type_ident(name, struct_decl.name)};")
+            types.line()
 
     # 4. Slice typedefs for structs
     struct_slices = [t for t in slice_types if is_struct_type(slice_elem(t))]
     for st in struct_slices:
         if facts is not None:
             facts.section("types")
-        _emit_slice_def(body, st)
+        _emit_slice_typedef(types, st)
 
     for ot in option_types:
         if facts is not None:
             facts.section("types")
             facts.symbol(_option_c_name(ot))
-        _emit_option_def(body, ot)
+        _emit_option_def(types, ot)
 
     # 5. Prototypes
     for name in order:
         for func in program.modules[name].source.funcs:
-            body.line(f"{_prototype(program, name, func, entry_name)};")
-    body.line()
+            funcs.line(f"{_prototype(program, name, func, entry_name)};")
+    funcs.line()
 
     # 6. Function definitions
     for name in order:
@@ -160,12 +206,25 @@ def emit_c(
             emitted = _func(program, name, func.name, entry_name)
             if facts is not None:
                 facts.section("main" if emitted == "main" else "functions")
-            _emit_function(body, program, name, func, entry_name)
-            body.line()
+            _emit_function(funcs, program, name, func, entry_name)
+            funcs.line()
 
-    body_text = body.text()
-    used = tuple(name for name in _ARITH_HELPERS if f"{name}(" in body_text)
+    types_text = types.text()
+    funcs_text = funcs.text()
+    used = tuple(
+        name for name in _ARITH_HELPERS if f"{name}(" in types_text or f"{name}(" in funcs_text
+    )
+    helpers: Writer = FactWriter(facts) if facts is not None else Writer()
+    if "lm_trap(" in types_text or "lm_trap(" in funcs_text or used:
+        _emit_trap(helpers)
+    _emit_arith_helpers(helpers, used)
+    for st in slice_types:
+        _emit_slice_def(helpers, st)
+
     writer: Writer = FactWriter(facts) if facts is not None else Writer()
+    if facts is not None:
+        facts.sections = []
+        facts.section("includes")
     writer.line("#include <stdbool.h>")
     writer.line("#include <stdint.h>")
     writer.line("#include <inttypes.h>")
@@ -175,16 +234,356 @@ def emit_c(
     writer.line("#include <unistd.h>")
     writer.line("#endif")
     writer.line()
-    if "lm_trap(" in body_text or used:
-        _emit_trap(writer)
-    _emit_arith_helpers(writer, used)
+    _emit_constants(writer)
     if facts is not None:
-        prefix = ["includes"]
-        if "lm_trap(" in body_text or used:
-            prefix.append("helpers")
-        facts.sections = prefix + facts.sections
-    return writer.text() + body_text
+        ordered = ["includes"]
+        if _CONSTS:
+            ordered.append("constants")
+        if types_text.strip():
+            ordered.append("types")
+        if helpers.text().strip():
+            ordered.append("helpers")
+        for name in order:
+            for func in program.modules[name].source.funcs:
+                emitted = _func(program, name, func.name, entry_name)
+                ordered.append("main" if emitted == "main" else "functions")
+        facts.sections = ordered
+    funcs_text, frame_types = _split_long_functions(funcs_text, facts)
+    if frame_types:
+        types_text += frame_types
+        if facts is not None and "types" not in facts.sections:
+            # Frame layouts are types, and they sit with the other types.
+            insert_at = 1
+            if "constants" in facts.sections:
+                insert_at = facts.sections.index("constants") + 1
+            facts.sections.insert(insert_at, "types")
+    parts = [writer.text()]
+    for chunk in (types_text, helpers.text(), funcs_text):
+        if chunk.strip():
+            parts.append(chunk)
+    return "".join(parts)
 
+
+_DECL = re.compile(
+    r"^(\s+)([A-Za-z_][\w ]*\*?)\s+([A-Za-z_]\w*)(?: = (.*))?;$"
+)
+_RETURN = re.compile(r"^(\s*)return (.+);$")
+
+
+def _return_type(signature: str) -> str:
+    head = signature.split("(")[0]
+    name = head.split()[-1]
+    ty = head[: head.rfind(name)].strip()
+    if ty.startswith("static "):
+        ty = ty[len("static ") :]
+    return ty
+
+
+def _rewrite_returns(lines: list[str]) -> tuple[list[str], bool]:
+    out: list[str] = []
+    found = False
+    for line in lines:
+        match = _RETURN.match(line)
+        if match is None:
+            out.append(line)
+            continue
+        found = True
+        indent, expr = match.group(1), match.group(2)
+        out.append(f"{indent}lm_frame->ret = {expr};")
+        out.append(f"{indent}lm_frame->returned = true;")
+        out.append(f"{indent}return;")
+    return out, found
+
+
+def _hoist_prefix(func: str) -> str:
+    if func == "main":
+        return "lm_main"
+    if func.startswith("lm_"):
+        return func
+    return f"lm_{func}"
+
+
+def _split_top_commas(text: str) -> list[str]:
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    for char in text:
+        if char in "{([":
+            depth += 1
+        elif char in "})]":
+            depth -= 1
+        if char == "," and depth == 0:
+            parts.append("".join(current).strip())
+            current = []
+            continue
+        current.append(char)
+    tail = "".join(current).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _hoist_slice_literals(lines: list[str], fields: list[tuple[str, str]]) -> list[str]:
+    out: list[str] = []
+    counter = 0
+    needle = "[]){"
+    for line in lines:
+        assigns: list[str] = []
+        rewritten = line
+        search_from = 0
+        while True:
+            marker = rewritten.find(needle, search_from)
+            if marker < 0:
+                break
+            start = rewritten.rfind("(", search_from, marker)
+            if start < 0:
+                break
+            storage = rewritten[start + 1 : marker]
+            if "(" in storage or "{" in storage or not storage.strip():
+                search_from = marker + len(needle)
+                continue
+            body_start = marker + len(needle)
+            depth = 1
+            index = body_start
+            while index < len(rewritten) and depth:
+                if rewritten[index] == "{":
+                    depth += 1
+                elif rewritten[index] == "}":
+                    depth -= 1
+                index += 1
+            if depth != 0:
+                break
+            elements = _split_top_commas(rewritten[body_start : index - 1])
+            elem_ty = storage.replace("const ", "").replace("[]", "").strip()
+            name = f"lm_lit_{counter}"
+            counter += 1
+            fields.append((f"{elem_ty}", f"{name}[{len(elements)}]"))
+            indent = line[: len(line) - len(line.lstrip(" "))]
+            for elem_index, element in enumerate(elements):
+                assigns.append(f"{indent}lm_frame->{name}[{elem_index}] = {element};")
+            rewritten = rewritten[:start] + f"lm_frame->{name}" + rewritten[index:]
+            search_from = start + len(f"lm_frame->{name}")
+        out.extend(assigns)
+        out.append(rewritten)
+    return out
+
+
+def _rename_scoped(text: str, names: dict[str, str], shadowed: set[str]) -> str:
+    active = {key: value for key, value in names.items() if key not in shadowed}
+    return _rename_locals(text, active)
+
+
+def _rename_body(lines: list[str], names: dict[str, str], depth1: set[str]) -> list[str]:
+    out: list[str] = []
+    scopes: list[set[str]] = [set()]
+    depth = 0
+    for line in lines:
+        shadowed = set().union(*scopes) if scopes else set()
+        match = _DECL.match(line)
+        if match is not None:
+            indent, ty, local, init = match.group(1), match.group(2).strip(), match.group(3), match.group(4)
+            renamed_init = None if init is None else _rename_scoped(init, names, shadowed)
+            if indent == "    " and local in depth1:
+                if renamed_init is not None:
+                    out.append(f"    lm_frame->{local} = {renamed_init};")
+            else:
+                if renamed_init is None:
+                    out.append(f"{indent}{ty} {local};")
+                else:
+                    out.append(f"{indent}{ty} {local} = {renamed_init};")
+                scopes[-1].add(local)
+        else:
+            out.append(_rename_scoped(line, names, shadowed))
+        depth += line.count("{") - line.count("}")
+        while len(scopes) - 1 < depth:
+            scopes.append(set())
+        while len(scopes) - 1 > depth and len(scopes) > 1:
+            scopes.pop()
+    return out
+
+
+def _rename_locals(text: str, names: dict[str, str]) -> str:
+    if not names:
+        return text
+    pattern = re.compile(r"\b(" + "|".join(re.escape(name) for name in names) + r")\b")
+    return pattern.sub(lambda match: names[match.group(1)], text)
+
+
+def _signature_params(signature: str) -> list[tuple[str, str]]:
+    inside = signature[signature.find("(") + 1 : signature.rfind(")")].strip()
+    if inside in ("", "void"):
+        return []
+    params: list[tuple[str, str]] = []
+    for part in inside.split(","):
+        piece = part.strip()
+        local = piece.split()[-1]
+        ty = piece[: piece.rfind(local)].strip()
+        params.append((ty, local))
+    return params
+
+
+def _record_lines(facts: FactLog, name: str, lines: list[str]) -> None:
+    previous = facts.funcs.get(name, {})
+    facts.begin_func(name)
+    facts.funcs[name]["goto"] = bool(previous.get("goto", False))
+    facts.funcs[name]["stack"] = int(previous.get("stack", 0))
+    facts.funcs[name]["indirect"] = bool(previous.get("indirect", False))
+    for line in lines:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        depth = 0 if indent == 0 else max(indent // 4 - 1, 0)
+        facts.note_line(depth)
+    facts.end_func()
+
+
+def _split_long_functions(text: str, facts: FactLog | None) -> tuple[str, str]:
+    lines = text.splitlines()
+    frames: list[str] = []
+    rewritten_funcs: list[str] = []
+    prefix: list[str] = []
+    index = 0
+    seen_func = False
+    while index < len(lines):
+        line = lines[index]
+        if line.endswith(" {") and not line.startswith((" ", "#")):
+            seen_func = True
+            end = index + 1
+            while end < len(lines) and lines[end] != "}":
+                end += 1
+            block = lines[index : end + 1]
+            rewritten, frame = _maybe_split_function(block, facts)
+            if frame:
+                frames.append(frame)
+            rewritten_funcs.extend(rewritten)
+            index = end + 1
+            continue
+        if seen_func:
+            rewritten_funcs.append(line)
+        else:
+            prefix.append(line)
+        index += 1
+    out = prefix
+    out.extend(rewritten_funcs)
+    return "\n".join(out) + "\n", "".join(frames)
+
+
+def _maybe_split_function(
+    block: list[str], facts: FactLog | None
+) -> tuple[list[str], list[str]]:
+    if sum(1 for line in block if line.strip()) <= 40:
+        return block, []
+    signature = block[0]
+    name = signature.split("(")[0].split()[-1]
+    prefix = _hoist_prefix(name)
+    frame_ty = f"{prefix}_frame"
+    body = block[1:-1]
+    fields: list[tuple[str, str]] = []
+    part_names: dict[str, str] = {}
+    caller_names: dict[str, str] = {}
+    assigns: list[str] = []
+    for ty, local in _signature_params(signature):
+        fields.append((ty, local))
+        part_names[local] = f"lm_frame->{local}"
+        assigns.append(f"    lm_frame.{local} = {local};")
+    depth1: set[str] = set()
+    for line in body:
+        match = _DECL.match(line)
+        if match is None or match.group(1) != "    ":
+            continue
+        ty, local = match.group(2).strip(), match.group(3)
+        if local not in depth1:
+            fields.append((ty, local))
+            depth1.add(local)
+            part_names[local] = f"lm_frame->{local}"
+            caller_names[local] = f"lm_frame.{local}"
+    statements = _top_statements(body)
+    ret: list[str] = []
+    if statements and statements[-1] and statements[-1][0].strip().startswith("return "):
+        ret = statements.pop()
+        ret = [_rename_scoped(line, caller_names, set()) for line in ret]
+    kept = [line for stmt in statements for line in stmt]
+    kept = _rename_body(kept, part_names, depth1)
+    kept = _hoist_slice_literals(kept, fields)
+    statements = _top_statements(kept)
+    parts: list[list[str]] = []
+    current: list[str] = []
+    current_lines = 0
+    for stmt in statements:
+        stmt_lines = sum(1 for line in stmt if line.strip())
+        if current and current_lines + stmt_lines > 38:
+            parts.append(current)
+            current = []
+            current_lines = 0
+        current.extend(stmt)
+        current_lines += stmt_lines
+    if current:
+        parts.append(current)
+    early = False
+    rewritten_parts: list[list[str]] = []
+    for part in parts:
+        rewritten_part, found = _rewrite_returns(part)
+        early = early or found
+        rewritten_parts.append(rewritten_part)
+    parts = rewritten_parts
+    if early:
+        fields.append((_return_type(signature), "ret"))
+        fields.append(("bool", "returned"))
+    frame_lines = ["typedef struct {"]
+    for ty, local in fields:
+        frame_lines.append(f"    {ty} {local};")
+    frame_lines.append(f"}} {frame_ty};")
+    frame_lines.append("")
+    rewritten: list[str] = []
+    for part_index, part in enumerate(parts):
+        part_name = f"{prefix}_part_{part_index}"
+        rewritten.append(f"static void {part_name}({frame_ty} *lm_frame);")
+    rewritten.append("")
+    for part_index, part in enumerate(parts):
+        part_name = f"{prefix}_part_{part_index}"
+        part_lines = [f"static void {part_name}({frame_ty} *lm_frame) {{", *part, "}"]
+        rewritten.extend(part_lines)
+        rewritten.append("")
+        if facts is not None:
+            saved_stack = int(facts.funcs.get(name, {}).get("stack", 0))
+            _record_lines(facts, part_name, part_lines)
+            facts.funcs[part_name]["stack"] = saved_stack
+    rewritten.append(signature)
+    rewritten.append(f"    {frame_ty} lm_frame;")
+    rewritten.extend(assigns)
+    if early:
+        rewritten.append("    lm_frame.returned = false;")
+    for part_index in range(len(parts)):
+        rewritten.append(f"    {prefix}_part_{part_index}(&lm_frame);")
+        if early:
+            rewritten.append("    if (lm_frame.returned) {")
+            rewritten.append("        return lm_frame.ret;")
+            rewritten.append("    }")
+    if early and not ret:
+        rewritten.append("    return lm_frame.ret;")
+    rewritten.extend(ret)
+    rewritten.append("}")
+    if facts is not None:
+        facts.symbol(frame_ty)
+        facts.symbol("lm_frame")
+        start = rewritten.index(signature)
+        _record_lines(facts, name, rewritten[start:])
+    return rewritten, "\n".join(frame_lines) + "\n"
+
+
+def _top_statements(lines: list[str]) -> list[list[str]]:
+    statements: list[list[str]] = []
+    current: list[str] = []
+    depth = 0
+    for line in lines:
+        current.append(line)
+        depth += line.count("{") - line.count("}")
+        if depth == 0:
+            statements.append(current)
+            current = []
+    if current:
+        statements.append(current)
+    return statements
 
 def _begin(writer: Writer, name: str) -> None:
     if writer.facts is not None:
@@ -375,8 +774,8 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.line('lm_trap("division by zero");')
         writer.level -= 1
         writer.line("}")
-        _note_lit(writer, -1)
-        writer.line("if (a == INT32_MIN && b == -1) {")
+        _note_lit(writer, -1, named=True)
+        writer.line(f"if (a == INT32_MIN && b == {_i32(-1)}) {{")
         writer.level += 1
         _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
@@ -401,8 +800,8 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         writer.line('lm_trap("modulo by zero");')
         writer.level -= 1
         writer.line("}")
-        _note_lit(writer, -1)
-        writer.line("if (a == INT32_MIN && b == -1) {")
+        _note_lit(writer, -1, named=True)
+        writer.line(f"if (a == INT32_MIN && b == {_i32(-1)}) {{")
         writer.level += 1
         _note_call(writer, "lm_trap")
         writer.line('lm_trap("integer overflow");')
@@ -415,11 +814,9 @@ def _emit_arith_helpers(writer: Writer, used: tuple[str, ...]) -> None:
         _end(writer)
 
 
-def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
+def _emit_slice_typedef(writer: Writer, slice_ty: str) -> None:
     elem = slice_elem(slice_ty)
-    c_elem = _c_type(elem)
     sname = _slice_c_name(slice_ty)
-    iname = _slice_idx_name(slice_ty)
     if writer.facts is not None:
         writer.facts.symbol(sname)
     writer.line("typedef struct {")
@@ -429,6 +826,13 @@ def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
     writer.level -= 1
     writer.line(f"}} {sname};")
     writer.line()
+
+
+def _emit_slice_def(writer: Writer, slice_ty: str) -> None:
+    elem = slice_elem(slice_ty)
+    c_elem = _c_type(elem)
+    sname = _slice_c_name(slice_ty)
+    iname = _slice_idx_name(slice_ty)
     if writer.facts is not None:
         writer.facts.section("helpers")
     _begin(writer, iname)
@@ -1385,10 +1789,10 @@ def _literal_bound(expr: Expr) -> bool:
 
 def _note_i32(writer: Writer, value: int) -> None:
     if value == I32_MIN:
-        _note_lit(writer, 2147483647)
+        _note_lit(writer, 2147483647, named=True)
         _note_lit(writer, 1)
         return
-    _note_lit(writer, value)
+    _note_lit(writer, value, named=value not in (0, 1))
 
 
 def _note_leaf_literals(writer: Writer, expr: Expr) -> None:
@@ -1449,7 +1853,7 @@ def _note_combined_facts(emitter: _Emitter, node: Expr) -> None:
             _note_call(writer, "lm_neg_i32")
         return
     if isinstance(node, SliceLit) and node.elements:
-        _note_lit(writer, len(node.elements))
+        _note_lit(writer, len(node.elements), named=len(node.elements) not in (0, 1))
         if node.ty is not None:
             elem_size, _align = _stack_layout(emitter.program, slice_elem(node.ty))
             _note_stack(writer, elem_size * len(node.elements))
@@ -1580,7 +1984,7 @@ def _combine_expr(
         elems = ", ".join(rendered)
         return (
             f"({sname}){{ ({_slice_elem_storage(slice_elem(expr.ty))}[]){{ {elems} }}, "
-            f"INT32_C({len(expr.elements)}) }}"
+            f"{_i32(len(expr.elements))} }}"
         )
     if isinstance(expr, Index):
         if expr.target.ty is None:
@@ -1727,9 +2131,10 @@ def _emit_print(emitter: _Emitter, call: Call) -> None:
 
 
 def _i32(value: int) -> str:
-    if value == I32_MIN:
-        return "(-2147483647 - 1)"
-    return f"INT32_C({value})"
+    if value in (0, 1):
+        return f"INT32_C({value})"
+    _remember_const(value)
+    return _const_name(value)
 
 
 def _c_string(value: str) -> str:

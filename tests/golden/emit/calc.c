@@ -7,6 +7,11 @@
 #include <unistd.h>
 #endif
 
+enum {
+    lm_c_40 = 40,
+    lm_c_2 = 2
+};
+
 static void lm_trap(const char *msg) {
     fprintf(stderr, "panic: %s\n", msg);
     fflush(stderr);
@@ -74,10 +79,10 @@ static bool lm_math_is_u5f_positive(int32_t v_n) {
 
 int main(void) {
     int32_t t_1;
-    t_1 = lm_math_add(INT32_C(40), INT32_C(2));
+    t_1 = lm_math_add(lm_c_40, lm_c_2);
     int32_t v_total = t_1;
     int32_t t_2;
-    t_2 = lm_math_sub(v_total, INT32_C(2));
+    t_2 = lm_math_sub(v_total, lm_c_2);
     int32_t v_diff = t_2;
     bool t_3;
     t_3 = lm_math_both_u5f_positive(v_total, v_diff);

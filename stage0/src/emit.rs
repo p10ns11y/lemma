@@ -5,10 +5,59 @@ use crate::check::{
     cyclic_functions, is_enum_type, is_option_type, is_slice_type, is_struct_type, option_elem,
     parse_named_type, slice_elem, Typed,
 };
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 const I32_MIN: i64 = -2147483648;
 const I32_MAX: i64 = 2147483647;
+
+thread_local! {
+    static CONSTS: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+}
+
+fn reset_consts() {
+    CONSTS.with(|consts| consts.borrow_mut().clear());
+}
+
+fn const_name(value: i64) -> String {
+    if value < 0 {
+        format!("lm_c_m{}", -value)
+    } else {
+        format!("lm_c_{value}")
+    }
+}
+
+fn remember_const(value: i64) {
+    if value == 0 || value == 1 {
+        return;
+    }
+    CONSTS.with(|consts| {
+        let mut consts = consts.borrow_mut();
+        if !consts.contains(&value) {
+            consts.push(value);
+        }
+    });
+}
+
+fn emit_constants(writer: &mut Writer) {
+    let values = CONSTS.with(|consts| consts.borrow().clone());
+    if values.is_empty() {
+        return;
+    }
+    writer.line("enum {");
+    writer.level += 1;
+    for (index, value) in values.iter().enumerate() {
+        let comma = if index + 1 < values.len() { "," } else { "" };
+        if *value == I32_MIN {
+            writer.line(&format!("{} = (-2147483647 - 1){comma}", const_name(*value)));
+        } else {
+            writer.line(&format!("{} = {value}{comma}", const_name(*value)));
+        }
+    }
+    writer.level -= 1;
+    writer.line("};");
+    writer.line("");
+}
 
 type Interval = (i64, i64);
 
@@ -490,7 +539,9 @@ const ARITH_HELPERS: [&str; 6] = [
 ];
 
 pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> String {
-    let mut body = Writer::new();
+    reset_consts();
+    let mut types = Writer::new();
+    let mut funcs = Writer::new();
     let order = order(program);
     let slice_types = collect_slice_types(program, typed, &order);
     let option_types = collect_option_types(program, typed, &order);
@@ -498,22 +549,22 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for enum_decl in &module.enums {
-            body.line("typedef enum {");
-            body.level += 1;
+            types.line("typedef enum {");
+            types.level += 1;
             for (idx, variant) in enum_decl.variants.iter().enumerate() {
                 let comma = if idx + 1 < enum_decl.variants.len() {
                     ","
                 } else {
                     ""
                 };
-                body.line(&format!(
+                types.line(&format!(
                     "{}{comma}",
                     enum_variant(name, &enum_decl.name, &variant.name)
                 ));
             }
-            body.level -= 1;
-            body.line(&format!("}} {};", type_ident(name, &enum_decl.name)));
-            body.line("");
+            types.level -= 1;
+            types.line(&format!("}} {};", type_ident(name, &enum_decl.name)));
+            types.line("");
         }
     }
 
@@ -522,21 +573,21 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
         .filter(|ty| !is_struct_type(slice_elem(ty)))
         .collect();
     for st in non_struct_slices {
-        emit_slice_def(&mut body, st);
+        emit_slice_typedef(&mut types, st);
     }
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for struct_decl in &module.structs {
-            body.line("typedef struct {");
-            body.level += 1;
+            types.line("typedef struct {");
+            types.level += 1;
             for field in &struct_decl.fields {
                 let ty = resolve_typeref(program, name, &field.ty);
-                body.line(&format!("{} {};", c_type(&ty), field_name(&field.name)));
+                types.line(&format!("{} {};", c_type(&ty), field_name(&field.name)));
             }
-            body.level -= 1;
-            body.line(&format!("}} {};", type_ident(name, &struct_decl.name)));
-            body.line("");
+            types.level -= 1;
+            types.line(&format!("}} {};", type_ident(name, &struct_decl.name)));
+            types.line("");
         }
     }
 
@@ -545,38 +596,50 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
         .filter(|ty| is_struct_type(slice_elem(ty)))
         .collect();
     for st in struct_slices {
-        emit_slice_def(&mut body, st);
+        emit_slice_typedef(&mut types, st);
     }
 
     for ot in &option_types {
-        emit_option_def(&mut body, ot);
+        emit_option_def(&mut types, ot);
     }
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for func in &module.funcs {
-            body.line(&format!(
+            funcs.line(&format!(
                 "{};",
                 prototype(program, name, func, entry_name)
             ));
         }
     }
-    body.line("");
+    funcs.line("");
 
     for name in &order {
         let module = &program.pair(name).expect("module").source;
         for func in &module.funcs {
-            emit_function(&mut body, program, typed, name, func, entry_name);
-            body.line("");
+            emit_function(&mut funcs, program, typed, name, func, entry_name);
+            funcs.line("");
         }
     }
 
-    let body_text = body.text();
+    let mut types_text = types.text();
+    let funcs_text = funcs.text();
+    let body_text = format!("{types_text}{funcs_text}");
     let used: Vec<&str> = ARITH_HELPERS
         .iter()
         .copied()
         .filter(|name| body_text.contains(&format!("{name}(")))
         .collect();
+    let mut helpers = Writer::new();
+    if body_text.contains("lm_trap(") || !used.is_empty() {
+        emit_trap(&mut helpers);
+    }
+    emit_arith_helpers(&mut helpers, &used);
+    for st in &slice_types {
+        emit_slice_def(&mut helpers, st);
+    }
+    let helpers_text = helpers.text();
+
     let mut writer = Writer::new();
     writer.line("#include <stdbool.h>");
     writer.line("#include <stdint.h>");
@@ -587,13 +650,454 @@ pub fn emit_c(program: &Program, typed: &Typed, entry_name: Option<&str>) -> Str
     writer.line("#include <unistd.h>");
     writer.line("#endif");
     writer.line("");
-    if body_text.contains("lm_trap(") || !used.is_empty() {
-        emit_trap(&mut writer);
-    }
-    emit_arith_helpers(&mut writer, &used);
+    emit_constants(&mut writer);
+
+    let (funcs_text, frame_types) = split_long_functions(&funcs_text);
+    types_text.push_str(&frame_types);
     let mut out = writer.text();
-    out.push_str(&body_text);
+    if !types_text.trim().is_empty() {
+        out.push_str(&types_text);
+    }
+    if !helpers_text.trim().is_empty() {
+        out.push_str(&helpers_text);
+    }
+    out.push_str(&funcs_text);
     out
+}
+
+fn return_type(signature: &str) -> String {
+    let head = signature.split('(').next().unwrap_or("");
+    let name = head.split_whitespace().last().unwrap_or("");
+    let mut ty = head[..head.rfind(name).unwrap_or(0)].trim().to_string();
+    if let Some(rest) = ty.strip_prefix("static ") {
+        ty = rest.to_string();
+    }
+    ty
+}
+
+fn rewrite_returns(lines: &[String]) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut found = false;
+    for line in lines {
+        let trimmed = line.trim_start();
+        if let Some(expr) = trimmed
+            .strip_prefix("return ")
+            .and_then(|rest| rest.strip_suffix(';'))
+        {
+            found = true;
+            let indent = &line[..line.len() - trimmed.len()];
+            out.push(format!("{indent}lm_frame->ret = {expr};"));
+            out.push(format!("{indent}lm_frame->returned = true;"));
+            out.push(format!("{indent}return;"));
+        } else {
+            out.push(line.clone());
+        }
+    }
+    (out, found)
+}
+
+fn hoist_prefix(func: &str) -> String {
+    if func == "main" {
+        "lm_main".to_string()
+    } else if func.starts_with("lm_") {
+        func.to_string()
+    } else {
+        format!("lm_{func}")
+    }
+}
+
+fn rename_locals(text: &str, names: &[(String, String)]) -> String {
+    if names.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let start = index;
+        if bytes[index].is_ascii_alphabetic() || bytes[index] == b'_' {
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            let word = &text[start..index];
+            if let Some((_, renamed)) = names.iter().find(|(name, _)| name == word) {
+                out.push_str(renamed);
+            } else {
+                out.push_str(word);
+            }
+        } else {
+            out.push(bytes[index] as char);
+            index += 1;
+        }
+    }
+    out
+}
+
+fn signature_params(signature: &str) -> Vec<(String, String)> {
+    let start = signature.find('(').unwrap_or(0) + 1;
+    let end = signature.rfind(')').unwrap_or(signature.len());
+    let inside = signature[start..end].trim();
+    if inside.is_empty() || inside == "void" {
+        return Vec::new();
+    }
+    inside
+        .split(',')
+        .map(|part| {
+            let piece = part.trim();
+            let local = piece.split_whitespace().last().unwrap_or("").to_string();
+            let ty = piece[..piece.rfind(&local).unwrap_or(0)].trim().to_string();
+            (ty, local)
+        })
+        .collect()
+}
+
+fn declaration(line: &str) -> Option<(String, String, Option<String>)> {
+    let indent = line.len() - line.trim_start().len();
+    if indent < 4 || indent % 4 != 0 || !line.ends_with(';') {
+        return None;
+    }
+    let body = line.trim().trim_end_matches(';');
+    let (left, init) = if let Some((left, init)) = body.split_once(" = ") {
+        (left, Some(init.to_string()))
+    } else {
+        (body, None)
+    };
+    let mut parts = left.split_whitespace().collect::<Vec<_>>();
+    if parts.len() < 2 {
+        return None;
+    }
+    let local = parts.pop()?.to_string();
+    if !local
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+        || !local
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+    {
+        return None;
+    }
+    let ty = parts.join(" ");
+    if ty.is_empty() {
+        return None;
+    }
+    Some((ty, local, init))
+}
+
+fn top_statements(lines: &[String]) -> Vec<Vec<String>> {
+    let mut statements = Vec::new();
+    let mut current = Vec::new();
+    let mut depth = 0i32;
+    for line in lines {
+        current.push(line.clone());
+        depth += line.matches('{').count() as i32;
+        depth -= line.matches('}').count() as i32;
+        if depth == 0 {
+            statements.push(current);
+            current = Vec::new();
+        }
+    }
+    if !current.is_empty() {
+        statements.push(current);
+    }
+    statements
+}
+
+
+fn split_top_commas(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    for ch in text.chars() {
+        if matches!(ch, '{' | '(' | '[') {
+            depth += 1;
+        } else if matches!(ch, '}' | ')' | ']') {
+            depth -= 1;
+        }
+        if ch == ',' && depth == 0 {
+            let piece = current.trim().to_string();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            current.clear();
+            continue;
+        }
+        current.push(ch);
+    }
+    let tail = current.trim().to_string();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    parts
+}
+
+fn hoist_slice_literals(lines: &[String], fields: &mut Vec<(String, String)>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut counter = 0usize;
+    let needle = "[]){";
+    for line in lines {
+        let mut assigns = Vec::new();
+        let mut rewritten = line.clone();
+        let mut search_from = 0usize;
+        loop {
+            let Some(rel) = rewritten[search_from..].find(needle) else {
+                break;
+            };
+            let marker = search_from + rel;
+            let Some(start) = rewritten[search_from..marker].rfind('(').map(|at| search_from + at) else {
+                break;
+            };
+            let storage = &rewritten[start + 1..marker];
+            if storage.contains('(') || storage.contains('{') || storage.trim().is_empty() {
+                search_from = marker + needle.len();
+                continue;
+            }
+            let body_start = marker + needle.len();
+            let mut depth = 1i32;
+            let mut index = body_start;
+            let bytes = rewritten.as_bytes();
+            while index < bytes.len() && depth > 0 {
+                if bytes[index] == b'{' {
+                    depth += 1;
+                } else if bytes[index] == b'}' {
+                    depth -= 1;
+                }
+                index += 1;
+            }
+            if depth != 0 {
+                break;
+            }
+            let elements = split_top_commas(&rewritten[body_start..index - 1]);
+            let elem_ty = storage.replace("const ", "").replace("[]", "").trim().to_string();
+            let name = format!("lm_lit_{counter}");
+            counter += 1;
+            fields.push((elem_ty, format!("{name}[{}]", elements.len())));
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            for (elem_index, element) in elements.iter().enumerate() {
+                assigns.push(format!("{indent}lm_frame->{name}[{elem_index}] = {element};"));
+            }
+            let replacement = format!("lm_frame->{name}");
+            rewritten = format!("{}{}{}", &rewritten[..start], replacement, &rewritten[index..]);
+            search_from = start + replacement.len();
+        }
+        out.extend(assigns);
+        out.push(rewritten);
+    }
+    out
+}
+
+fn rename_scoped(text: &str, names: &[(String, String)], shadowed: &[String]) -> String {
+    let active: Vec<(String, String)> = names
+        .iter()
+        .filter(|(name, _)| !shadowed.iter().any(|item| item == name))
+        .cloned()
+        .collect();
+    rename_locals(text, &active)
+}
+
+fn rename_body(lines: &[String], names: &[(String, String)], depth1: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut scopes: Vec<Vec<String>> = vec![Vec::new()];
+    let mut depth = 0i32;
+    for line in lines {
+        let mut shadowed = Vec::new();
+        for scope in &scopes {
+            shadowed.extend(scope.iter().cloned());
+        }
+        if let Some((ty, local, init)) = declaration(line) {
+            let indent_len = line.len() - line.trim_start().len();
+            let indent = &line[..indent_len];
+            let renamed_init = init.as_ref().map(|value| rename_scoped(value, names, &shadowed));
+            if indent == "    " && depth1.iter().any(|name| name == &local) {
+                if let Some(renamed_init) = renamed_init {
+                    out.push(format!("    lm_frame->{local} = {renamed_init};"));
+                }
+            } else if let Some(renamed_init) = renamed_init {
+                out.push(format!("{indent}{ty} {local} = {renamed_init};"));
+                scopes.last_mut().unwrap().push(local);
+            } else {
+                out.push(format!("{indent}{ty} {local};"));
+                scopes.last_mut().unwrap().push(local);
+            }
+        } else {
+            out.push(rename_scoped(line, names, &shadowed));
+        }
+        depth += line.matches('{').count() as i32;
+        depth -= line.matches('}').count() as i32;
+        while (scopes.len() as i32) - 1 < depth {
+            scopes.push(Vec::new());
+        }
+        while (scopes.len() as i32) - 1 > depth && scopes.len() > 1 {
+            scopes.pop();
+        }
+    }
+    out
+}
+
+fn maybe_split_function(block: &[String]) -> (Vec<String>, String) {
+    if block.iter().filter(|line| !line.trim().is_empty()).count() <= 40 {
+        return (block.to_vec(), String::new());
+    }
+    let signature = block[0].clone();
+    let name = signature
+        .split('(')
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .to_string();
+    let prefix = hoist_prefix(&name);
+    let frame_ty = format!("{prefix}_frame");
+    let body = &block[1..block.len() - 1];
+    let mut fields: Vec<(String, String)> = Vec::new();
+    let mut part_names: Vec<(String, String)> = Vec::new();
+    let mut caller_names: Vec<(String, String)> = Vec::new();
+    let mut assigns = Vec::new();
+    let params = signature_params(&signature);
+    for (ty, local) in &params {
+        fields.push((ty.clone(), local.clone()));
+        part_names.push((local.clone(), format!("lm_frame->{local}")));
+        assigns.push(format!("    lm_frame.{local} = {local};"));
+    }
+    let mut depth1: Vec<String> = Vec::new();
+    for line in body {
+        if let Some((ty, local, _init)) = declaration(line) {
+            let indent_len = line.len() - line.trim_start().len();
+            if &line[..indent_len] != "    " || depth1.iter().any(|name| name == &local) {
+                continue;
+            }
+            fields.push((ty, local.clone()));
+            depth1.push(local.clone());
+            part_names.push((local.clone(), format!("lm_frame->{local}")));
+            caller_names.push((local.clone(), format!("lm_frame.{local}")));
+        }
+    }
+    let mut statements = top_statements(body);
+    let mut ret = Vec::new();
+    if statements
+        .last()
+        .and_then(|stmt| stmt.first())
+        .is_some_and(|line| line.trim().starts_with("return "))
+    {
+        let last = statements.pop().unwrap_or_default();
+        ret = last
+            .iter()
+            .map(|line| rename_scoped(line, &caller_names, &[]))
+            .collect();
+    }
+    let kept: Vec<String> = statements.into_iter().flatten().collect();
+    let kept = rename_body(&kept, &part_names, &depth1);
+    let kept = hoist_slice_literals(&kept, &mut fields);
+    let statements = top_statements(&kept);
+    let mut parts: Vec<Vec<String>> = Vec::new();
+    let mut current = Vec::new();
+    let mut current_lines = 0usize;
+    for stmt in statements {
+        let stmt_lines = stmt.iter().filter(|line| !line.trim().is_empty()).count();
+        if !current.is_empty() && current_lines + stmt_lines > 38 {
+            parts.push(current);
+            current = Vec::new();
+            current_lines = 0;
+        }
+        current.extend(stmt);
+        current_lines += stmt_lines;
+    }
+    if !current.is_empty() {
+        parts.push(current);
+    }
+    let mut early = false;
+    let mut rewritten_parts = Vec::new();
+    for part in parts {
+        let (rewritten_part, found) = rewrite_returns(&part);
+        early = early || found;
+        rewritten_parts.push(rewritten_part);
+    }
+    let parts = rewritten_parts;
+    if early {
+        fields.push((return_type(&signature), "ret".to_string()));
+        fields.push(("bool".to_string(), "returned".to_string()));
+    }
+    let mut frame = String::from("typedef struct {\n");
+    for (ty, local) in &fields {
+        frame.push_str(&format!("    {ty} {local};\n"));
+    }
+    frame.push_str(&format!("}} {frame_ty};\n\n"));
+    let mut rewritten = Vec::new();
+    for part_index in 0..parts.len() {
+        rewritten.push(format!(
+            "static void {prefix}_part_{part_index}({frame_ty} *lm_frame);"
+        ));
+    }
+    rewritten.push(String::new());
+    for (part_index, part) in parts.iter().enumerate() {
+        rewritten.push(format!(
+            "static void {prefix}_part_{part_index}({frame_ty} *lm_frame) {{"
+        ));
+        rewritten.extend(part.iter().cloned());
+        rewritten.push("}".to_string());
+        rewritten.push(String::new());
+    }
+    rewritten.push(signature);
+    rewritten.push(format!("    {frame_ty} lm_frame;"));
+    rewritten.extend(assigns);
+    if early {
+        rewritten.push("    lm_frame.returned = false;".to_string());
+    }
+    for part_index in 0..parts.len() {
+        rewritten.push(format!("    {prefix}_part_{part_index}(&lm_frame);"));
+        if early {
+            rewritten.push("    if (lm_frame.returned) {".to_string());
+            rewritten.push("        return lm_frame.ret;".to_string());
+            rewritten.push("    }".to_string());
+        }
+    }
+    if early && ret.is_empty() {
+        rewritten.push("    return lm_frame.ret;".to_string());
+    }
+    rewritten.extend(ret);
+    rewritten.push("}".to_string());
+    (rewritten, frame)
+}
+
+fn split_long_functions(text: &str) -> (String, String) {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut frames = String::new();
+    let mut rewritten_funcs = Vec::new();
+    let mut prefix = Vec::new();
+    let mut index = 0;
+    let mut seen_func = false;
+    while index < lines.len() {
+        let line = &lines[index];
+        if line.ends_with(" {") && !line.starts_with(' ') && !line.starts_with('#') {
+            seen_func = true;
+            let mut end = index + 1;
+            while end < lines.len() && lines[end] != "}" {
+                end += 1;
+            }
+            let block = lines[index..=end].to_vec();
+            let (rewritten, frame) = maybe_split_function(&block);
+            frames.push_str(&frame);
+            rewritten_funcs.extend(rewritten);
+            index = end + 1;
+            continue;
+        }
+        if seen_func {
+            rewritten_funcs.push(line.clone());
+        } else {
+            prefix.push(line.clone());
+        }
+        index += 1;
+    }
+    let mut out = prefix;
+    out.extend(rewritten_funcs);
+    let mut joined = out.join("\n");
+    joined.push('\n');
+    (joined, frames)
 }
 
 fn emit_trap_exit(writer: &mut Writer) {
@@ -688,7 +1192,10 @@ fn emit_arith_helpers(writer: &mut Writer, used: &[&str]) {
         writer.line("lm_trap(\"division by zero\");");
         writer.level -= 1;
         writer.line("}");
-        writer.line("if (a == INT32_MIN && b == -1) {");
+        writer.line(&format!(
+            "if (a == INT32_MIN && b == {}) {{",
+            i32_lit(-1)
+        ));
         writer.level += 1;
         writer.line("lm_trap(\"integer overflow\");");
         writer.level -= 1;
@@ -708,7 +1215,10 @@ fn emit_arith_helpers(writer: &mut Writer, used: &[&str]) {
         writer.line("lm_trap(\"modulo by zero\");");
         writer.level -= 1;
         writer.line("}");
-        writer.line("if (a == INT32_MIN && b == -1) {");
+        writer.line(&format!(
+            "if (a == INT32_MIN && b == {}) {{",
+            i32_lit(-1)
+        ));
         writer.level += 1;
         writer.line("lm_trap(\"integer overflow\");");
         writer.level -= 1;
@@ -720,11 +1230,9 @@ fn emit_arith_helpers(writer: &mut Writer, used: &[&str]) {
     }
 }
 
-fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
+fn emit_slice_typedef(writer: &mut Writer, slice_ty: &str) {
     let elem = slice_elem(slice_ty);
-    let c_elem = c_type(elem);
     let sname = slice_c_name(slice_ty);
-    let iname = slice_idx_name(slice_ty);
     writer.line("typedef struct {");
     writer.level += 1;
     writer.line(&format!("{} *data;", slice_elem_storage(elem)));
@@ -732,6 +1240,13 @@ fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
     writer.level -= 1;
     writer.line(&format!("}} {sname};"));
     writer.line("");
+}
+
+fn emit_slice_def(writer: &mut Writer, slice_ty: &str) {
+    let elem = slice_elem(slice_ty);
+    let c_elem = c_type(elem);
+    let sname = slice_c_name(slice_ty);
+    let iname = slice_idx_name(slice_ty);
     writer.line(&format!(
         "static {c_elem} {iname}({sname} s, int32_t i) {{"
     ));
@@ -1642,8 +2157,8 @@ fn combine_expr(
             let storage = slice_elem_storage(slice_elem(ty));
             let elems = rendered.join(", ");
             format!(
-                "({sname}){{ ({storage}[]){{ {elems} }}, INT32_C({}) }}",
-                elements.len()
+                "({sname}){{ ({storage}[]){{ {elems} }}, {} }}",
+                i32_lit(elements.len() as i64)
             )
         }
         Expr::Index { target, .. } => {
@@ -1836,11 +2351,11 @@ fn emit_print(emitter: &mut Emitter<'_>, call: &Expr) {
 }
 
 fn i32_lit(value: i64) -> String {
-    if value == I32_MIN {
-        "(-2147483647 - 1)".to_string()
-    } else {
-        format!("INT32_C({value})")
+    if value == 0 || value == 1 {
+        return format!("INT32_C({value})");
     }
+    remember_const(value);
+    const_name(value)
 }
 
 fn c_string(value: &str) -> String {

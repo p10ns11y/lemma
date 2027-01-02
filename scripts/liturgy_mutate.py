@@ -143,17 +143,21 @@ from pathlib import Path
 ROOT = Path(os.environ["LEMMA_ROOT"])
 os.chdir(ROOT)
 
-from lemma.ast import Call, IntLit, Name, Span, Unary
+from lemma.ast import Binary, Call, IntLit, Name, Span, StringLit, Unary
 from lemma.build import compile_c
-from lemma.check import verify, verify_interface
+from lemma.check import _called_keys, verify, verify_interface
 from lemma.emit import (
     Writer,
+    _binary_range,
     _combine_expr,
+    _const_name,
+    _div_trunc,
     _expr_pure,
     _fits_i32,
     _folded_compare,
     _neg_range,
     _note_indirect,
+    _record_lines,
     _same_expr,
     emit_c,
 )
@@ -296,8 +300,8 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     loaded_edge = load_program(str(edge))
     check(loaded_edge.program is not None and not verify(loaded_edge.program), "edge verify")
     edge_c = emit_c(loaded_edge.program)
-    check("(INT32_C(2147483646) + INT32_C(1))" in edge_c, edge_c)
-    check("lm_add_i32(INT32_C(2147483646)" not in edge_c, edge_c)
+    check("(lm_c_2147483646 + INT32_C(1))" in edge_c, edge_c)
+    check("lm_add_i32(lm_c_2147483646" not in edge_c, edge_c)
     check("lm_add_i32" not in edge_c.split("int main", 1)[1], edge_c)
 
     assigned = tmp / "assigned.lm"
@@ -368,10 +372,18 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     loaded_same = load_program(str(same))
     check(loaded_same.program is not None and not verify(loaded_same.program), "same_cmp verify")
     same_c = emit_c(loaded_same.program)
-    same_main = same_c.split("int main", 1)[1]
-    check("v_x > v_x" not in same_main and "v_x == v_x" not in same_main, same_main)
-    check("v_x == v_y" in same_main, same_main)
-    check(same_main.count("lm_same_u5f_cmp_bump") >= 2, same_main)
+    check(
+        "v_x > v_x" not in same_c
+        and "v_x == v_x" not in same_c
+        and "lm_frame->v_x > lm_frame->v_x" not in same_c
+        and "lm_frame->v_x == lm_frame->v_x" not in same_c,
+        same_c,
+    )
+    check(
+        "v_x == v_y" in same_c or "lm_frame->v_x == lm_frame->v_y" in same_c,
+        same_c,
+    )
+    check(same_c.count("lm_same_u5f_cmp_bump") >= 2, same_c)
     same_bin = tmp / "same_cmp_bin"
     check(compile_c(same_c, same_bin) == 0, "same_cmp compile_c failed")
     same_ran = subprocess.run([str(same_bin)], capture_output=True, text=True, check=False)
@@ -381,8 +393,12 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
         == "true\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\n",
         repr(same_ran.stdout),
     )
-    check("!" not in same_main, same_main)
-    check(").x == (" not in same_main, same_main)
+    check("!" not in same_c, same_c)
+    check(
+        "(v_p).x == (v_p).x" not in same_c
+        and "(lm_frame->v_p).f_x == (lm_frame->v_p).f_x" not in same_c,
+        same_c,
+    )
 
     parsed_same = loaded_same.program.modules["same_cmp"].source
     main_fn = next(fn for fn in parsed_same.funcs if fn.name == "main")
@@ -483,7 +499,10 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     shape_depth = {row["args"][0]: row["value"] for row in shapes_facts["facts"]["depth"]}
     check(shape_lines.get("lm_trap") == 9, str(shape_lines))
     check(shape_depth.get("lm_geom_sum_u5f_manhattan") == 2, str(shape_depth))
-    check(shapes_facts["domains"]["Section"][:2] == ["includes", "helpers"], str(shapes_facts["domains"]))
+    check(
+        shapes_facts["domains"]["Section"][:3] == ["includes", "constants", "types"],
+        str(shapes_facts["domains"]),
+    )
     reach_rows = {
         (row["args"][0], row["args"][1]): row["value"]
         for row in shapes_facts["facts"]["reach"]
@@ -546,6 +565,133 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
     dec_facts = facts_from_program(loaded_dec.program)
     bounded = [row["value"] for row in dec_facts["facts"]["bounded"]]
     check(bounded and all(bounded), str(dec_facts["facts"]["bounded"]))
+    dec_c = emit_c(loaded_dec.program)
+    check("decreases measure did not fall" in dec_c, dec_c)
+
+    must_reject(
+        "empty_note",
+        "module empty_note\n\nfn add(a: i32, b: i32) -> i32\n    return a\n\nfn main() -> i32\n    return 0\n",
+        "notation symbol is empty",
+        "module empty_note\n\nfn add(a: i32, b: i32) -> i32\nnotation \"\" => add\n",
+    )
+    must_reject(
+        "bad_note",
+        "module bad_note\n\nfn add(a: i32, b: i32) -> i32\n    return a\n\nfn main() -> i32\n    return 0\n",
+        "notation symbol ab is not a single operator symbol",
+        "module bad_note\n\nfn add(a: i32, b: i32) -> i32\nnotation \"ab\" => add\n",
+    )
+    must_reject(
+        "dup_dom",
+        "module dup_dom\n\nfn main() -> i32\n    return 0\n",
+        "type Fn is already defined",
+        "module dup_dom\n\ndomain Fn\ndomain Fn\n",
+    )
+    must_reject(
+        "let_bare",
+        "module let_bare\n\nfn main() -> i32\n    let x\n    return 0\n",
+        "let needs a type or a value",
+    )
+    let_infer = write_lm(
+        "let_infer",
+        "module let_infer\n\nfn main() -> i32\n    let x = 1\n    return x\n",
+    )
+    loaded_infer = load_program(str(let_infer))
+    check(loaded_infer.program is not None and not verify(loaded_infer.program), "let infer")
+    must_reject(
+        "none_i32",
+        "module none_i32\n\nfn main() -> i32\n    let x: i32 = none\n    return 0\n",
+        "none needs an option type",
+    )
+    must_reject(
+        "neg_min",
+        "module neg_min\n\nfn main() -> i32\n    return -(2147483648)\n",
+        "integer does not fit in i32",
+    )
+    import_dir = tmp / "import_ok"
+    import_dir.mkdir()
+    (import_dir / "import_ok.lm").write_text(
+        "module import_ok\n\nuse helper\n\nfn main() -> i32\n    return helper.bump(true)\n",
+        encoding="utf-8",
+    )
+    (import_dir / "helper.lm").write_text(
+        "module helper\n\nfn bump(n: i32) -> i32\n    return n\n",
+        encoding="utf-8",
+    )
+    (import_dir / "helper.lmi").write_text(
+        "module helper\n\nfn bump(n: i32) -> i32\n",
+        encoding="utf-8",
+    )
+    loaded_imp = load_program(str(import_dir / "import_ok.lm"))
+    imp_diags = list(loaded_imp.diagnostics)
+    if loaded_imp.program is not None and not imp_diags:
+        imp_diags.extend(verify(loaded_imp.program))
+    check(any("expected i32, found bool" in d.message for d in imp_diags), str(imp_diags))
+
+    hello_fn = hello_loaded.program.modules["hello"].source.funcs[0]
+    hello_keys = _called_keys("hello", hello_fn)
+    check(("hello", "print") in hello_keys, str(hello_keys))
+
+    check(_const_name(0) == "lm_c_0", _const_name(0))
+    check(_const_name(-2) == "lm_c_m2", _const_name(-2))
+    check(_const_name(2) == "lm_c_2", _const_name(2))
+    neg_c = emit_c(loaded_neg.program)
+    check("lm_c_m2" in neg_c, neg_c)
+
+    span = Span("oracle", 1, 1)
+    minus = Unary("-", IntLit(1, span), span)
+    check(_expr_pure(minus), "minus literal is pure")
+    check(_same_expr(StringLit("a", span), StringLit("a", span)), "same string")
+    check(not _same_expr(StringLit("a", span), StringLit("b", span)), "different string")
+    check(_div_trunc(-6, 3) == -2, str(_div_trunc(-6, 3)))
+    check(_div_trunc(6, 3) == 2, str(_div_trunc(6, 3)))
+    sub = Binary("-", IntLit(5, span), IntLit(2, span), span)
+    check(_binary_range(sub, (5, 5), (2, 2)) == (3, 3), "subtract range")
+
+    blank = FactLog()
+    _record_lines(blank, "blank", ["void blank(void) {", "", "    return;", "}"])
+    check(blank.funcs["blank"]["lines"] == 3, str(blank.funcs))
+
+    same_facts = facts_from_program(loaded_same.program)
+    check(same_facts["domains"]["Section"].count("types") == 1, str(same_facts["domains"]))
+    check("constants" in same_facts["domains"]["Section"], str(same_facts["domains"]))
+    same_lines = {row["args"][0]: row["value"] for row in same_facts["facts"]["lines"]}
+    check(same_lines and max(same_lines.values()) <= 40, str(same_lines))
+    check("lm_main_part_0" in same_c, same_c)
+    check("static void lm_main_part_0(lm_main_frame *lm_frame) {\n}" not in same_c, same_c)
+
+    bare = write_lm(
+        "bare_split",
+        "module bare_split\n\nfn main() -> i32\n"
+        + "".join(f"    print({i})\n" for i in range(40))
+        + "    return 0\n",
+    )
+    loaded_bare = load_program(str(bare))
+    check(loaded_bare.program is not None and not verify(loaded_bare.program), "bare split verify")
+    bare_c = emit_c(loaded_bare.program)
+    check("lm_main_part_" in bare_c, bare_c)
+    bare_facts = facts_from_program(loaded_bare.program)
+    check("types" in bare_facts["domains"]["Section"], str(bare_facts["domains"]))
+    bare_lines = {row["args"][0]: row["value"] for row in bare_facts["facts"]["lines"]}
+    check(max(bare_lines.values()) <= 40, str(bare_lines))
+
+    walk_dir = tmp / "walk_sel"
+    walk_dir.mkdir()
+    (walk_dir / "walk_sel.lm").write_text(
+        "module walk_sel\n\nuse helper\n\nfn main() -> i32\n    return helper.walk(2)\n",
+        encoding="utf-8",
+    )
+    (walk_dir / "helper.lm").write_text(
+        "module helper\n\nfn walk(n: i32) -> i32\n    decreases n\n    if n <= 0\n        return 0\n    return walk(n - 1)\n",
+        encoding="utf-8",
+    )
+    (walk_dir / "helper.lmi").write_text(
+        "module helper\n\nfn walk(n: i32) -> i32\n",
+        encoding="utf-8",
+    )
+    loaded_walk = load_program(str(walk_dir / "walk_sel.lm"))
+    check(loaded_walk.program is not None and not verify(loaded_walk.program), "walk select verify")
+    walk_c = emit_c(loaded_walk.program)
+    check("decreases measure did not fall" in walk_c, walk_c)
 """
 
 

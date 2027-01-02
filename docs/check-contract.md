@@ -60,7 +60,7 @@ Facts mode already evaluates `+`, `<=`, `>=`, and `==` over `Nat` and domain val
 
 `./lemma c-facts <module.lm> -o <facts.json>` loads the module, checks it, and asks the Python emitter to write C. While it writes, the emitter records facts from its own structures. The facts are not recovered by parsing the C text. lemma0 does not emit these facts yet. Parity with lemma0 comes later.
 
-`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eleven invariants. CI runs the corpus in report-only mode until every emitted corpus program holds.
+`./lemma check-contract contracts/c_legible.lmi --facts <facts.json>` checks the eleven invariants. CI still runs the corpus in report-only mode. Every emitted corpus program now holds. A later PR makes the check required.
 
 The write-legible-c standard, section 1 File layout, asks for includes, then constants, then types, then prototypes, then definitions. Section 2 allows the bare integers 0 and 1. Section 4 sets a 40-line function cap and nesting depth 2. Section 5 forbids `goto` and recursion, and asks every loop to be statically bounded. The contract follows that order, with helper prototypes and helpers as one section, then functions, then `main`.
 

@@ -6,7 +6,7 @@ This table maps every C-related rule from the four source skills to exactly one 
 - **(b)** enforced elsewhere, with a pointer
 - **(c)** skill-only, with the reason it cannot be checked here
 
-Facts for (a) come from `lemma c-facts` (the Python emitter) and from `check-bin`. The checker does not parse C text. `contracts/c_legible.lmi` is report-only in CI until every corpus program holds. `contracts/ebpf_style.lmi` is required. The bad-case tests still run.
+Facts for (a) come from `lemma c-facts` (the Python emitter) and from `check-bin`. The checker does not parse C text. `contracts/c_legible.lmi` is report-only in CI. The corpus now holds every `c_legible` rule. A later PR makes that contract required. `contracts/ebpf_style.lmi` is required. The bad-case tests still run.
 
 ## Sources
 
@@ -23,9 +23,9 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 
 | Id | Rule | Class | Where |
 | --- | --- | --- | --- |
-| W1 | `.c` file order: comment, includes, constants, types, prototypes, public definitions, static definitions | (a) | `contracts/c_legible.lmi` invariant `layout`; bad case `contracts/c_legible/layout.bad.facts.json`. Corpus still fails: helpers are emitted before types. |
+| W1 | `.c` file order: comment, includes, constants, types, prototypes, public definitions, static definitions | (a) | `contracts/c_legible.lmi` invariant `layout`; bad case `contracts/c_legible/layout.bad.facts.json`. The emitter writes types before helpers. |
 | W2 | `.h` file holds guard, includes, constants, types, prototypes only | (c) | The emitter writes one `.c` file and no header. |
-| W3 | No naked literals except 0 and 1 | (a) | `contracts/c_legible.lmi` invariant `literals`; bad case `contracts/c_legible/literals.bad.facts.json`. Corpus still fails: many literals are bare `INT32_C` values. |
+| W3 | No naked literals except 0 and 1 | (a) | `contracts/c_legible.lmi` invariant `literals`; bad case `contracts/c_legible/literals.bad.facts.json`. The emitter names every other integer as `lm_c_<n>`. |
 | W4 | `enum` for related integer constants; `#define` only for strings and conditional compilation | (c) | `c-facts` records whether a literal is named, not whether the name is an enum or a define. |
 | W5 | Units go in the constant name | (c) | Unit meaning is not a fact the emitter records. |
 | W6 | Derived values are computed, never restated | (c) | Requires reading the constant expressions, which this checker does not do from C text. |
@@ -37,7 +37,7 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 | W12 | Variable name length scales with distance between declaration and last use | (c) | Needs live-range analysis the emitter does not export. |
 | W13 | Precise names beat verbose names | (c) | Name quality is not a finite fact. |
 | W14 | One job per function; a contract comment with "and" means split | (c) | "One job" is a reading of intent, not a fact. |
-| W15 | Target 15 lines; hard cap 40 | (a) | `contracts/c_legible.lmi` invariant `short`; bad case `contracts/c_legible/short.bad.facts.json`. Corpus still fails: some generated `main` functions exceed 40 lines. |
+| W15 | Target 15 lines; hard cap 40 | (a) | `contracts/c_legible.lmi` invariant `short`; bad case `contracts/c_legible/short.bad.facts.json`. The emitter splits a generated function over 40 lines into parts that share a per-call frame. |
 | W16 | Maximum nesting depth 2 | (a) | `contracts/c_legible.lmi` invariant `shallow`; bad case `contracts/c_legible/shallow.bad.facts.json`. |
 | W17 | Parameter order: context, outputs, inputs; buffer beside length | (c) | Emitted signatures follow Lemma types, not this C API order. |
 | W18 | Maximum 4 parameters | (c) | `c-facts` does not yet record parameter counts. |
@@ -170,4 +170,4 @@ The PFP skill points at the Cloudflare write-programs page for C-to-eBPF constra
 
 ## Current corpus
 
-`python3 scripts/c_legible_ci.py` is report-only. The corpus holds `shallow`, `no_recursion`, `no_goto`, `prefixed`, `loops`, `stack`, `chain`, and `no_indirect`. It still fails `short`, `literals`, and `layout`. Those three stay (a): the invariant and the bad-case test exist, and a later emitter change is what makes the corpus hold. `python3 scripts/ebpf_style_ci.py` is required, and the corpus holds it.
+`python3 scripts/c_legible_ci.py` is report-only. The corpus holds every `c_legible` rule, including `short`, `literals`, and `layout`. A later PR makes that contract required. `python3 scripts/ebpf_style_ci.py` is required, and the corpus holds it.
