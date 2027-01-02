@@ -1,0 +1,295 @@
+{
+  "domains": {
+    "Func": [
+      "lm_ok"
+    ],
+    "Loop": [
+      "lm_ok_0"
+    ],
+    "Symbol": [
+      "lm_ok"
+    ],
+    "Lit": [
+      "lit_0"
+    ],
+    "Section": [
+      "includes",
+      "functions"
+    ],
+    "Switch": [
+      "sw_0"
+    ],
+    "Macro": [
+      "LM_TRY"
+    ],
+    "Header": [
+      "ok.h"
+    ],
+    "Call": [
+      "call_0"
+    ],
+    "Type": [
+      "ty_0"
+    ],
+    "Union": [
+      "un_0"
+    ],
+    "Decl": [
+      "decl_0"
+    ],
+    "Expr": [
+      "expr_0"
+    ],
+    "Ptr": [
+      "ptr_0"
+    ]
+  },
+  "facts": {
+    "lines": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 8
+      }
+    ],
+    "depth": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 1
+      }
+    ],
+    "has_goto": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": false
+      }
+    ],
+    "calls": [
+      {
+        "args": [
+          "lm_ok",
+          "lm_ok"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "lm_ok",
+          "lm_ok"
+        ],
+        "value": false
+      }
+    ],
+    "prefixed": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": true
+      }
+    ],
+    "hosted": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": false
+      }
+    ],
+    "literal_ok": [
+      {
+        "args": [
+          "lit_0"
+        ],
+        "value": true
+      }
+    ],
+    "rank": [
+      {
+        "args": [
+          "includes"
+        ],
+        "value": 1
+      },
+      {
+        "args": [
+          "functions"
+        ],
+        "value": 5
+      }
+    ],
+    "before": [
+      {
+        "args": [
+          "includes",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "includes",
+          "functions"
+        ],
+        "value": true
+      },
+      {
+        "args": [
+          "functions",
+          "includes"
+        ],
+        "value": false
+      },
+      {
+        "args": [
+          "functions",
+          "functions"
+        ],
+        "value": false
+      }
+    ],
+    "bounded": [
+      {
+        "args": [
+          "lm_ok_0"
+        ],
+        "value": true
+      }
+    ],
+    "params": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 2
+      }
+    ],
+    "loop_lines": [
+      {
+        "args": [
+          "lm_ok_0"
+        ],
+        "value": 4
+      }
+    ],
+    "complexity": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 3
+      }
+    ],
+    "no_func_static": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": true
+      }
+    ],
+    "switch_ok": [
+      {
+        "args": [
+          "sw_0"
+        ],
+        "value": true
+      }
+    ],
+    "deref_ok": [
+      {
+        "args": [
+          "expr_0"
+        ],
+        "value": true
+      }
+    ],
+    "fnptr_ok": [
+      {
+        "args": [
+          "expr_0"
+        ],
+        "value": true
+      }
+    ],
+    "fixed_width": [
+      {
+        "args": [
+          "ty_0"
+        ],
+        "value": true
+      }
+    ],
+    "const_ptr": [
+      {
+        "args": [
+          "ptr_0"
+        ],
+        "value": false
+      }
+    ],
+    "union_tagged": [
+      {
+        "args": [
+          "un_0"
+        ],
+        "value": true
+      }
+    ],
+    "initialized": [
+      {
+        "args": [
+          "decl_0"
+        ],
+        "value": true
+      }
+    ],
+    "no_assign_cond": [
+      {
+        "args": [
+          "expr_0"
+        ],
+        "value": true
+      }
+    ],
+    "no_nested_ternary": [
+      {
+        "args": [
+          "expr_0"
+        ],
+        "value": true
+      }
+    ],
+    "macro_ok": [
+      {
+        "args": [
+          "LM_TRY"
+        ],
+        "value": true
+      }
+    ],
+    "header_ok": [
+      {
+        "args": [
+          "ok.h"
+        ],
+        "value": true
+      }
+    ],
+    "status_checked": [
+      {
+        "args": [
+          "call_0"
+        ],
+        "value": true
+      }
+    ]
+  }
+}

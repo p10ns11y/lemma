@@ -1,0 +1,44 @@
+{
+  "domains": {
+    "Func": [
+      "lm_ok"
+    ],
+    "Run": [
+      "suite"
+    ]
+  },
+  "facts": {
+    "crap": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 4
+      }
+    ],
+    "crap_limit": [
+      {
+        "args": [
+          "lm_ok"
+        ],
+        "value": 6
+      }
+    ],
+    "mutation_score": [
+      {
+        "args": [
+          "suite"
+        ],
+        "value": 95
+      }
+    ],
+    "mutation_min": [
+      {
+        "args": [
+          "suite"
+        ],
+        "value": 95
+      }
+    ]
+  }
+}
