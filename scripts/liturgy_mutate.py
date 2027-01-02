@@ -147,14 +147,17 @@ from lemma.ast import Call, IntLit, Name, Span, Unary
 from lemma.build import compile_c
 from lemma.check import verify, verify_interface
 from lemma.emit import (
+    Writer,
     _combine_expr,
     _expr_pure,
     _fits_i32,
     _folded_compare,
     _neg_range,
+    _note_indirect,
     _same_expr,
     emit_c,
 )
+from lemma.emit_facts import FactLog
 from lemma.c_facts import facts_from_program
 from lemma.load import load_program
 from lemma.parse import parse
@@ -492,6 +495,57 @@ with tempfile.TemporaryDirectory(prefix="lemma-mut-case-") as td:
         if row["args"][1] == "lm_neg_i32" and row["value"]
     ]
     check(len(neg_calls) >= 1, str(shapes_facts["facts"]["calls"]))
+
+    plain = Writer()
+    _note_indirect(plain)
+    marked = Writer()
+    log = FactLog()
+    log.begin_func("lm_mark")
+    marked.facts = log
+    _note_indirect(marked)
+    check(log.funcs["lm_mark"]["indirect"] is True, str(log.funcs))
+
+    slice_prog = tmp / "slice_stack.lm"
+    slice_prog.write_text(
+        "module slice_stack\n\nfn main() -> i32\n"
+        "    let xs: []i32 = [2, 3, 4]\n"
+        "    return xs[0]\n",
+        encoding="utf-8",
+    )
+    loaded_slice = load_program(str(slice_prog))
+    check(loaded_slice.program is not None and not verify(loaded_slice.program), "slice stack verify")
+    slice_facts = facts_from_program(loaded_slice.program)
+    slice_stack = {row["args"][0]: row["value"] for row in slice_facts["facts"]["stack"]}
+    check(slice_stack.get("main") == 48, str(slice_stack))
+    neg_prog = tmp / "neg_lit.lm"
+    neg_prog.write_text(
+        "module neg_lit\n\nfn main() -> i32\n"
+        "    return -2\n",
+        encoding="utf-8",
+    )
+    loaded_neg = load_program(str(neg_prog))
+    check(loaded_neg.program is not None and not verify(loaded_neg.program), "neg lit verify")
+    neg_facts = facts_from_program(loaded_neg.program)
+    check(len(neg_facts["facts"]["literal_ok"]) >= 1, str(neg_facts["facts"]["literal_ok"]))
+
+    dec_prog = tmp / "dec_fold.lm"
+    dec_prog.write_text(
+        "module dec_fold\n\n"
+        "fn walk(n: i32) -> i32\n"
+        "    decreases n\n"
+        "    let total: i32 = sum i in 0..n, 1\n"
+        "    if n <= 0\n"
+        "        return total\n"
+        "    return total + walk(n - 1)\n\n"
+        "fn main() -> i32\n"
+        "    return walk(2)\n",
+        encoding="utf-8",
+    )
+    loaded_dec = load_program(str(dec_prog))
+    check(loaded_dec.program is not None and not verify(loaded_dec.program), "decreases fold verify")
+    dec_facts = facts_from_program(loaded_dec.program)
+    bounded = [row["value"] for row in dec_facts["facts"]["bounded"]]
+    check(bounded and all(bounded), str(dec_facts["facts"]["bounded"]))
 """
 
 
