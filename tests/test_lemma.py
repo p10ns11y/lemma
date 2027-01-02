@@ -3232,6 +3232,34 @@ def test_c_legible_bad_cases() -> None:
         expect(failed == [witness.split(":", 1)[0]], proc.stdout)
 
 
+def test_c_overlay_profiles() -> None:
+    profiles = {
+        "contracts/c/legible.lmi": "contracts/c/legible",
+        "contracts/c/ebpf_style.lmi": "contracts/c/ebpf_style",
+        "contracts/c/ffi.lmi": "contracts/c/ffi",
+        "contracts/c/quality.lmi": "contracts/c/quality",
+    }
+    for spec, folder in profiles.items():
+        ok = subprocess.run(
+            ["./lemma", "check-contract", spec, "--facts", f"{folder}/ok.facts.json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(ok.returncode == 0, ok.stdout + ok.stderr)
+        for bad in sorted((ROOT / folder).glob("*.bad.facts.json")):
+            rule = bad.name.removesuffix(".bad.facts.json")
+            proc = subprocess.run(
+                ["./lemma", "check-contract", spec, "--facts", str(bad.relative_to(ROOT))],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            expect(proc.returncode == 1, proc.stdout + proc.stderr)
+            failed = [line.split(":", 1)[0] for line in proc.stdout.splitlines() if line.strip()]
+            expect(failed == [rule], proc.stdout)
+
+
 def test_bbox_contract_bad_cases() -> None:
     cases = [
         ("contracts/examples/bbox.escape.facts.json", "contained: c=child"),
@@ -3750,6 +3778,7 @@ def main() -> int:
             lambda: test_c_legible_hello(tmp),
             lambda: test_c_legible_shapes_depth(tmp),
             lambda: test_c_legible_bad_cases(),
+            lambda: test_c_overlay_profiles(),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),

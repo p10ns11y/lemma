@@ -1,0 +1,77 @@
+{
+  "domains": {
+    "Export": [
+      "lm_open"
+    ],
+    "Call": [
+      "call_0"
+    ],
+    "Global": [
+      "lm_table"
+    ],
+    "Enum": [
+      "lm_status"
+    ],
+    "Abi": [
+      "lm.h"
+    ]
+  },
+  "facts": {
+    "export_prefixed": [
+      {
+        "args": [
+          "lm_open"
+        ],
+        "value": true
+      }
+    ],
+    "nodiscard": [
+      {
+        "args": [
+          "lm_open"
+        ],
+        "value": true
+      }
+    ],
+    "status_checked": [
+      {
+        "args": [
+          "call_0"
+        ],
+        "value": true
+      }
+    ],
+    "immutable_global": [
+      {
+        "args": [
+          "lm_table"
+        ],
+        "value": true
+      }
+    ],
+    "enum_append_only": [
+      {
+        "args": [
+          "lm_status"
+        ],
+        "value": false
+      }
+    ],
+    "abi_changed": [
+      {
+        "args": [
+          "lm.h"
+        ],
+        "value": false
+      }
+    ],
+    "abi_bumped": [
+      {
+        "args": [
+          "lm.h"
+        ],
+        "value": false
+      }
+    ]
+  }
+}
