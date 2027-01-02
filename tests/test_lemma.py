@@ -1533,8 +1533,8 @@ def test_bench_short_program_ratio_is_report_only() -> None:
 
 def test_bench_bad_runner_is_not_a_regression() -> None:
     config = bench_run.load_config()
-    expect(int(config["front_end_runs"]) == 5, "front-end runs must be 5")
-    expect(int(config["calibration_runs"]) == 5, "calibration runs must be 5")
+    expect(int(config["runs"]) == 31, "front-end runs must stay 31")
+    expect(int(config["calibration_runs"]) == 9, "calibration runs must be 9")
     expect(float(config["calibration_min_ms"]) == 40.0, "calibration min changed")
     expect(float(config["calibration_max_ms"]) == 90.0, "calibration max changed")
     expect(str(config["calibration_reason"]) != "", "calibration bounds need a reason")

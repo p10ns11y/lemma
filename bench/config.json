@@ -1,7 +1,6 @@
 {
   "runs": 31,
-  "front_end_runs": 5,
-  "calibration_runs": 5,
+  "calibration_runs": 9,
   "calibration_median_ms": {
     "min": 40,
     "max": 90,
