@@ -3232,6 +3232,78 @@ def test_c_legible_bad_cases() -> None:
         expect(failed == [witness.split(":", 1)[0]], proc.stdout)
 
 
+def test_c_legible_skip_list(tmp: Path) -> None:
+    listed = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(listed.returncode == 0, listed.stdout + listed.stderr)
+    expect("skipped 5" in listed.stdout, listed.stdout)
+
+    missing = tmp / "missing-skips.txt"
+    missing.write_text(
+        "bench/corpus/geom.lm\tprogram needs fn main() -> i32\n",
+        encoding="utf-8",
+    )
+    unexpected = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py", str(missing)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(unexpected.returncode == 1, unexpected.stdout + unexpected.stderr)
+    expect("unexpected skip examples/bad.lm:" in unexpected.stdout, unexpected.stdout)
+
+    stale = tmp / "stale-skips.txt"
+    stale.write_text(
+        (ROOT / "contracts" / "c_legible_skips.txt").read_text(encoding="utf-8")
+        + "examples/hello.lm\tprogram needs fn main() -> i32\n",
+        encoding="utf-8",
+    )
+    current = subprocess.run(
+        [sys.executable, "scripts/c_legible_ci.py", str(stale)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    expect(current.returncode == 1, current.stdout + current.stderr)
+    expect(
+        "examples/hello.lm now emits successfully; update" in current.stdout,
+        current.stdout,
+    )
+    expect("skip list stays current" in current.stdout, current.stdout)
+
+
+def test_c_overlay_profiles() -> None:
+    profiles = {
+        "contracts/c/legible.lmi": "contracts/c/legible",
+        "contracts/c/ebpf_style.lmi": "contracts/c/ebpf_style",
+        "contracts/c/ffi.lmi": "contracts/c/ffi",
+        "contracts/c/quality.lmi": "contracts/c/quality",
+    }
+    for spec, folder in profiles.items():
+        ok = subprocess.run(
+            ["./lemma", "check-contract", spec, "--facts", f"{folder}/ok.facts.json"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        expect(ok.returncode == 0, ok.stdout + ok.stderr)
+        for bad in sorted((ROOT / folder).glob("*.bad.facts.json")):
+            rule = bad.name.removesuffix(".bad.facts.json")
+            proc = subprocess.run(
+                ["./lemma", "check-contract", spec, "--facts", str(bad.relative_to(ROOT))],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            expect(proc.returncode == 1, proc.stdout + proc.stderr)
+            failed = [line.split(":", 1)[0] for line in proc.stdout.splitlines() if line.strip()]
+            expect(failed == [rule], proc.stdout)
+
+
 def test_bbox_contract_bad_cases() -> None:
     cases = [
         ("contracts/examples/bbox.escape.facts.json", "contained: c=child"),
@@ -3750,6 +3822,8 @@ def main() -> int:
             lambda: test_c_legible_hello(tmp),
             lambda: test_c_legible_shapes_depth(tmp),
             lambda: test_c_legible_bad_cases(),
+            lambda: test_c_legible_skip_list(tmp),
+            lambda: test_c_overlay_profiles(),
             lambda: test_bbox_contract_bad_cases(),
             lambda: test_flow_contract_sample(tmp),
             lambda: test_flow_contract_bad_cases(),

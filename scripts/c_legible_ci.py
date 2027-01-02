@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "tests" / "pbt"))
 from run_pbt import generate_well_typed
 
 SPEC = ROOT / "contracts" / "c_legible.lmi"
+SKIP_LIST = ROOT / "contracts" / "c_legible_skips.txt"
 PBT_CONFIG = ROOT / "config" / "liturgy-guard.json"
 RULES = (
     "short",
@@ -59,6 +60,32 @@ def pbt_sources(work: Path) -> list[tuple[str, Path]]:
     return out
 
 
+def load_skips(path: Path) -> dict[str, str]:
+    skips: dict[str, str] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if "\t" not in line:
+            raise ValueError(f"{path}: skip entry needs a tab between label and reason: {line}")
+        label, reason = line.split("\t", 1)
+        label = label.strip()
+        reason = reason.strip()
+        if not label or not reason:
+            raise ValueError(f"{path}: skip entry needs a label and a reason: {line}")
+        if label in skips:
+            raise ValueError(f"{path}: duplicate skip label {label}")
+        skips[label] = reason
+    return skips
+
+
+def skip_reason(stderr: str) -> str:
+    for line in stderr.splitlines():
+        if "error:" in line:
+            return line.split("error:", 1)[1].strip()
+    return "emit failed"
+
+
 def failures_for(facts_path: Path) -> tuple[int, list[str]]:
     checked = subprocess.run(
         [str(ROOT / "lemma"), "check-contract", str(SPEC), "--facts", str(facts_path)],
@@ -70,16 +97,26 @@ def failures_for(facts_path: Path) -> tuple[int, list[str]]:
     return checked.returncode, lines
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    skip_path = Path(args[0]) if args else SKIP_LIST
+    try:
+        expected = load_skips(skip_path)
+    except (OSError, ValueError) as err:
+        print(f"error: {err}")
+        return 1
     failed_rules = {rule: 0 for rule in RULES}
     emitted = 0
     skipped = 0
     held = 0
+    seen_skips: set[str] = set()
+    unexpected = False
     print("c-legible: required")
     with tempfile.TemporaryDirectory(prefix="lemma-c-legible-") as directory:
         work = Path(directory)
         units = program_paths()
         units.extend(pbt_sources(work))
+        labels = {label for label, _path in units}
         for label, path in units:
             facts = work / (label.replace("/", "_") + ".json")
             extracted = subprocess.run(
@@ -90,14 +127,18 @@ def main() -> int:
             )
             if extracted.returncode != 0:
                 skipped += 1
-                reason = [
-                    line.strip()
-                    for line in extracted.stderr.splitlines()
-                    if "error:" in line
-                ]
-                detail = reason[-1] if reason else "emit failed"
+                detail = skip_reason(extracted.stderr)
                 print(f"SKIP {label}: {detail}")
+                seen_skips.add(label)
+                if expected.get(label) != detail:
+                    print(f"unexpected skip {label}: {detail}")
+                    unexpected = True
                 continue
+            if label in expected:
+                print(
+                    f"{label} now emits successfully; update {skip_path} so the skip list stays current"
+                )
+                unexpected = True
             emitted += 1
             code, lines = failures_for(facts)
             if code == 0:
@@ -120,7 +161,18 @@ def main() -> int:
     )
     for rule in RULES:
         print(f"c-legible: {rule} failures {failed_rules[rule]}")
-    if held != emitted:
+    for label, reason in expected.items():
+        if label not in labels:
+            print(f"listed skip {label} is not in the corpus; update {skip_path} so the skip list stays current")
+            unexpected = True
+        elif label not in seen_skips:
+            print(
+                f"{label} now emits successfully; update {skip_path} so the skip list stays current"
+            )
+            unexpected = True
+        elif expected[label] != reason:
+            unexpected = True
+    if held != emitted or unexpected:
         return 1
     return 0
 

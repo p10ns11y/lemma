@@ -1,0 +1,64 @@
+{
+  "domains": {
+    "Func": [
+      "cf_ebpf_main"
+    ],
+    "Loop": [
+      "loop_0"
+    ],
+    "Helper": [
+      "param_lookup"
+    ]
+  },
+  "facts": {
+    "bounded": [
+      {
+        "args": [
+          "loop_0"
+        ],
+        "value": true
+      }
+    ],
+    "stack": [
+      {
+        "args": [
+          "cf_ebpf_main"
+        ],
+        "value": 64
+      }
+    ],
+    "chain": [
+      {
+        "args": [
+          "cf_ebpf_main"
+        ],
+        "value": 1
+      }
+    ],
+    "indirect": [
+      {
+        "args": [
+          "cf_ebpf_main"
+        ],
+        "value": false
+      }
+    ],
+    "reach": [
+      {
+        "args": [
+          "cf_ebpf_main",
+          "cf_ebpf_main"
+        ],
+        "value": true
+      }
+    ],
+    "allowed": [
+      {
+        "args": [
+          "param_lookup"
+        ],
+        "value": true
+      }
+    ]
+  }
+}
